@@ -728,10 +728,17 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
         return;
     }
 
-    // 2e. Career Randomizer: sync car prices (0x42ede0), prize cars (0x43adf4) and prize multiplier
-    // on shop/garage/prize screens, and randomize Career Official/Event AI rivals right after 0x127f10 / 0x133c00.
+    // 2e. Career Randomizer: sync car prices (0x42ede0), prize cars (0x43adf4), Winding Road
+    // eligibility (0x439e6e) and prize multiplier on shop/garage/event/prize screens, and
+    // randomize Career Official/Event AI rivals right after 0x127f10 / 0x133c00.
+    if (c.eip == 0x129c30)
+    {
+        sync_career_randomizer(c, log);
+        return;
+    }
     if (c.eip == 0x136eab || c.eip == 0x137e18)
     {
+        sync_career_randomizer(c, log);
         observe_career_rivals(c, log);
         return;
     }

@@ -545,14 +545,14 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
 #ifdef XBOX_STAGE_IBL_BOUND
     float sunStrS1 = sqrt(max(stageIblData.sunStrength, 0.0));
     float courseEnvScale = isCourseStage
-        ? (isNightCourse ? 0.52 : lerp(0.55, 1.0, sunStrS1 * sqrt(sunStrS1)))
-        : 1.0;
+        ? (isNightCourse ? 0.56 : lerp(0.88, 1.38, sunStrS1 * sqrt(sunStrS1)))
+        : 1.08;
     float envHotBoost = isCourseStage
-        ? (isNightCourse ? 0.25 : lerp(0.20, 0.65, stageIblData.sunStrength))
-        : 1.75;
+        ? (isNightCourse ? 0.32 : lerp(0.85, 2.20, stageIblData.sunStrength))
+        : 2.15;
     float hiEnvScale = isCourseStage
-        ? (isNightCourse ? 0.42 : lerp(0.45, 1.0, stageIblData.sunStrength))
-        : 1.0;
+        ? (isNightCourse ? 0.48 : lerp(0.75, 1.45, stageIblData.sunStrength))
+        : 1.12;
 #else
     float courseEnvScale = 1.0;
     float envHotBoost = 1.75;
@@ -658,11 +658,13 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
 
             // Physically energy-conserving Lambert diffuse + multi-scattered GGX specular + dual-lobe clearcoat.
             // Xbox light.diffuse is premultiplied by 1/PI (unit white diffuse => 1.0 at NoL=1), so E = PI * lightDiff.
-            directDiffuse += attenuation * lightDiffLin * (1.0 - diffMetal) * (1.0 - F) * coatTrans * NoL;
+            float directSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? (isScenery ? 1.45 : 1.65) : 1.0;
+            float specSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? (coatedPaint ? 2.85 : 2.15) : 1.0;
+            directDiffuse += attenuation * lightDiffLin * (1.0 - diffMetal) * (1.0 - F) * coatTrans * NoL * directSunPunch;
             float3 lobe = microfacet(NoV, NoL, NoH, baseFlakeRough) * F * msComp * coatTrans;
             if (coatF > 0.0)
-                lobe += microfacet(NoV, NoL, NoH, coatRough) * coatF;
-            directSpec += attenuation * lobe * NoL * 3.14159265359 * specLight;
+                lobe += microfacet(NoV, NoL, NoH, coatRough) * coatF * 1.15;
+            directSpec += attenuation * lobe * NoL * 3.14159265359 * specLight * specSunPunch;
         }
     }
 
@@ -703,7 +705,10 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
 
     // Physical diffuse ambient with true metallic energy conservation and HD ambient occlusion.
     float3 diffuseKeep = (1.0 - diffMetal) * (1.0 - saturate(baseBrdf)) * coatTrans_v;
-    float3 ambientDiffuse = totalAmbLin * diffuseIblMod * diffuseKeep * hdAo;
+    // Ground legacy Xbox flat grey ambient on sunlit courses so sunlit vs. shaded body panels
+    // have a real modern photographic key-to-fill ratio with cool sky-chroma shadows instead of flat grey.
+    float ambGround = (isCourseStage && !isNightCourse) ? (isScenery ? 0.66 : 0.58) : 1.0;
+    float3 ambientDiffuse = totalAmbLin * diffuseIblMod * diffuseKeep * hdAo * ambGround;
 
     // Recover surface albedo for physical L2 SH irradiance bounce on dark/shadowed sides.
     float3 albedoEst = texLin * vertDiff;
@@ -744,7 +749,10 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float3 prefilteredBase = 0;
     float3 prefilteredCoat = 0;
 #if defined(XBOX_STAGE_IBL_BOUND) && defined(XBOX_STAGE_ENV_CUBE_BOUND)
-    if (useStageIbl && stageIblData.hasEnvCube > 0.5)
+    // Only sample stageEnvCube via eyeDirToWorldCube in fixed non-course rooms (Showroom/Garage).
+    // On race courses, active_stage_env_cube is oriented by Xbox's per-car texmat1, so rough/fallback
+    // IBL uses rotation-invariant live sky/horizon/ground hemisphere IBL (zero rotating artifacts).
+    if (useStageIbl && !isCourseStage && stageIblData.hasEnvCube > 0.5)
     {
         prefilteredBase = samplePrefilteredEnv(stageEnvCube, stageEnvSampler, stageIblData, R, baseFlakeRough);
         prefilteredCoat = clearCoat > 0.001 ? samplePrefilteredEnv(stageEnvCube, stageEnvSampler, stageIblData, R, coatRough) : prefilteredBase;
@@ -779,11 +787,11 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         {
             float3 coatEnv = envLin * courseEnvScale;
             float3 coatRefl = coatEnv * coatBrdf * coatSpecAo;
-            // Metallic-flake basecoat under clearcoat uses a broad GGX-prefiltered IBL lobe
-            // so metallic paints have a silky flake sheen rather than acting like a chrome mirror.
+            // Metallic-flake basecoat under clearcoat blends smoothly into prefilteredBase
+            // (rotation-invariant hemisphere IBL on courses, fixed room cubemap in showroom).
             float3 baseEnv = lerp(envLin * courseEnvScale, prefilteredBase, smoothstep(0.08, 0.30, baseFlakeRough));
             float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * envMask * specAo;
-            float3 hiRefl = hiLin * (coatBrdf + clearCoat * (isCourseStage ? 0.08 : 0.22)) * hiEnvScale * coatSpecAo;
+            float3 hiRefl = hiLin * (coatBrdf + clearCoat * (isCourseStage ? 0.10 : 0.24)) * hiEnvScale * coatSpecAo;
             envRefl = baseRefl + coatRefl + hiRefl;
             ssrFallbackRefl = coatRefl + hiRefl;
             ssrWeightRgb = saturate(coatBrdf * coatSpecAo).xxx;
@@ -796,16 +804,19 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         }
         else
         {
-            // Bare metal / chrome / glass / textured car parts: mirror-smooth uses authored cubemap,
-            // rougher surfaces smoothly transition to true GGX-prefiltered mip chain (no mirror rubber!).
+            // Bare metal / chrome / glass / textured car parts: mirror-smooth uses the exact
+            // texmat1-aligned authored cubemap (`envLin`); rougher surfaces transition smoothly
+            // into rotation-invariant sky/horizon/ground hemisphere IBL (never rotating/wet artifacts).
             float prefilterMix = smoothstep(0.08, 0.38, rough);
             float3 baseEnv = lerp(envLin * courseEnvScale, prefilteredBase, prefilterMix);
-            float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * lerp(envMask, 1.0, prefilterMix * 0.5) * (isGlass ? 1.15 : 1.0) * specAo;
+            float glassBoost = isGlass ? (isNightCourse ? 1.20 : 1.55) : 1.0;
+            float glassMask = isGlass ? max(envMask, 0.55) : lerp(envMask, 1.0, prefilterMix * 0.5);
+            float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * glassMask * glassBoost * specAo;
             float3 coatRefl = envLin * courseEnvScale * coatBrdf * coatSpecAo;
-            float3 hiRefl = hiLin * (baseBrdf * coatTrans_v * (1.0 - prefilterMix) * 0.45 + coatBrdf * 0.45) * hiEnvScale * specAo;
+            float3 hiRefl = hiLin * (baseBrdf * coatTrans_v * (1.0 - prefilterMix) * (isGlass ? 0.65 : 0.45) + coatBrdf * 0.45) * hiEnvScale * specAo;
             envRefl = baseRefl + coatRefl + hiRefl;
             ssrFallbackRefl = envRefl;
-            ssrWeightRgb = saturate(baseBrdf * coatTrans_v * (1.0 - prefilterMix) * specAo + coatBrdf * coatSpecAo);
+            ssrWeightRgb = saturate(baseBrdf * coatTrans_v * (1.0 - prefilterMix) * (isGlass ? 1.35 : 1.0) * specAo + coatBrdf * coatSpecAo);
         }
     }
     else
@@ -861,19 +872,58 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     float rough = clamp(gHasHdOrm ? gHdOrm.g : pbr.x, 0.045, 0.96);
     float metallic = gHasHdOrm ? saturate(gHdOrm.b) : pbr.y;
 
+    float3 texLin = decodeSRGBFast(saturate(texRgb));
+    float texLumaLin = dot(texLin, float3(0.2126, 0.7152, 0.0722));
+    float texPeak = max(texLin.r, max(texLin.g, texLin.b));
+    float texTrough = min(texLin.r, min(texLin.g, texLin.b));
+    float texSat = (texPeak - texTrough) / max(texPeak, 1e-4);
+
+    float3 worldUp = float3(0, 1, 0);
+#ifdef XBOX_STAGE_IBL_BOUND
+    StageIblData stageIblData = getStageIblCached();
+    bool hasStageIbl = stageIblValid(stageIblData);
+    bool useStageIbl = hasStageIbl && stageIblEnabled(stageIblData);
+    bool isNightStage = hasStageIbl && stageIblIsCourse(stageIblData) && stageIblIsNight(stageIblData);
+    if (hasStageIbl)
+        worldUp = stageIblData.viewUpEye;
+#else
+    bool hasStageIbl = false;
+    bool useStageIbl = false;
+    bool isNightStage = false;
+#endif
+
+    // Catch both explicitly classified asphalt AND unclassified horizontal neutral-grey tarmac roads
+    // (preserving white lane markings, red/white curbs, grass, and tan dirt/gravel cleanly).
+    float horizRoad = (!smoothSurface && !polishedFloor && !suppressScreenRefl)
+        ? (smoothstep(0.84, 0.96, dot(N_base, worldUp))
+           * (1.0 - smoothstep(0.08, 0.20, texSat))
+           * smoothstep(0.03, 0.08, texLumaLin)
+           * (1.0 - smoothstep(0.42, 0.62, texLumaLin)))
+        : 0.0;
+    float roadMask = isAsphalt ? 1.0 : horizRoad;
+    if (roadMask > 0.01)
+    {
+        // Keep dry asphalt in its realistic micro-faceted PBR roughness band (0.46..0.82) rather than
+        // dead matte 0.96 clay so 2K aggregate normals actually catch crisp sun & sky specular sheen.
+        float roadRough = gHasHdOrm
+            ? clamp(lerp(0.46, 0.82, saturate((rough - 0.15) / 0.80)), 0.44, 0.84)
+            : clamp(lerp(0.50, 0.84, smoothstep(0.04, 0.34, texLumaLin)), 0.46, 0.88);
+        rough = lerp(rough, roadRough, roadMask);
+    }
+
     float NoV_base = max(dot(N_base, V), 0.001);
 
-    // Full-strength HD tangent normal map (or subtle Mikkelsen luminance relief when no HD normal exists).
+    // Full-strength HD tangent normal map (or crisp Mikkelsen luminance relief when no HD normal exists).
     float3 N = N_base;
     if (gHasHdNormal && !smoothSurface)
     {
-        float nFade = 1.0 - smoothstep(65.0, 200.0, dist);
+        float nFade = 1.0 - smoothstep(85.0, 240.0, dist);
         if (nFade > 0.01)
-            N = applyHdNormalMap(N_base, eyePos, V, gHdUv, gHdNormalXY, nFade);
+            N = applyHdNormalMap(N_base, eyePos, V, gHdUv, gHdNormalXY, 1.35 * nFade);
     }
     else if (!smoothSurface && !polishedFloor && !suppressScreenRefl)
     {
-        float bumpFade = (1.0 - smoothstep(16.0, 65.0, dist)) * smoothstep(0.08, 0.35, NoV_base);
+        float bumpFade = (1.0 - smoothstep(24.0, 95.0, dist)) * smoothstep(0.06, 0.30, NoV_base);
         if (bumpFade > 0.001)
         {
             float3 dPdx = ddx(eyePos), dPdy = ddy(eyePos);
@@ -889,8 +939,8 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
                 float gMag = length(grad);
                 if (gMag > 1e-5)
                 {
-                    float gBounded = gMag / (1.0 + gMag * 1.5);
-                    float bumpStrength = (isAsphalt ? 0.16 : lerp(0.10, 0.18, saturate(rough))) * bumpFade;
+                    float gBounded = gMag / (1.0 + gMag * 1.2);
+                    float bumpStrength = (isAsphalt ? 0.34 : lerp(0.24, 0.38, saturate(rough))) * bumpFade;
                     N = unitVector(N_base - (bumpStrength * gBounded / gMag) * grad);
                 }
             }
@@ -907,7 +957,6 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     }
 
     float NoV = max(dot(N, V), 0.001);
-    float3 texLin = decodeSRGBFast(saturate(texRgb));
     float dielectricF0 = isWater ? 0.02037 : 0.04;
     // Use true surface albedo (texLin) for conductor F0 so shaded metals retain accurate colored specular.
     float3 metalF0 = clamp(texLin, 0.04, 0.98);
@@ -919,16 +968,6 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     float2 unlitDfg = envBrdfAB(NoV, rough);
     float3 msComp = multiScatterEnergy(F0, unlitDfg);
 
-#ifdef XBOX_STAGE_IBL_BOUND
-    StageIblData stageIblData = getStageIblCached();
-    bool hasStageIbl = stageIblValid(stageIblData);
-    bool useStageIbl = hasStageIbl && stageIblEnabled(stageIblData);
-    bool isNightStage = hasStageIbl && stageIblIsCourse(stageIblData) && stageIblIsNight(stageIblData);
-#else
-    bool hasStageIbl = false;
-    bool useStageIbl = false;
-    bool isNightStage = false;
-#endif
     float3 sunDirVec = eyePosition.xyz;
     float sunActive = eyePosition.w;
     float sceneryStrength = saturate(sceneAmbient.a);
@@ -942,59 +981,74 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     }
 #endif
 
-    // Physically grounded directional sun + L2 SH diffuse irradiance normal shading
-    // (replaces the old +/-12% microRelief clamp so bricks, curbs, stone, and cracks have true 3D relief).
-    float microRelief = 1.0;
-    float3 specAdd = 0;
+    // True physical PBR relighting for daylight/sunset tracks:
+    // Instead of keeping Xbox's flat 2003 baked vertex grey (`bakedLin`), extract pure 2K albedo
+    // + vertex chroma, preserve dark tunnels/underpasses via `tunnelVis`, and shade per-pixel with:
+    //   1. Full 2K normal-mapped directional sunlight (`physSunIrr * NoL`),
+    //   2. Live L2 SH Sky Dome irradiance (`evalStageIrradianceSH(stageIblData, N)`),
+    //   3. Real HDR GGX direct sun specular (`hdrSunSpec`, ~20x stronger than Xbox's dead SDR 0.12!).
     float3 L = unitVector(sunDirVec);
     float NoL_base = saturate(dot(N_base, L));
     float NoL = saturate(dot(N, L));
 
-    if (!smoothSurface)
-    {
-        float shNLuma = 0.5;
-        float shBaseLuma = 0.5;
+    float3 sunChroma = float3(1.06, 1.01, 0.92);
+    float3 skyChroma = float3(0.84, 0.93, 1.14);
+    float sunStr = saturate(sceneryStrength);
+    float3 shN = float3(0.45, 0.50, 0.58);
+    float3 shBase = float3(0.45, 0.50, 0.58);
 #ifdef XBOX_STAGE_IBL_BOUND
+    if (hasStageIbl)
+    {
+        sunStr = saturate(max(sceneryStrength, stageIblData.sunStrength));
+        float sunL = dot(stageIblData.sunDiffuseLin, float3(0.2126, 0.7152, 0.0722));
+        if (sunL > 0.015)
+            sunChroma = lerp(float3(1.06, 1.01, 0.92), clamp(stageIblData.sunDiffuseLin / sunL, 0.82, 1.22), 0.72);
         if (useStageIbl)
         {
-            float3 shN = evalStageIrradianceSH(stageIblData, N);
-            float3 shBase = evalStageIrradianceSH(stageIblData, N_base);
-            shNLuma = max(dot(shN, float3(0.2126, 0.7152, 0.0722)), 0.02);
-            shBaseLuma = max(dot(shBase, float3(0.2126, 0.7152, 0.0722)), 0.02);
+            shN = evalStageIrradianceSH(stageIblData, N);
+            shBase = evalStageIrradianceSH(stageIblData, N_base);
+            float3 skyRef = stageIblData.skyZenith * 0.58 + stageIblData.skyHorizon * 0.42;
+            float skyL = dot(skyRef, float3(0.2126, 0.7152, 0.0722));
+            if (skyL > 0.015)
+                skyChroma = lerp(float3(0.84, 0.93, 1.14), clamp(skyRef / skyL, 0.76, 1.24), 0.78);
         }
-#endif
-        float directW = saturate(sunActive * sceneryStrength);
-        float baseTerm = directW * NoL_base + (1.0 - directW) * shBaseLuma + 0.08;
-        float normTerm = directW * NoL + (1.0 - directW) * shNLuma + 0.08;
-        microRelief = clamp(normTerm / baseTerm, 0.42, 1.48);
     }
+#endif
 
-    if (sunActive > 0 && sceneryStrength > 0.005 && NoL > 0)
+    // Extract vertex-color tint (chroma) and tunnel/artist baked occlusion mask cleanly.
+    float3 vRatio = texLumaLin > 0.012 ? clamp(bakedLin / max(texLin, 0.015), 0.08, 1.60) : float3(1.0, 1.0, 1.0);
+    float vRatioL = max(dot(vRatio, float3(0.2126, 0.7152, 0.0722)), 0.04);
+    float3 vChroma = lerp(float3(1.0, 1.0, 1.0), clamp(vRatio / vRatioL, 0.72, 1.32), 0.65);
+    float3 albedo = clamp(texLin * vChroma, 0.0, 0.96);
+    float bakedAoMask = texLumaLin > 0.012 ? clamp(bakedLuma / texLumaLin, 0.06, 1.25) : bakedVis;
+    float tunnelVis = smoothstep(0.10, 0.45, bakedAoMask);
+
+    // True HDR GGX direct sun specular on daylight tracks (blocked in cast shadows via diffShadow!).
+    float3 specAdd = 0;
+    if (sunActive > 0.02 && NoL > 0.0)
     {
         float3 H = unitVector(V + L);
         float NoH = saturate(dot(N, H));
         float VoH = saturate(dot(V, H));
         float3 F = fresnel(VoH, F0);
-        // True multi-scattered GGX direct specular — zero roughness double-attenuation hacks!
-        specAdd = microfacet(NoV, NoL, NoH, rough) * F * msComp * NoL * 3.14159265359 * sunLin * lerp(0.15, 1.0, bakedVis);
+        float3 hdrSunSpec = isNightStage
+            ? (sunLin * 1.15)
+            : (sunChroma * lerp(2.00, 4.20, sunStr) * max(sunActive, 0.55) * lerp(0.15, 1.0, tunnelVis));
+        float trackSpecGain = lerp(metallic > 0.25 ? 1.55 : 1.20, 1.45, roadMask);
+        specAdd = microfacet(NoV, NoL, NoH, rough) * F * msComp * NoL * 3.14159265359 * hdrSunSpec * trackSpecGain;
     }
 
-    // True split-sum GGX-prefiltered specular IBL + Frostbite specular occlusion using per-pixel N.
+    // True split-sum rotation-invariant hemisphere specular IBL + Frostbite specular occlusion.
     float3 envBrdf = (F0 * unlitDfg.x + unlitDfg.y) * msComp;
     float specAo = specularOcclusion(NoV, hdAo, rough);
     float3 R = reflect(-V, N);
     float3 envSky = 0;
-    float3 worldUp = float3(0, 1, 0);
 #ifdef XBOX_STAGE_IBL_BOUND
-    if (hasStageIbl)
-        worldUp = stageIblData.viewUpEye;
     if (useStageIbl)
     {
-#ifdef XBOX_STAGE_ENV_CUBE_BOUND
-        envSky = samplePrefilteredEnv(stageEnvCube, stageEnvSampler, stageIblData, R, rough);
-#else
+        // Use rotation-invariant live sky/horizon/ground hemisphere IBL for unlit track geometry
+        // (avoids sampling the car's texmat1-oriented cubemap on roads/walls where it would rotate).
         envSky = evalStageHemisphereIbl(stageIblData, R);
-#endif
     }
     else if (!hasStageIbl)
 #endif
@@ -1015,7 +1069,6 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     }
     else
     {
-        // Only physical local sky visibility & shadowed-tunnel gating (roughness is already in GGX prefilter + envBrdf!).
         float skyFacing = lerp(0.28, 1.0, saturate(dot(N_base, worldUp) * 0.5 + 0.5));
         float unlitVis = isNightStage ? smoothstep(0.003, 0.05, bakedLuma) : bakedVis;
         envVis = unlitVis * skyFacing;
@@ -1035,11 +1088,41 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     }
 
     float3 envSheen = envSky * envBrdf * envVis * specAo;
-    // Physical energy conservation: diffuse scales by (1 - metallic) * (1 - envBrdf) and HD AO.
-    float3 diffuseTerm = (bakedLin + nightAmbFill) * microRelief * lerp(1.0, hdAo, 0.70) * (1.0 - metallic) * (1.0 - saturate(envBrdf) * envVis);
+    float3 diffuseKeep = (1.0 - metallic) * (1.0 - saturate(envBrdf) * envVis);
+
+    // Legacy/night/tunnel fallback diffuse with normal-map relief.
+    float shNLuma = max(dot(shN, float3(0.2126, 0.7152, 0.0722)), 0.02);
+    float shBaseLuma = max(dot(shBase, float3(0.2126, 0.7152, 0.0722)), 0.02);
+    float directW = saturate(sunActive * max(sunStr, 0.35));
+    float microRelief = clamp((directW * NoL + (1.0 - directW) * shNLuma + 0.08) / (directW * NoL_base + (1.0 - directW) * shBaseLuma + 0.08), 0.38, 1.55);
+    float3 legacyDiff = (bakedLin + nightAmbFill) * microRelief * lerp(1.0, hdAo, 0.80) * diffuseKeep;
+
+    float3 diffuseTerm = legacyDiff;
+    if (!isNightStage && !smoothSurface && sunActive > 0.05 && texLumaLin > 0.008)
+    {
+        // True physical PBR daylight shading (~3.2:1 warm sunlit vs cool sky-lit contrast):
+        // - Warm direct sunlight with full 2K normal-mapped NoL (`physSunIrr`),
+        // - Cool L2 SH sky-dome irradiance + warm ground bounce on shaded verticals,
+        // - Physical dark charcoal tarmac albedo calibration on daytime asphalt so 2003 pale-grey
+        //   roads don't wash out white and 2K normal relief, specular, curbs, and shadows pop!
+        float3 pbrAlbedo = albedo * lerp(1.0, 0.58, roadMask);
+        float3 physSunIrr = sunChroma * lerp(1.05, 1.65, sunStr) * max(sunActive, 0.55);
+        float shL = max(dot(shN, float3(0.2126, 0.7152, 0.0722)), 0.02);
+        float3 shDirNorm = clamp(shN / shL, 0.72, 1.38);
+        float nUpSky = saturate(dot(N, worldUp) * 0.5 + 0.5);
+        float3 skyHemi = skyChroma * shDirNorm * lerp(0.32, 0.54, nUpSky);
+        float3 groundBounce = sunChroma * lerp(0.14, 0.04, nUpSky) * lerp(0.55, 1.0, sunStr);
+        float3 physSkyIrr = (skyHemi + groundBounce) * lerp(0.65, 1.0, saturate(bakedAoMask));
+        float3 pbrDiff = pbrAlbedo * (physSunIrr * NoL + physSkyIrr * lerp(0.30, 1.0, hdAo)) * diffuseKeep;
+        float relightMix = 0.85 * tunnelVis * (1.0 - 0.30 * smoothstep(0.82, 0.99, bakedLuma));
+        diffuseTerm = lerp(legacyDiff, pbrDiff, relightMix);
+    }
+
     float3 shadedLin = max(diffuseTerm + envSheen + specAdd, 0);
-    gPbrSpecOut = float4(max((envSheen + specAdd * 0.35) * distFade, 0), max(rough, 0.04));
-    bool allowSsrUnlit = !suppressScreenRefl && (smoothSurface || polishedFloor || (rough < 0.48));
+    // Keep only sky IBL sheen in gPbrSpecOut so direct sun specular (`specAdd`) is cleanly blocked
+    // inside cast sun shadows by `diffShadow` in xbox_ao_apply!
+    gPbrSpecOut = float4(max(envSheen * distFade, 0), max(rough, 0.04));
+    bool allowSsrUnlit = !suppressScreenRefl && (smoothSurface || polishedFloor || (roadMask < 0.35 && rough < 0.40));
     float ssrWeightUnlit = allowSsrUnlit ? saturate(max(envBrdf.r, max(envBrdf.g, envBrdf.b)) * envVis * specAo * distFade) : 0.0;
     // Output smooth per-pixel normal with positive roughness whenever we have interpolated vertex normals
     // or an HD normal map so ao_geometry / ao_apply / GTAO / SSGI / RTGI all use per-pixel normals.

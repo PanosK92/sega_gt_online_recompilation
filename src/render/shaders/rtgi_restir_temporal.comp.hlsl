@@ -174,10 +174,10 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float brightenRelease = smoothstep(0.04, 0.14, spatialMean - prevSkyVis - spatialSigma);
     float disocc = max(occluderRelease, brightenRelease);
 
-    // Limit temporal history more tightly during rapid motion and collapse on moving-occluder disocclusion.
+    // Limit temporal history cleanly during rapid motion while keeping GI reservoirs temporally stable.
     float motionPx = length(motion.xy * sizes.xy);
-    float maxM = lerp(16.0, 6.0, saturate(motionPx * 0.08));
-    float prevM = min(prev.M, maxM) * (1.0 - disocc * 0.90);
+    float maxM = lerp(24.0, 10.0, saturate(motionPx * 0.06));
+    float prevM = min(prev.M, maxM) * (1.0 - disocc * 0.85);
 
     // Combine current and temporal reservoirs via RIS.
     float3 currDir = rtgiSafeNormalize(curr.hitPos - worldPos, worldN);
@@ -208,7 +208,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     merged.M = totalM;
-    merged.wSum = (chosenPHat > 1e-5 && totalM > 0.0) ? min(totalWeight / (totalM * chosenPHat), 12.0) : 0.0;
+    merged.wSum = (chosenPHat > 1e-5 && totalM > 0.0) ? min(totalWeight / (totalM * chosenPHat), 4.5) : 0.0;
 
     // Neighborhood-clamped temporal EMA on sky visibility with instant moving-occluder release.
     float motionBoost = smoothstep(2.0, 16.0, motionPx);

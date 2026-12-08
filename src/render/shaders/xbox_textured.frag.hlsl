@@ -894,10 +894,11 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
 #endif
     float a = result.a, ref = alphaTest.x;
     float3 effectiveFog = fogColor.rgb;
+    float effectiveFogFactor = fogFactor;
 #ifdef XBOX_STAGE_IBL_BOUND
-    // Enhanced atmospheric fog: gently harmonize distant fog with live sky-horizon IBL
-    // and add directional Mie sun-inscatter glow when graphics upgrades are active.
-    // Preserves exact original fogColor.rgb whenever upgrades are off or fogFactor == 1.
+    // Enhanced atmospheric fog: harmonize distant fog with live sky-horizon IBL, gently clear
+    // legacy Xbox foreground grey haze while keeping seamless far-horizon blend, and add Mie sun glow.
+    // Preserves exact original fogColor.rgb and fogFactor whenever upgrades are off or fogFactor == 1.
     if (fogFactor < 0.999 && dot(eyePos, eyePos) > 1e-4)
     {
         StageIblData fogIbl = getStageIblCached();
@@ -906,9 +907,11 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
             float3 fogLin = decodeSRGBFast(fogColor.rgb);
             float3 horizonLin = lerp(fogIbl.skyHorizon, fogIbl.skyZenith, 0.28);
             bool nightFog = stageIblIsNight(fogIbl);
+            if (!nightFog)
+                effectiveFogFactor = pow(saturate(fogFactor), 0.52);
             // Distant horizon fog naturally picks up cool Rayleigh sky-scatter toward the horizon.
-            float3 rayleighHorizon = nightFog ? horizonLin : lerp(horizonLin, horizonLin * float3(0.84, 0.96, 1.15), 0.35 * fogIbl.sunStrength);
-            float atmoBlend = (nightFog ? 0.18 : 0.52) * fogIbl.liveValid;
+            float3 rayleighHorizon = nightFog ? horizonLin : lerp(horizonLin, horizonLin * float3(0.76, 0.94, 1.22), 0.55 * fogIbl.sunStrength);
+            float atmoBlend = (nightFog ? 0.18 : 0.72) * fogIbl.liveValid;
             float3 atmoLin = lerp(fogLin, rayleighHorizon, atmoBlend);
             if (fogIbl.sunStrength > 0.03 && dot(fogIbl.sunEyeDir, fogIbl.sunEyeDir) > 0.25)
             {
@@ -917,13 +920,13 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
                 float sDot = saturate(dot(viewRay, sunDir));
                 float sDot2 = sDot * sDot;
                 float sunGlow = sDot2 * sDot2 * sDot;
-                atmoLin += fogIbl.sunDiffuseLin * (sunGlow * fogIbl.sunStrength * 0.18);
+                atmoLin += fogIbl.sunDiffuseLin * (sunGlow * fogIbl.sunStrength * 0.22);
             }
             effectiveFog = colorRange(encodeSRGBFastHdr(atmoLin));
         }
     }
 #endif
-    result.rgb = lerp(effectiveFog, result.rgb, fogFactor);
+    result.rgb = lerp(effectiveFog, result.rgb, effectiveFogFactor);
 #if defined(XBOX_TRACK_LIGHTING) || defined(XBOX_REFLECTION_TABLE)
     // Ensure EVERY 3D surface writes a smooth per-pixel normal to ssrSurface (even without a normal map
     // or PBR) so GTAO, CORTAO, SSGI, RTGI, and SSR backface validation always see true per-pixel normals.

@@ -195,7 +195,7 @@ const Presentation presentation[]{
     {"game", "all_cars_buyable", mods_section, L"All cars buyable", "Make prize-only, stage-locked, Chronicle and Live cars buyable in their retail showrooms"},
     {"game", "randomize_car_prices", mods_section, L"Randomize car prices", "Vary showroom and sell prices realistically (-35% to +40%) using the seed"},
     {"game", "randomize_prize_cars", mods_section, L"Randomize prize cars", "Shuffle the 31 Career prize cars across Official & Event races, or pick any retail car"},
-    {"game", "randomize_career_rivals", mods_section, L"Randomize career rivals", "Replace AI opponents in Career Official and Event races (class-matched or any car)"},
+    {"game", "randomize_career_rivals", mods_section, L"Randomize career rivals", "Replace AI opponents in Career races (keeps themed Event rules, opens Winding Road to all cars)"},
     {"game", "random_starter_car", mods_section, L"Random starter car", "Start a new Career already owning a random car (Starter tier <= $20k or Any car)"},
     {"game", "starting_cash", mods_section, L"Starting cash", "Starting credits for a new Career"},
     {"game", "randomizer_seed", mods_section, L"Randomizer seed", "Shared seed for price, prize, rival and starter car randomizers (blank = default)"},

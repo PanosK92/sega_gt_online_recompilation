@@ -122,13 +122,13 @@ float3 rtgiShadeHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoo
     float skyFillWeight = (skyHorizon.w > 0.5) ? 0.10 : 0.22;
     float3 ambientSky = rtgiSampleSky(hitN) * skyFillWeight;
 
-    // Energy-conserving bounce albedo: preserve true physical reflectance (<= 0.72)
+    // Energy-conserving bounce albedo: preserve true physical reflectance (<= 0.76)
     // so multi-bounce SHaRC accumulation stays strictly convergent and never looks self-lit.
     float3 bounceAlbedo = saturate(albedo);
     float bLuma = rtgiLuma(bounceAlbedo);
-    if (bLuma > 0.72) bounceAlbedo *= 0.72 / bLuma;
+    if (bLuma > 0.76) bounceAlbedo *= 0.76 / bLuma;
 
-    float3 worldOutgoing = bounceAlbedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.40) + albedo * emissiveBoost;
+    float3 worldOutgoing = bounceAlbedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.48) + albedo * emissiveBoost;
 
     // 5. Hybrid On-Screen Radiance Enhancement:
     // If the hit point is cleanly visible in the current rendered frame (depth AND normal validated),
@@ -172,16 +172,16 @@ float3 rtgiShadeHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoo
                     float edgeFade = saturate(min(min(hitUV.x, hitUV.y), min(1.0 - hitUV.x, 1.0 - hitUV.y)) * 12.0);
                     float depthMatch = saturate(1.0 - posErr / tol);
                     float normMatch = smoothstep(0.45, 0.85, normalAgree);
-                    float blend = edgeFade * depthMatch * normMatch * 0.65;
-                    worldOutgoing = lerp(worldOutgoing, screenLin, blend);
+                    float blend = edgeFade * depthMatch * normMatch * 0.68;
+                    worldOutgoing = lerp(worldOutgoing, screenLin * 1.05, blend);
                 }
             }
         }
     }
 
-    // Soft firefly limiter while preserving vivid colored bounce and bright sunlit concrete.
+    // Firefly limiter so single-ray bright hits cannot cause spatial/temporal boiling while keeping bounce punch.
     float peak = max(worldOutgoing.r, max(worldOutgoing.g, worldOutgoing.b));
-    if (peak > 6.0) worldOutgoing *= 6.0 / peak;
+    if (peak > 5.0) worldOutgoing *= 5.0 / peak;
 
     // Feed shaded outgoing radiance back into the World-Space Spatial Hash Radiance Cache for next-frame multi-bounce.
     rtgiUpdateRadianceCache(gRadianceHash, hitPos, hitN, camDist, worldOutgoing, currentFrame);
@@ -312,9 +312,10 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
             sampleRad = rtgiShadeHit(sampleHitPos, hitN, albedo, emissive, camDist, currentFrame, camPos);
 
-            // Multi-scale world-space sky visibility: strong contact darkening under car chassis/tires
-            // (0.15..2.2m), car-body/wall/barrier occlusion (2.2..12m), and canopy/bridge occlusion (12..45m).
-            skyVisAccum += smoothstep(0.15, 2.2, hitT) * 0.45 + smoothstep(2.2, 12.0, hitT) * 0.40 + smoothstep(12.0, 45.0, hitT) * 0.15;
+            // True physical multi-scale sky visibility:
+            // tight contact occlusion under car chassis/tires (<1.8m), strong occlusion from adjacent
+            // cars/pit-walls/canopies/bridges (1.8..14m), and gradual horizon sky opening (14..50m).
+            skyVisAccum += smoothstep(0.15, 1.8, hitT) * 0.16 + smoothstep(1.8, 14.0, hitT) * 0.36 + smoothstep(14.0, 50.0, hitT) * 0.33;
         }
         else
         {
@@ -343,7 +344,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     // Finalize initial reservoir unbiased contribution weight W = wSum / (M * p_hat).
     float W = (chosenTargetPdf > 1e-5 && res.M > 0.0) ? (res.wSum / (res.M * chosenTargetPdf)) : 0.0;
-    res.wSum = min(W, 12.0);
+    res.wSum = min(W, 4.5);
     res.skyVis = skyVisAccum * (1.0 / float(NUM_RAYS));
     gReservoirOut[outIdx] = res;
     // Publish current-frame raw sky visibility + linear depth in scratch half_gi_tex for

@@ -337,6 +337,9 @@ private:
     bool randomizer_prizes_patched = false;
     std::string randomizer_prizes_applied_mode = "off";
     std::string randomizer_prizes_applied_seed;
+    bool randomizer_winding_road_backed_up = false;
+    uint8_t randomizer_orig_winding_road_elig = 4u;
+    bool randomizer_winding_road_open = false;
 
     // Career prize multiplier state (emulation thread).
     bool prize_tables_backed_up = false;

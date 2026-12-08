@@ -43,7 +43,8 @@ float3 eval_gt7_linear(int2 px, int2 maxCoord, float expScale, out float outAlph
         float darkStage = saturate(fuseFlags.z);
         float toeMask = (1.0 - smoothstep(0.0, 0.14, luma)) * smoothstep(0.0004, 0.0035, luma);
         float shadowLift = 1.0 + lerp(0.0, 0.68, darkStage) * toeMask;
-        float dayCurve = (darkStage >= 0.999) ? 1.0 : min(exp2((lerp(1.06, 1.0, darkStage) - 1.0) * log2((luma + 0.05) * 4.0)), 1.04);
+        float dayContrast = lerp(1.10, 1.0, darkStage);
+        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.88, 1.16);
         float gradeScale = shadowLift * dayCurve;
         linearColor *= gradeScale;
         luma *= gradeScale;
@@ -51,8 +52,8 @@ float3 eval_gt7_linear(int2 px, int2 maxCoord, float expScale, out float outAlph
         float peak = max(linearColor.r, max(linearColor.g, linearColor.b));
         float trough = min(linearColor.r, min(linearColor.g, linearColor.b));
         float sat = (peak - trough) / max(peak, 1e-4);
-        float lumaWeight = smoothstep(0.008, 0.060, luma) * (1.0 - 0.40 * smoothstep(0.55, 1.50, luma));
-        float chromaBoost = 1.0 + lerp(0.26, 0.06, sat) * lumaWeight;
+        float lumaWeight = smoothstep(0.008, 0.060, luma) * (1.0 - 0.35 * smoothstep(0.55, 1.50, luma));
+        float chromaBoost = 1.0 + lerp(0.32, 0.08, sat) * lumaWeight;
         linearColor = max(luma + (linearColor - luma) * chromaBoost, 0.0);
     }
 

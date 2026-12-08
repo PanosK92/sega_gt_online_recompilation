@@ -154,10 +154,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     if (hasBounce)
     {
         float estIrr = max(hemi + sunTerm, 0.26);
-        float3 estAlbedo = clamp(diffuseLit / estIrr, 0.0, 0.85);
+        float3 estAlbedo = clamp(diffuseLit / estIrr, 0.0, 0.88);
         // Preserve hue in dark crevices without inventing color on pure-black tires/voids.
         float diffLum = dot(diffuseLit, float3(0.2126, 0.7152, 0.0722));
-        float darkGate = smoothstep(rtgiActive ? 0.002 : 0.003, rtgiActive ? 0.018 : 0.025, diffLum);
+        float darkGate = smoothstep(rtgiActive ? 0.0015 : 0.0025, rtgiActive ? 0.015 : 0.022, diffLum);
         estAlbedo *= darkGate;
 
         // Attenuate diffuse bounce on smooth mirror-like / chrome pixels.
@@ -167,14 +167,14 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
             float specFrac = specLum / max(specLum + diffLum, 1e-4);
             diffuseShare = rtgiActive
-                ? (lerp(1.0, 0.42, saturate(specFrac)) * smoothstep(0.02, 0.16, rough))
-                : (lerp(1.0, 0.25, saturate(specFrac * 1.15)) * smoothstep(0.05, 0.25, rough));
+                ? (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough))
+                : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
         }
 
         // Soft highlight shoulder prevents blowing out already-bright sunlit surfaces while
         // letting bounce light cleanly warm and lift shadowed undersides, walls, and curbs.
         float linLum = dot(groundedLin, float3(0.2126, 0.7152, 0.0722));
-        float shoulder = 1.0 / (1.0 + linLum * 0.55);
+        float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.32 : 0.42));
         float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
         float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * grid.w * diffuseShare * shoulder);
         finalLin = max(groundedLin + max(diffuseBounce, 0), groundedLin);

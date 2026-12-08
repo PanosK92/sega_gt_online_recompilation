@@ -123,18 +123,49 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
 {
     bool want_prices = false;
     std::string want_prizes;
+    std::string want_rivals;
     std::string want_seed;
     {
         std::lock_guard guard(lock);
         want_prices = settings.randomize_car_prices;
         want_prizes = settings.randomize_prize_cars;
+        want_rivals = settings.randomize_career_rivals;
         want_seed = settings.randomizer_seed;
     }
 
+    const bool want_winding_open = (want_rivals != "off");
     const bool prices_dirty = (want_prices != randomizer_prices_patched) ||
                               (want_prices && want_seed != randomizer_prices_applied_seed);
     const bool prizes_dirty = (want_prizes != randomizer_prizes_applied_mode) ||
                               (want_prizes != "off" && want_seed != randomizer_prizes_applied_seed);
+    const bool winding_dirty = (want_winding_open != randomizer_winding_road_open);
+    if (!prices_dirty && !prizes_dirty && !winding_dirty)
+        return;
+
+    // 0. Winding Road Race (event index 15, eligibility byte at 0x439dba + 15 * 0xc = 0x439e6e):
+    // when Career Rival Randomizer is enabled, open Winding Road Race to all cars (0xff = any)
+    // as the intentional open-class offroad exception alongside themed Event preservation.
+    if (winding_dirty)
+    {
+        if (!randomizer_winding_road_backed_up)
+        {
+            randomizer_orig_winding_road_elig = c.rd8(0x439e6eu);
+            randomizer_winding_road_backed_up = true;
+        }
+        if (want_winding_open)
+        {
+            c.wr8(0x439e6eu, 0xffu);
+            randomizer_winding_road_open = true;
+            log << "Opened Winding Road Race eligibility to all cars for Career Rival Randomizer.\n" << std::flush;
+        }
+        else
+        {
+            c.wr8(0x439e6eu, randomizer_orig_winding_road_elig);
+            randomizer_winding_road_open = false;
+            log << "Restored original Winding Road Race car eligibility.\n" << std::flush;
+        }
+    }
+
     if (!prices_dirty && !prizes_dirty)
         return;
 
@@ -308,6 +339,69 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
     const uint32_t license = c.rd8(0x4e4332u);
     const uint32_t player_model = c.rd32(0x523338u);
 
+    // Keep themed Career Event Races faithful to their allowed car rosters:
+    //   ev 1  (33): American Muscle Cars (LIST[6])
+    //   ev 2  (34): Vintage Battle       (LIST[7])
+    //   ev 3  (35): One Make Race        (player's exact car)
+    //   ev 8  (40): Battle of 70's       (year 70..79)
+    //   ev 9  (41): Battle of 80's       (year 80..89)
+    //   ev 10 (42): Battle of 90's       (year 90..99)
+    //   ev 11 (43): Hot Hatch Event      (LIST[1])
+    //   ev 12 (44): Group B Monsters     (LIST[5])
+    //   ev 13 (45): Super Car Event      (LIST[2])
+    //   ev 14 (46): Touring Car Race     (LIST[3])
+    // Winding Road Race (ev 15 / 47) is intentionally left open to the full retail roster.
+    std::vector<uint16_t> theme_pool;
+    bool is_themed_event = false;
+    if (c.eip == 0x137e18u && event_id >= 32u && event_id < 48u)
+    {
+        const uint32_t ev = event_id - 32u;
+        if (ev == 3u)
+        {
+            // One Make Race: keep every opponent in the player's car (already populated by 0x133c00 case 3).
+            log << "Preserved One Make Race rivals (event=" << event_id << ", model=" << player_model << ").\n" << std::flush;
+            return;
+        }
+        if (ev != 15u)
+        {
+            const int8_t elig = int8_t(c.rd8(0x439dbau + ev * 0xcu));
+            if (elig >= 8 && elig <= 10)
+            {
+                const int min_year = (elig == 8) ? 70 : (elig == 9) ? 80 : 90;
+                const int max_year = min_year + 9;
+                for (const uint16_t m : randomizer_retail_models)
+                {
+                    const int yr = int(int8_t(c.rd8(0x42dd84u + uint32_t(m) * 0x18u)));
+                    if (yr >= min_year && yr <= max_year)
+                    {
+                        theme_pool.push_back(m);
+                    }
+                }
+                is_themed_event = !theme_pool.empty();
+            }
+            else if (elig >= 0)
+            {
+                const uint32_t list_ptr = c.rd32(0x439d70u + uint32_t(elig) * 8u);
+                const int list_cnt = int(int8_t(c.rd8(0x439d74u + uint32_t(elig) * 8u)));
+                if (list_ptr != 0u && list_cnt > 0)
+                {
+                    std::array<bool, 175> seen{};
+                    for (int i = 0; i < list_cnt; ++i)
+                    {
+                        const int16_t m = int16_t(c.rd16(list_ptr + uint32_t(i) * 2u));
+                        if (m >= 0 && m < 175 && !seen[size_t(m)])
+                        {
+                            seen[size_t(m)] = true;
+                            theme_pool.push_back(uint16_t(m));
+                        }
+                    }
+                    is_themed_event = !theme_pool.empty();
+                }
+            }
+        }
+    }
+    const std::vector<uint16_t>& active_pool = is_themed_event ? theme_pool : randomizer_retail_models;
+
     uint64_t race_seed = hash_randomizer_seed(seed_text) ^ 0x524956414c5331ull;
     race_seed ^= uint64_t(event_id + 1u) * 0x9e3779b97f4a7c15ull;
     race_seed ^= uint64_t(days + 1u) * 0xbf58476d1ce4e5b9ull;
@@ -318,17 +412,18 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
     auto pick_rival = [&](uint32_t orig_model, std::set<uint16_t>& used) -> uint16_t
     {
         std::vector<uint16_t> candidates;
+        unsigned target_cls = sgt::stock_car_class(orig_model);
+        if (target_cls == 0u)
+            target_cls = sgt::stock_car_class(player_model);
+
         if (mode == "class")
         {
-            unsigned target_cls = sgt::stock_car_class(orig_model);
-            if (target_cls == 0u)
-                target_cls = sgt::stock_car_class(player_model);
-            for (const uint16_t m : randomizer_retail_models)
+            for (const uint16_t m : active_pool)
                 if (m != player_model && !used.count(m) && sgt::stock_car_class(m) == target_cls)
                     candidates.push_back(m);
             if (candidates.empty())
             {
-                for (const uint16_t m : randomizer_retail_models)
+                for (const uint16_t m : active_pool)
                 {
                     const unsigned cls = sgt::stock_car_class(m);
                     if (m != player_model && !used.count(m) && cls != 0u &&
@@ -339,10 +434,26 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
         }
         if (candidates.empty())
         {
-            for (const uint16_t m : randomizer_retail_models)
+            for (const uint16_t m : active_pool)
                 if (m != player_model && !used.count(m))
                     candidates.push_back(m);
         }
+        // When a themed event has fewer eligible cars than grid slots (e.g., 16-car Group B / Vintage / Touring),
+        // repeat from the event's allowed roster instead of pulling off-theme cars.
+        if (candidates.empty() && mode == "class")
+        {
+            for (const uint16_t m : active_pool)
+                if (m != player_model && sgt::stock_car_class(m) == target_cls)
+                    candidates.push_back(m);
+        }
+        if (candidates.empty())
+        {
+            for (const uint16_t m : active_pool)
+                if (m != player_model)
+                    candidates.push_back(m);
+        }
+        if (candidates.empty())
+            candidates = active_pool;
         if (candidates.empty())
             return uint16_t(orig_model < 175u ? orig_model : 0u);
         const uint16_t chosen = candidates[rng.next_bound(uint32_t(candidates.size()))];
@@ -360,7 +471,7 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
     if (human_cars == 1u && total_cars >= 2u && total_cars <= 16u)
     {
         std::set<uint16_t> used;
-        log << "Randomized Career rivals (" << mode << ", event=" << event_id << "):";
+        log << "Randomized Career rivals (" << mode << (is_themed_event ? ", themed" : "") << ", event=" << event_id << "):";
         for (uint32_t i = 1u; i < total_cars; ++i)
         {
             const uint32_t orig = c.rd32(0x523338u + i * 4u);
@@ -371,6 +482,36 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
             log << " " << chosen << "/" << paint;
         }
         log << ".\n" << std::flush;
+
+        // Re-sort AI starting grid positions by benchmark rating (fastest AI on pole, player at back),
+        // matching Assign_race_starting_grid (0x798e0).
+        const uint32_t spec_base = c.rd32(0x42ede0u);
+        if (spec_base != 0u)
+        {
+            std::vector<uint32_t> ai_slots;
+            ai_slots.reserve(total_cars - 1u);
+            for (uint32_t i = 1u; i < total_cars; ++i)
+                ai_slots.push_back(i);
+            std::stable_sort(ai_slots.begin(), ai_slots.end(),
+                             [&](uint32_t a, uint32_t b)
+                             {
+                                 const uint32_t ma = c.rd32(0x523338u + a * 4u);
+                                 const uint32_t mb = c.rd32(0x523338u + b * 4u);
+                                 const uint16_t ra = ma < 175u ? c.rd16(spec_base + ma * 0x18u + 0x16u) : 0xffffu;
+                                 const uint16_t rb = mb < 175u ? c.rd16(spec_base + mb * 0x18u + 0x16u) : 0xffffu;
+                                 return ra < rb;
+                             });
+            c.wr32(0x5233f8u, total_cars - 1u);
+            c.wr32(0x523438u, 1u);
+            c.wr32(0x523478u, total_cars - 1u);
+            for (uint32_t rank = 0u; rank < ai_slots.size(); ++rank)
+            {
+                const uint32_t slot = ai_slots[rank];
+                c.wr32(0x5233f8u + slot * 4u, rank);
+                c.wr32(0x523438u + slot * 4u, rank + 2u);
+                c.wr32(0x523478u + slot * 4u, rank);
+            }
+        }
         return;
     }
 
@@ -616,7 +757,13 @@ void XboxQol::apply_career_grid_size(Cpu& c, std::ostream& log)
     }
 
     c.wr32(0x523274u, uint32_t(want_grid));
-    if (c.eip == 0x133dacu || c.eip == 0x133dd6u)
+    if (c.eip == 0x128004u)
+    {
+        // Official Race setup (0x127f10) keeps the clamped car count in eax until 0x12812e / 0x128147
+        // where it computes opponent_count = eax - DAT_00523270 for FUN_000797e0.
+        c.r[0] = uint32_t(want_grid);
+    }
+    else if (c.eip == 0x133dacu || c.eip == 0x133dd6u)
     {
         // Both Event Race cases still hold the clamped car count in edx right after the switch ijmp.
         c.r[2] = uint32_t(want_grid);

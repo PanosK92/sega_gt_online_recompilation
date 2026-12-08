@@ -70,8 +70,8 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 bestIrr = 0.0;
     float bestSky = 1.0;
 
-    [unroll] for (int dy = -2; dy <= 2; ++dy)
-    [unroll] for (int dx = -2; dx <= 2; ++dx)
+    [unroll] for (int dy = -3; dy <= 3; ++dy)
+    [unroll] for (int dx = -3; dx <= 3; ++dx)
     {
         int2 q = center + int2(dx, dy);
         if (any(q < 0) || any(q >= halfSize)) continue;
@@ -106,7 +106,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         float off2 = dot(offset, offset);
 
         float geomW = normalWeight * exp(-(planeDist * invPlaneDenom + dz * invDepthDenom));
-        float w = geomW * exp(-off2 * 0.14);
+        float w = geomW * exp(-off2 * 0.075);
         irrSum += tap.rgb * w;
         weightSum += w;
         if (abs(dx) <= 1 && abs(dy) <= 1)

@@ -208,8 +208,8 @@ float3 rtgiSampleSky(float3 worldDir)
     if (sunDirStrength.w > 0.05)
     {
         float sunAlign = saturate(dot(worldDir, sunDirStrength.xyz));
-        float sunLobe = pow(sunAlign, 6.0) * 0.45 * sunDirStrength.w;
-        sky = lerp(sky, max(sky, skySunSide.rgb), sunLobe);
+        float sunLobe = pow(sunAlign, 5.0) * 0.62 * sunDirStrength.w;
+        sky = lerp(sky, max(sky, skySunSide.rgb * 1.25), sunLobe);
     }
     return max(sky, 0.0);
 }
@@ -276,14 +276,17 @@ void rtgiUpdateRadianceCache(RWStructuredBuffer<RtHashCell> cache, float3 worldP
             uint age = currentFrame - cache[idx].lastFrame;
             if (age > 16u || count >= 64u)
             {
-                // Smoothly halve running totals to keep exponential moving average responsive.
+                // Atomically halve running totals to keep exponential moving average responsive without data races.
                 uint orig = 0u;
                 InterlockedCompareExchange(cache[idx].sampleCount, count, max(count >> 1u, 1u), orig);
                 if (orig == count)
                 {
-                    cache[idx].rAccum = cache[idx].rAccum >> 1u;
-                    cache[idx].gAccum = cache[idx].gAccum >> 1u;
-                    cache[idx].bAccum = cache[idx].bAccum >> 1u;
+                    uint curR = cache[idx].rAccum;
+                    uint curG = cache[idx].gAccum;
+                    uint curB = cache[idx].bAccum;
+                    InterlockedAdd(cache[idx].rAccum, 0u - (curR >> 1u));
+                    InterlockedAdd(cache[idx].gAccum, 0u - (curG >> 1u));
+                    InterlockedAdd(cache[idx].bAccum, 0u - (curB >> 1u));
                 }
             }
             InterlockedAdd(cache[idx].rAccum, qR);

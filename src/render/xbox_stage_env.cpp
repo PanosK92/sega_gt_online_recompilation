@@ -553,10 +553,10 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
     const bool is_course = stage_lighting.from_course_table;
     const float sun_s1 = std::sqrt((std::max)(stage_lighting.sun_strength, 0.0f));
     const float env_scale = is_course
-        ? (stage_lighting.is_night ? 0.52f : (0.55f + 0.45f * sun_s1 * std::sqrt(sun_s1)))
-        : 1.0f;
+        ? (stage_lighting.is_night ? 0.52f : (0.68f + 0.32f * sun_s1 * std::sqrt(sun_s1)))
+        : 1.02f;
     const float env_hot = is_course
-        ? (stage_lighting.is_night ? 0.25f : (0.20f + 0.45f * stage_lighting.sun_strength))
+        ? (stage_lighting.is_night ? 0.28f : (0.35f + 0.45f * stage_lighting.sun_strength))
         : 1.75f;
     {
         SDL_GPUStorageTextureReadWriteBinding src_faces[6]{};

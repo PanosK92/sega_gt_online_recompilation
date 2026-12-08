@@ -31,7 +31,7 @@ float3 evalReservoirIrradiance(RtReservoir r, float3 worldPos, float3 worldN)
     // so (NoL * W) integrates cos(theta) dw = PI * avg(L_o) = true incident irradiance (W/m^2).
     float3 irr = r.radiance * (NoL * r.wSum);
     float peak = max(irr.r, max(irr.g, irr.b));
-    if (peak > 5.5) irr *= 5.5 / peak;
+    if (peak > 3.5) irr *= 3.5 / peak;
     return max(irr, 0.0);
 }
 
@@ -79,18 +79,22 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 worldPos = rtgiViewToWorldPos(viewPos);
     float3 worldN = rtgiViewToWorldDir(viewN);
 
-    // Combine center reservoir + 7 spatial bilateral neighbors for smooth indirect bounce irradiance.
-    float3 irrSum = evalReservoirIrradiance(center, worldPos, worldN);
+    // Combine center reservoir + 16 deterministic two-ring bilateral neighbors (zero frame-to-frame
+    // random rotation jitter) for silky-smooth, flicker-free indirect bounce irradiance.
+    float3 centerIrr = evalReservoirIrradiance(center, worldPos, worldN);
+    float3 irrSum = centerIrr;
     float weightSum = 1.0;
 
-    uint rng = rtgiSeed(hp, frameFlags.x, 3u);
-    float baseAngle = rtgiRand(rng) * RTGI_TWO_PI;
+    // Static per-pixel interleaved gradient rotation breaks grid banding without temporal boiling.
+    float baseAngle = frac(52.9829189 * frac(dot(float2(hp), float2(0.06711056, 0.00583715)))) * RTGI_TWO_PI;
 
-    static const uint SPATIAL_TAPS = 7u;
+    static const uint SPATIAL_TAPS = 16u;
     [unroll] for (uint ti = 0u; ti < SPATIAL_TAPS; ++ti)
     {
-        float ang = baseAngle + float(ti) * (RTGI_TWO_PI / float(SPATIAL_TAPS));
-        float rad = lerp(2.0, 9.0, (float(ti) + rtgiRand(rng)) / float(SPATIAL_TAPS));
+        bool outerRing = (ti >= 8u);
+        uint ringIdx = ti & 7u;
+        float ang = baseAngle + float(ringIdx) * (RTGI_TWO_PI / 8.0) + (outerRing ? (RTGI_TWO_PI / 16.0) : 0.0);
+        float rad = outerRing ? 6.5 : 2.5;
         int2 nHp = int2(hp) + int2(round(float2(cos(ang), sin(ang)) * rad));
         if (any(nHp < 0) || any(nHp >= int2(halfSize))) continue;
 
@@ -120,8 +124,14 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
             ? rtgiJacobian(nr.hitPos, nr.hitNormal, worldPos, nWorldPos)
             : 1.0;
 
-        float w = pow(saturate(nd), 6.0) * exp(-zDiff / max(0.20, z * 0.03));
-        float3 nIrr = evalReservoirIrradiance(nr, worldPos, worldN) * jac;
+        float ringW = outerRing ? 0.55 : 1.0;
+        float w = ringW * pow(saturate(nd), 6.0) * exp(-zDiff / max(0.20, z * 0.03));
+        float3 nIrr = evalReservoirIrradiance(nr, worldPos, worldN) * min(jac, 1.5);
+        // Firefly-suppress extreme single-neighbor outliers relative to running average.
+        float runningLuma = rtgiLuma(irrSum / weightSum);
+        float nLuma = rtgiLuma(nIrr);
+        float maxAllowed = max(runningLuma * 2.5, 0.40) + 0.35;
+        if (nLuma > maxAllowed) nIrr *= maxAllowed / nLuma;
         irrSum += nIrr * w;
         weightSum += w;
     }

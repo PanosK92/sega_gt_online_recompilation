@@ -133,8 +133,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     // including off-screen cars, barriers, buildings, bridges & showroom interiors!).
     if (hasRtRefl && usePbrPath)
     {
-        float rtRoughFade = 1.0 - smoothstep(0.32, 0.48, ssrRough);
-        float rtDistFade = parked ? 1.0 : (1.0 - smoothstep(95.0, 160.0, z));
+        float rtRoughFade = 1.0 - smoothstep(0.38, 0.56, ssrRough);
+        float rtDistFade = parked ? 1.0 : (1.0 - smoothstep(105.0, 175.0, z));
         if (rtRoughFade <= 0.002 || rtDistFade <= 0.002) return color;
 
         float4 centerRt = rtRefl.SampleLevel(rtReflLinear, uv, 0);
@@ -184,9 +184,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         if (parked)
         {
             // Indoor showroom/garage TLAS geometry is low-detail unlit panels; preserve authored
-            // studio softbox highlights from the showroom cubemap while blending 3D RT reflections.
-            rtRadiance = max(rtRadiance, clampedFallback * 0.55);
-            confidence *= 0.60;
+            // studio softbox highlights from the showroom cubemap while showcasing crisp 3D RT reflections.
+            rtRadiance = max(rtRadiance, clampedFallback * 0.48);
+            confidence *= 0.82;
         }
         float3 finalLin = max(sceneLin + confidence * (rtRadiance - clampedFallback), 0.0);
         return float4(encodeSRGB(finalLin), color.a);

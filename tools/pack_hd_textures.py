@@ -3,8 +3,10 @@ and curated HD UI PNGs into pre-mipped DX10 .dds files (BC7/BC5 compressed by de
 + index.txt for runtime loading in binaries/textures/, with optional --zip release packaging.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
+import os
 import re
 import shutil
 import struct
@@ -424,6 +426,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Pack Sega GT Online HD PBR + UI texture pack")
     parser.add_argument("--uncompressed", action="store_true", help="Write uncompressed RGBA8/RG8 DDS instead of BC7/BC5")
     parser.add_argument("--force", action="store_true", help="Force repack of all DDS files")
+    parser.add_argument("--workers", type=int, default=max(1, min(8, (os.cpu_count() or 4) // 2)), help="Parallel compression workers (default: auto)")
     parser.add_argument("--zip", nargs="?", const="default", metavar="OUT_ZIP", help="Also build shippable release ZIP (default: release/sega_gt_online_hd_textures.zip)")
     args = parser.parse_args()
 
@@ -449,29 +452,32 @@ def main() -> int:
     packed_ui = 0
 
     pbr_hash_re = re.compile(r"^(.+)__([0-9a-fA-F]{16})_albedo$")
-    pbr_jobs: list[tuple[str, str]] = []
-    seen_pbr_stems: set[str] = set()
+    pbr_jobs: list[tuple[str, str, Path]] = []
+    seen_pbr_hashes: set[str] = set()
     for stem in sorted(STARTER_SOURCES.keys()):
-        pbr_jobs.append((stem, f"{hashes[stem]:016x}"))
-        seen_pbr_stems.add(stem)
+        hex_h = f"{hashes[stem]:016x}"
+        pbr_jobs.append((stem, hex_h, pbr_dir))
+        seen_pbr_hashes.add(hex_h)
     if pbr_dir.is_dir():
-        for alb_png in sorted(pbr_dir.glob("*_albedo.png")):
+        for alb_png in sorted(pbr_dir.rglob("*_albedo.png")):
             m = pbr_hash_re.match(alb_png.stem)
             if not m:
                 continue
-            stem = f"{m.group(1)}__{m.group(2).lower()}"
-            if stem in seen_pbr_stems:
+            hex_h = m.group(2).lower()
+            stem = f"{m.group(1)}__{hex_h}"
+            if hex_h in seen_pbr_hashes:
                 continue
-            seen_pbr_stems.add(stem)
-            pbr_jobs.append((stem, m.group(2).lower()))
+            seen_pbr_hashes.add(hex_h)
+            pbr_jobs.append((stem, hex_h, alb_png.parent))
 
-    for stem, hex_h in pbr_jobs:
-        alb_src = pbr_dir / f"{stem}_albedo.png"
-        nrm_src = pbr_dir / f"{stem}_normal.png"
-        rgh_src = pbr_dir / f"{stem}_roughness.png"
-        met_src = pbr_dir / f"{stem}_metalness.png"
+    def process_pbr_job(job: tuple[str, str, Path]) -> tuple[str, str, int] | None:
+        stem, hex_h, src_dir = job
+        alb_src = src_dir / f"{stem}_albedo.png"
+        nrm_src = src_dir / f"{stem}_normal.png"
+        rgh_src = src_dir / f"{stem}_roughness.png"
+        met_src = src_dir / f"{stem}_metalness.png"
         if not alb_src.is_file():
-            continue
+            return None
 
         alb_dst = out_dir / f"{stem}_albedo.dds"
         nrm_dst = out_dir / f"{stem}_normal.dds"
@@ -481,20 +487,35 @@ def main() -> int:
             if needs_repack(alb_dst, alb_src, force=args.force, expected_dxgi=expected_albedo_dxgi):
                 aw, ah, am = pack_albedo(alb_src, alb_dst)
                 compress_dds_bc(alb_dst, "BC7_UNORM", texconv)
-                print(f"Packed PBR albedo {stem}: {aw}x{ah} ({am} mips){' [BC7]' if use_bc else ''}")
+                print(f"Packed PBR albedo {stem}: {aw}x{ah} ({am} mips){' [BC7]' if use_bc else ''}", flush=True)
             if nrm_src.is_file() and needs_repack(nrm_dst, nrm_src, force=args.force, expected_dxgi=expected_normal_dxgi):
                 nw, nh, nm = pack_normal(nrm_src, nrm_dst)
                 compress_dds_bc(nrm_dst, "BC5_UNORM", texconv)
-                print(f"Packed PBR normal {stem}: {nw}x{nh} ({nm} mips){' [BC5]' if use_bc else ''}")
+                print(f"Packed PBR normal {stem}: {nw}x{nh} ({nm} mips){' [BC5]' if use_bc else ''}", flush=True)
             if rgh_src.is_file() and met_src.is_file() and nrm_src.is_file() and needs_repack(orm_dst, rgh_src, met_src, nrm_src, force=args.force, expected_dxgi=expected_albedo_dxgi):
                 ow, oh, om = pack_orm(rgh_src, met_src, nrm_src, orm_dst)
                 compress_dds_bc(orm_dst, "BC7_UNORM", texconv)
-                print(f"Packed PBR ORM    {stem}: {ow}x{oh} ({om} mips){' [BC7]' if use_bc else ''}")
+                print(f"Packed PBR ORM    {stem}: {ow}x{oh} ({om} mips){' [BC7]' if use_bc else ''}", flush=True)
         except Exception as exc:
-            print(f"[skip] PBR {stem} (likely mid-write): {exc}")
-            continue
+            print(f"[skip] PBR {stem} (likely mid-write): {exc}", flush=True)
+            return None
 
         sz = sum(p.stat().st_size for p in (alb_dst, nrm_dst, orm_dst) if p.is_file())
+        return (stem, hex_h, sz)
+
+    pbr_results: list[tuple[str, str, int]] = []
+    if args.workers > 1 and len(pbr_jobs) > 1:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            for res in pool.map(process_pbr_job, pbr_jobs):
+                if res is not None:
+                    pbr_results.append(res)
+    else:
+        for job in pbr_jobs:
+            res = process_pbr_job(job)
+            if res is not None:
+                pbr_results.append(res)
+
+    for stem, hex_h, sz in pbr_results:
         total_bytes += sz
         lines.append(f"{hex_h} {stem}")
         for alias_h in PBR_HASH_ALIASES.get(hex_h, []):
@@ -515,13 +536,13 @@ def main() -> int:
 
     hash_re = re.compile(r"^(.+)__([0-9a-fA-F]{16})(__up)?$")
     seen_hashes: set[str] = set()
-    # Process single-sprite PNGs and stitched 640x480 backgrounds BEFORE legacy sprite sheets
-    # so newly recreated individual HD PNGs always override older sheet entries.
-    all_ui_pngs = sorted(ui_hd_dir.rglob("*.png"))
-    ordered_ui_pngs = (
-        [p for p in all_ui_pngs if p.stem.lower() not in sheet_manifests]
-        + [p for p in all_ui_pngs if p.stem.lower() in sheet_manifests]
-    )
+    # Explicit per-hash artwork takes precedence over tiles cut from composite images.
+    ordered_ui_pngs = sorted(ui_hd_dir.rglob("*.png"), key=lambda p: (
+        p.stem.lower() in sheet_manifests,
+        p.stem.lower() in STITCHED_TITLE_BACKGROUNDS,
+        p,
+    ))
+    single_ui_jobs: list[tuple[Path, str, str, bool]] = []
     for png in ordered_ui_pngs:
         if png.stem.lower() in sheet_manifests:
             meta = sheet_manifests[png.stem.lower()]
@@ -594,10 +615,13 @@ def main() -> int:
         if not m:
             continue
         base_name, hex_hash, is_upright = m.group(1), m.group(2).lower(), bool(m.group(3))
-        if hex_hash in seen_hashes:
+        if hex_hash in seen_hashes or hex_hash in seen_pbr_hashes:
             continue
         seen_hashes.add(hex_hash)
-        stem = f"ui_{base_name}__{hex_hash}"
+        single_ui_jobs.append((png, f"ui_{base_name}__{hex_hash}", hex_hash, is_upright))
+
+    def process_ui_job(job: tuple[Path, str, str, bool]) -> tuple[str, str, int] | None:
+        png, stem, hex_hash, is_upright = job
         alb_dst = out_dir / f"{stem}_albedo.dds"
         if needs_repack(alb_dst, png, force=args.force, expected_dxgi=expected_albedo_dxgi):
             try:
@@ -606,11 +630,20 @@ def main() -> int:
                     im = im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
                 aw, ah, am = pack_albedo_image(im, alb_dst)
                 compress_dds_bc(alb_dst, "BC7_UNORM", texconv)
-                print(f"Packed UI  albedo {stem}: {aw}x{ah} ({am} mips){' [flipped]' if is_upright else ''}{' [BC7]' if use_bc else ''}")
+                print(f"Packed UI  albedo {stem}: {aw}x{ah} ({am} mips){' [flipped]' if is_upright else ''}{' [BC7]' if use_bc else ''}", flush=True)
             except Exception as exc:
-                print(f"[skip] UI  {png.name} (likely mid-write): {exc}")
-                continue
-        total_bytes += alb_dst.stat().st_size
+                print(f"[skip] UI  {png.name} (likely mid-write): {exc}", flush=True)
+                return None
+        return (stem, hex_hash, alb_dst.stat().st_size)
+
+    if args.workers > 1 and len(single_ui_jobs) > 1:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            ui_results = [r for r in pool.map(process_ui_job, single_ui_jobs) if r is not None]
+    else:
+        ui_results = [r for r in (process_ui_job(j) for j in single_ui_jobs) if r is not None]
+
+    for stem, hex_hash, sz in ui_results:
+        total_bytes += sz
         lines.append(f"{hex_hash} {stem}")
         indexed_stems.append(stem)
         packed_ui += 1

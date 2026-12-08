@@ -999,26 +999,26 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                     }
                     else
                     {
-                        float maxDarken = shadowIblOk ? lerp(0.44, 0.66, shadowIbl.sunStrength) : 0.62;
-                        directDarken = clamp(options.x * 1.08, 0.36, maxDarken);
+                        float maxDarken = shadowIblOk ? lerp(0.66, 0.82, shadowIbl.sunStrength) : 0.76;
+                        directDarken = clamp(options.x * 1.35, 0.56, maxDarken);
                     }
                     float3 skyTint = float3(1.0, 1.0, 1.0);
                     if (!isParked)
                     {
                         if (shadowIblOk)
                         {
-                            float3 skyAvg = shadowIbl.skyZenith * 0.55 + shadowIbl.skyHorizon * 0.45;
+                            float3 skyAvg = shadowIbl.skyZenith * 0.62 + shadowIbl.skyHorizon * 0.38;
                             float skyAvgL = dot(skyAvg, float3(0.2126, 0.7152, 0.0722));
-                            float3 skyChroma = skyAvgL > 0.015 ? clamp(skyAvg / skyAvgL, 0.84, 1.16) : float3(0.92, 0.96, 1.05);
-                            skyTint = lerp(float3(1.0, 1.0, 1.0), skyChroma, 0.55);
+                            float3 skyChroma = skyAvgL > 0.015 ? clamp(skyAvg / skyAvgL, 0.74, 1.28) : float3(0.84, 0.93, 1.14);
+                            skyTint = lerp(float3(1.0, 1.0, 1.0), skyChroma, isNightShadow ? 0.35 : 0.85);
                         }
                         else
                         {
-                            skyTint = float3(0.92, 0.96, 1.04);
+                            skyTint = float3(0.84, 0.93, 1.14);
                         }
                     }
                     diffShadow = lerp(float3(1.0, 1.0, 1.0), (1.0 - directDarken) * skyTint, shadowFactor);
-                    specShadow = lerp(1.0, isNightShadow ? 0.82 : 0.72, shadowFactor);
+                    specShadow = lerp(1.0, isNightShadow ? 0.80 : 0.45, shadowFactor);
                     hasShadow = true;
                 }
             }
@@ -1150,16 +1150,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         if (rtgiActive && hasRtSkyVis)
         {
             // True Path-Traced GI Ambient Replacement:
-            // Deepen contact grounding where hemisphere sky rays are tightly occluded (under cars,
-            // wheel wells, bumpers, canopies) and apply subtle live sky chroma to shadowed ambient.
+            // Deepen contact grounding where hemisphere sky rays are occluded (under cars,
+            // wheel wells, bumpers, pit overhangs, bridges) and tint shadowed ambient with live sky chroma.
             float sunShareRt = saturate(aoViewUp.w);
             float sunFacingRt = 0.0;
             if (sunShareRt > 0.01 && dot(aoSunLight.xyz, aoSunLight.xyz) > 0.25)
                 sunFacingRt = saturate(dot(N, normalize(aoSunLight.xyz)));
             float sunLitEstimate = sunShareRt * sunFacingRt * (hasShadow ? dot(diffShadow, float3(0.333, 0.333, 0.334)) : 1.0);
-            float tightOcc = 1.0 - smoothstep(0.15, 0.78, rtSkyVisVal);
-            float shadowWeight = max(saturate(1.0 - sunLitEstimate * 0.55), tightOcc);
-            float rtSkyGround = lerp(0.42, 1.0, pow(rtSkyVisVal, 1.25));
+            float tightOcc = 1.0 - smoothstep(0.12, 0.78, rtSkyVisVal);
+            float shadowWeight = max(saturate(1.0 - sunLitEstimate * 0.50), tightOcc);
+            float rtSkyGround = lerp(0.14, 1.0, pow(rtSkyVisVal, 1.45));
             float3 rtAmbMod = float3(rtSkyGround, rtSkyGround, rtSkyGround);
 
             if (!isParked)
@@ -1171,17 +1171,17 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 }
                 if (stageIblValid(cachedStageIbl) && !(stageIblIsCourse(cachedStageIbl) && stageIblIsNight(cachedStageIbl)))
                 {
-                    float3 skyAvg = cachedStageIbl.skyZenith * 0.60 + cachedStageIbl.skyHorizon * 0.40;
+                    float3 skyAvg = cachedStageIbl.skyZenith * 0.62 + cachedStageIbl.skyHorizon * 0.38;
                     float skyAvgL = dot(skyAvg, float3(0.2126, 0.7152, 0.0722));
-                    float3 skyChroma = skyAvgL > 0.015 ? clamp(skyAvg / skyAvgL, 0.82, 1.18) : float3(0.90, 0.96, 1.10);
-                    rtAmbMod *= lerp(float3(1.0, 1.0, 1.0), skyChroma, 0.28 * rtSkyVisVal * shadowWeight);
+                    float3 skyChroma = skyAvgL > 0.015 ? clamp(skyAvg / skyAvgL, 0.76, 1.24) : float3(0.86, 0.94, 1.14);
+                    rtAmbMod *= lerp(float3(1.0, 1.0, 1.0), skyChroma, 0.50 * rtSkyVisVal * shadowWeight);
                 }
             }
 
             float3 curDiff = max(linColor - specIbl, 0.0);
             float3 curSpec = min(specIbl, linColor);
             float3 groundedDiff = curDiff * lerp(float3(1.0, 1.0, 1.0), rtAmbMod, ssgiFarFade * shadowWeight);
-            linColor = groundedDiff + curSpec * lerp(1.0, lerp(0.22, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.85);
+            linColor = groundedDiff + curSpec * lerp(1.0, lerp(0.18, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.88);
         }
         if (hasSsgi)
         {
@@ -1194,9 +1194,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 sunTerm = sunShare * saturate(dot(N, L)) * 0.55;
             }
             float estIrr = max(hemi + sunTerm, 0.26);
-            float3 estAlbedo = clamp(diffusePart / estIrr, 0.0, 0.85);
+            float3 estAlbedo = clamp(diffusePart / estIrr, 0.0, 0.88);
             float diffLum = dot(diffusePart, float3(0.2126, 0.7152, 0.0722));
-            estAlbedo *= smoothstep(rtgiActive ? 0.002 : 0.003, rtgiActive ? 0.018 : 0.025, diffLum);
+            estAlbedo *= smoothstep(rtgiActive ? 0.0015 : 0.0025, rtgiActive ? 0.015 : 0.022, diffLum);
 
             float diffuseShare = 1.0;
             if (hasPbrSpec && rough > 0.001)
@@ -1204,15 +1204,18 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
                 float specFrac = specLum / max(specLum + diffLum, 1e-4);
                 diffuseShare = rtgiActive
-                    ? (lerp(1.0, 0.42, saturate(specFrac)) * smoothstep(0.02, 0.16, rough))
-                    : (lerp(1.0, 0.25, saturate(specFrac * 1.15)) * smoothstep(0.05, 0.25, rough));
+                    ? (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough))
+                    : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
             }
 
             float linLum = dot(linColor, float3(0.2126, 0.7152, 0.0722));
-            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.55 : 0.55));
+            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
+            // Shadowed regions (cast sun shadows & occluded undersides) visibly reveal multi-bounce
+            // colored indirect GI from sunlit asphalt, red/white curbs, grass, and painted cars.
+            float shadowBounceLift = (rtgiActive && hasShadow) ? lerp(1.0, 1.65, saturate(1.0 - dot(diffShadow, float3(0.333, 0.333, 0.334)))) : 1.0;
             // RTGI outputs incident irradiance E_inc (W/m^2); Lambertian reflected exitance is (albedo / PI) * E_inc.
             float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * aoParams.y * diffuseShare * shoulder);
+            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * aoParams.y * diffuseShare * shoulder * shadowBounceLift);
             linColor = max(linColor + max(diffuseBounce, 0.0), linColor);
         }
     }
@@ -1472,26 +1475,26 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             float3 L = normalize(sunLight.xyz);
             sunTerm = sunShare * saturate(dot(N, L)) * 0.55;
         }
-        float estIrr = max(hemi + sunTerm, 0.26);
-        float3 estAlbedo = clamp(diffusePart / estIrr, 0.0, 0.85);
-        float diffLum = dot(diffusePart, float3(0.2126, 0.7152, 0.0722));
-        estAlbedo *= smoothstep(rtgiActive ? 0.002 : 0.003, rtgiActive ? 0.018 : 0.025, diffLum);
+            float estIrr = max(hemi + sunTerm, 0.26);
+            float3 estAlbedo = clamp(diffusePart / estIrr, 0.0, 0.88);
+            float diffLum = dot(diffusePart, float3(0.2126, 0.7152, 0.0722));
+            estAlbedo *= smoothstep(rtgiActive ? 0.0015 : 0.0025, rtgiActive ? 0.015 : 0.022, diffLum);
 
-        float diffuseShare = 1.0;
-        if (rough > 0.001)
-        {
-            float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
-            float specFrac = specLum / max(specLum + diffLum, 1e-4);
-            diffuseShare = rtgiActive
-                ? (lerp(1.0, 0.42, saturate(specFrac)) * smoothstep(0.02, 0.16, rough))
-                : (lerp(1.0, 0.25, saturate(specFrac * 1.15)) * smoothstep(0.05, 0.25, rough));
-        }
+            float diffuseShare = 1.0;
+            if (rough > 0.001)
+            {
+                float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
+                float specFrac = specLum / max(specLum + diffLum, 1e-4);
+                diffuseShare = rtgiActive
+                    ? (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough))
+                    : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
+            }
 
-        float linLum = dot(finalLin, float3(0.2126, 0.7152, 0.0722));
-        float shoulder = 1.0 / (1.0 + linLum * 0.55);
-        float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-        float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * ssgiParams.x * diffuseShare * shoulder);
-        finalLin = max(finalLin + max(diffuseBounce, 0), finalLin);
+            float linLum = dot(finalLin, float3(0.2126, 0.7152, 0.0722));
+            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.32 : 0.42));
+            float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
+            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * ssgiParams.x * diffuseShare * shoulder);
+            finalLin = max(finalLin + max(diffuseBounce, 0), finalLin);
     }
 
     color.rgb = encodeSRGBFastHdr(max(finalLin, 0));

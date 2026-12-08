@@ -71,7 +71,7 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
         if (NoL > 0.01)
         {
             if (!rtgiReflShadowRay(hitPos + hitN * 0.06, L, 220.0))
-                directIrr += sunColorShadow.rgb * (NoL * 1.45);
+                directIrr += sunColorShadow.rgb * (NoL * 1.75);
         }
     }
 
@@ -100,7 +100,7 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
                     spotFactor = smoothstep(0.35, 0.85, cosAng);
                 }
                 if (spotFactor > 0.01)
-                    directIrr += lt.colorType.rgb * (NoL * atten * smoothFade * spotFactor * 1.6);
+                    directIrr += lt.colorType.rgb * (NoL * atten * smoothFade * spotFactor * 2.0);
             }
         }
     }
@@ -193,7 +193,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float4 surf = gSsrSurface.SampleLevel(gPointClamp, uv, 0);
     float rawRough = abs(surf.a);
     float ssrWeight = surf.b;
-    if (rawRough <= 0.001 || ssrWeight <= 0.015 || rawRough >= 0.48)
+    if (rawRough <= 0.001 || ssrWeight <= 0.012 || rawRough >= 0.44)
     {
         gRtReflOut[px] = float4(0.0, 0.0, 0.0, 0.0);
         return;
@@ -228,10 +228,10 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     // Mirror-sharp reflection for clearcoat/chrome/glass; tight GGX lobe for satin paint & floors.
     float3 R = reflect(-V, worldN);
-    if (rawRough > 0.14)
+    if (rawRough > 0.16)
     {
         float2 u = rtgiQuasiRand2(px, frameFlags.x, 7u);
-        float3 H = rtgiSampleGgxHalf(worldN, rawRough * 0.32, u);
+        float3 H = rtgiSampleGgxHalf(worldN, rawRough * 0.18, u);
         float3 ggxR = reflect(-V, H);
         if (dot(ggxR, worldN) > 0.02) R = rtgiSafeNormalize(ggxR, R);
     }
