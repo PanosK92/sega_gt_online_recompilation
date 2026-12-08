@@ -16,7 +16,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float4 color = scene.Load(int3(int2(position.xy), 0));
     float3 linearColor = settings.w != 0 ? decodeSRGBFastHdr(color.rgb) : max(color.rgb, 0);
     if (fuseFlags.x > 0.5) linearColor *= exposure.Load(int3(0, 0, 0));
-    if (fuseFlags.y > 0.5) linearColor += bloom.SampleLevel(bloomSampler, uv, 0).rgb * .09;
+    if (fuseFlags.y > 0.5) linearColor += bloom.SampleLevel(bloomSampler, uv, 0).rgb * .11;
 
     // Calibrate legacy Xbox SDR linear light into GT7's photographic dynamic range:
     // 1. Let GT7's official filmic curve handle contrast and highlight rolloff directly without
@@ -33,8 +33,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float shadowLift = 1.0 + lerp(0.0, 0.68, darkStage) * toeMask;
         // Clean photographic contrast expansion around 18% middle grey on daylight/sunset tracks
         // to ground flat legacy Xbox shadows and give sunlit highlights crisp GT7 dynamic range.
-        float dayContrast = lerp(1.15, 1.0, darkStage);
-        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.85, 1.22);
+        float dayContrast = lerp(1.06, 1.0, darkStage);
+        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.94, 1.14);
         float gradeScale = shadowLift * dayCurve;
         linearColor *= gradeScale;
         luma *= gradeScale;

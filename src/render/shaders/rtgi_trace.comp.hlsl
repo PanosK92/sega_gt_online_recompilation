@@ -128,7 +128,7 @@ float3 rtgiShadeHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoo
     float bLuma = rtgiLuma(bounceAlbedo);
     if (bLuma > 0.80) bounceAlbedo *= 0.80 / bLuma;
 
-    float3 worldOutgoing = bounceAlbedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.62) + albedo * emissiveBoost;
+    float3 worldOutgoing = bounceAlbedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.78) + albedo * emissiveBoost * 1.20;
 
     // 5. Hybrid On-Screen Radiance Enhancement:
     // If the hit point is cleanly visible in the current rendered frame (depth AND normal validated),
@@ -313,9 +313,10 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
             sampleRad = rtgiShadeHit(sampleHitPos, hitN, albedo, emissive, camDist, currentFrame, camPos);
 
             // True physical multi-scale sky visibility:
-            // tight contact occlusion under car chassis/tires (<1.8m), strong occlusion from adjacent
-            // cars/pit-walls/canopies/bridges (1.8..14m), and gradual horizon sky opening (14..50m).
-            skyVisAccum += smoothstep(0.15, 1.8, hitT) * 0.16 + smoothstep(1.8, 14.0, hitT) * 0.36 + smoothstep(14.0, 50.0, hitT) * 0.33;
+            // deep contact occlusion ONLY under tight car chassis/tires/curbs (<1.6m), gentle architectural
+            // occlusion from overhangs/pit-bays (1.6..10m), so covered pit bays and grandstands stay luminous
+            // and receive warm GI bounce instead of crushing to pitch black.
+            skyVisAccum += 0.08 + smoothstep(0.08, 1.6, hitT) * 0.44 + smoothstep(1.6, 10.0, hitT) * 0.28 + smoothstep(10.0, 38.0, hitT) * 0.14;
         }
         else
         {

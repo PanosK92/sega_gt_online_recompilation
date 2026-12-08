@@ -193,7 +193,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float4 surf = gSsrSurface.SampleLevel(gPointClamp, uv, 0);
     float rawRough = abs(surf.a);
     float ssrWeight = surf.b;
-    if (rawRough <= 0.001 || ssrWeight <= 0.012 || rawRough >= 0.54)
+    if (rawRough <= 0.001 || ssrWeight <= 0.010 || rawRough >= 0.62)
     {
         gRtReflOut[px] = float4(0.0, 0.0, 0.0, 0.0);
         return;

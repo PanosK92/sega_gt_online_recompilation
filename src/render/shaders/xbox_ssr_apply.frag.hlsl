@@ -133,8 +133,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     // including off-screen cars, barriers, buildings, bridges & showroom interiors!).
     if (hasRtRefl && usePbrPath)
     {
-        float rtRoughFade = 1.0 - smoothstep(0.38, 0.56, ssrRough);
-        float rtDistFade = parked ? 1.0 : (1.0 - smoothstep(105.0, 175.0, z));
+        float rtRoughFade = 1.0 - smoothstep(0.42, 0.62, ssrRough);
+        float rtDistFade = parked ? 1.0 : (1.0 - smoothstep(115.0, 185.0, z));
         if (rtRoughFade <= 0.002 || rtDistFade <= 0.002) return color;
 
         float4 centerRt = rtRefl.SampleLevel(rtReflLinear, uv, 0);
@@ -180,13 +180,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         }
         float3 sceneLin = decodeSRGB(max(color.rgb, 0.0));
         float3 clampedFallback = min(fallbackRefl, sceneLin);
-        float3 rtRadiance = hitLin * ssrWeight;
+        float3 rtRadiance = hitLin * ssrWeight * (parked ? 1.35 : 1.25);
         if (parked)
         {
             // Indoor showroom/garage TLAS walls lack high-energy studio softbox lights; preserve the
             // bright studio cubemap highlights while layering crisp 3D RT reflections of the room & floor.
-            rtRadiance = max(rtRadiance * 1.15, clampedFallback * 0.88);
-            confidence *= 0.85;
+            rtRadiance = max(rtRadiance, clampedFallback * 0.90);
+            confidence *= 0.90;
         }
         float3 finalLin = max(sceneLin + confidence * (rtRadiance - clampedFallback), 0.0);
         return float4(encodeSRGB(finalLin), color.a);

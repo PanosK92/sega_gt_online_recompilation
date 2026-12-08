@@ -139,9 +139,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     if (rtgiActive)
     {
         // Physically grounded ray-traced hemisphere sky occlusion without crushing overhangs/walls black.
-        float tightOcc = 1.0 - smoothstep(0.10, 0.72, rtSkyVisVal);
-        float rtSkyFloor = lerp(0.42, 0.24, tightOcc);
-        float rtao = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.15));
+        float tightOcc = 1.0 - smoothstep(0.06, 0.42, rtSkyVisVal);
+        float rtSkyFloor = lerp(0.58, 0.18, tightOcc);
+        float rtao = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.10));
         float sunFacingRt = (sunShare > 0.01 && dot(sunLight.xyz, sunLight.xyz) > 0.25) ? saturate(dot(N, normalize(sunLight.xyz))) : 0.0;
         float sunProtect = sunShare * sunFacingRt * 0.48 * smoothstep(0.42, 0.88, rtao);
         float diffVis = lerp(rtao, 1.0, sunProtect * (1.0 - tightOcc * 0.75));
@@ -175,9 +175,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         // Soft highlight shoulder prevents blowing out already-bright sunlit surfaces while
         // letting bounce light cleanly warm and lift shadowed undersides, walls, and curbs.
         float linLum = dot(groundedLin, float3(0.2126, 0.7152, 0.0722));
-        float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.32 : 0.42));
+        float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
+        float shadowBoost = rtgiActive ? lerp(1.0, 2.45, saturate(1.0 - rtSkyVisVal) * 0.90) : 1.0;
         float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-        float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * grid.w * diffuseShare * shoulder);
+        float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * grid.w * diffuseShare * shoulder * shadowBoost);
         finalLin = max(groundedLin + max(diffuseBounce, 0), groundedLin);
     }
     color.rgb = encodeSRGBFastHdr(max(finalLin, 0));

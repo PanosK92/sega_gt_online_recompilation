@@ -1302,21 +1302,21 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         : stage_lighting.from_course_table
             ? std::clamp((0.55f - stage_lighting.scenery_strength) / 0.45f, 0.0f, 0.70f)
             : 0.35f;
-    const float exposure_target_key = !stage_lighting.valid ? 0.145f
-        : is_dark_stage ? 0.115f
+    const float exposure_target_key = !stage_lighting.valid ? 0.120f
+        : is_dark_stage ? 0.112f
         : stage_lighting.from_course_table
-            ? (0.146f - 0.012f * std::clamp(stage_lighting.sun_strength, 0.0f, 1.0f))
-            : 0.140f;
+            ? (0.118f - 0.016f * std::clamp(stage_lighting.sun_strength, 0.0f, 1.0f))
+            : 0.112f;
     const float exposure_min = stage_lighting.valid
         ? (is_dark_stage
             ? 0.65f
-            : (stage_lighting.from_course_table ? 0.68f : 0.58f))
-        : 0.58f;
+            : (stage_lighting.from_course_table ? 0.65f : 0.72f))
+        : 0.65f;
     const float exposure_max = stage_lighting.valid
         ? (is_dark_stage
-            ? 1.80f
-            : (stage_lighting.from_course_table ? 1.65f : 1.70f))
-        : 1.65f;
+            ? 1.65f
+            : (stage_lighting.from_course_table ? 1.06f : 1.00f))
+        : 1.08f;
     const bool fuse_contact_ao = contact && ao && !check_geometry;
     const bool fuse_contact_ssgi = contact && indirect && !check_geometry;
     const bool fuse_ao_ssgi = !fuse_contact_ao && ao && indirect && !check_geometry;
@@ -1439,7 +1439,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             {
                 // Physically balanced daylight sun irradiance so off-screen sunlit asphalt, cars,
                 // and walls radiate rich warm bounce light cleanly without 1-spp fireflies.
-                const float sun_scale = stage_lighting.is_night ? 0.65f : (4.40f * (std::max)(stage_lighting.sun_strength, 0.55f));
+                const float sun_scale = stage_lighting.is_night ? 0.72f : (5.40f * (std::max)(stage_lighting.sun_strength, 0.55f));
                 rp.sun_dir_strength = {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2],
                                        stage_lighting.sun_strength};
                 rp.sun_color_shadow = {stage_lighting.sun_diffuse_linear[0] * sun_scale,
@@ -1448,7 +1448,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                                        stage_lighting.direct_share};
                 const auto& sky = stage_lighting.fallback_sky_linear;
                 const auto& gnd = stage_lighting.fallback_ground_linear;
-                const float sky_gain = stage_lighting.is_night ? 0.50f : (parked ? 0.80f : 1.15f);
+                const float sky_gain = stage_lighting.is_night ? 0.50f : (parked ? 0.95f : 1.25f);
                 rp.sky_zenith = {sky[0] * sky_gain, sky[1] * sky_gain, sky[2] * sky_gain, 1.0f};
                 rp.sky_horizon = {(sky[0] * 0.72f + stage_lighting.sun_diffuse_linear[0] * 0.28f) * sky_gain,
                                   (sky[1] * 0.72f + stage_lighting.sun_diffuse_linear[1] * 0.28f) * sky_gain,
@@ -1458,13 +1458,13 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                                    (sky[1] * 0.45f + stage_lighting.sun_diffuse_linear[1] * 0.55f) * sky_gain,
                                    (sky[2] * 0.45f + stage_lighting.sun_diffuse_linear[2] * 0.55f) * sky_gain,
                                    parked ? 1.0f : 0.0f};
-                rp.sky_ground = {gnd[0] * 0.85f, gnd[1] * 0.85f, gnd[2] * 0.85f, 1.0f};
+                rp.sky_ground = {gnd[0] * 0.95f, gnd[1] * 0.95f, gnd[2] * 0.95f, 1.0f};
                 rp.local_light_count = (std::min)(stage_lighting.local_light_count, 4u);
                 for (uint32_t li = 0; li < rp.local_light_count; ++li)
                 {
                     const auto& sl = stage_lighting.local_lights[li];
                     rp.local_lights[li].pos_range = {sl.world_pos[0], sl.world_pos[1], sl.world_pos[2], sl.range};
-                    rp.local_lights[li].color_type = {sl.diffuse_linear[0] * 2.00f, sl.diffuse_linear[1] * 2.00f, sl.diffuse_linear[2] * 2.00f, float(sl.type)};
+                    rp.local_lights[li].color_type = {sl.diffuse_linear[0] * (parked ? 1.65f : 2.60f), sl.diffuse_linear[1] * (parked ? 1.65f : 2.60f), sl.diffuse_linear[2] * (parked ? 1.65f : 2.60f), float(sl.type)};
                     rp.local_lights[li].dir_atten = {sl.world_dir[0], sl.world_dir[1], sl.world_dir[2], sl.attenuation[0]};
                     rp.local_lights[li].atten_extra = {sl.attenuation[1], sl.attenuation[2], sl.weight, 0.0f};
                 }
@@ -2148,7 +2148,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                     {r_axis[1], u_axis[1], f_axis[1], sun_share},
                     sun,
                     mirror_rect,
-                    {(fuse_ao_ssgi && gi_ready) ? (rtgi_output ? 2.10f : 1.20f) : 0.f, rtgi_output ? 1.f : 0.f, 0.f, 0.f}};
+                    {(fuse_ao_ssgi && gi_ready) ? (rtgi_output ? (parked ? 1.85f : 3.85f) : 1.20f) : 0.f, rtgi_output ? 1.f : 0.f, 0.f, 0.f}};
                 SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
             }
             else
@@ -2158,7 +2158,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 const std::array<float, 4> constants[]{
                     depth_image->second.projection,
                     focal,
-                    {float(ao_w), float(ao_h), float(w) / float(ao_w), gi_ready ? (rtgi_output ? 2.10f : 1.20f) : 0.f},
+                    {float(ao_w), float(ao_h), float(w) / float(ao_w), gi_ready ? (rtgi_output ? (parked ? 1.85f : 3.85f) : 1.20f) : 0.f},
                     {r_axis[1], u_axis[1], f_axis[1], sun_share},
                     sun,
                     mirror_rect};
@@ -2304,7 +2304,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 frame_shadows.point_atten,
                 frame_shadows.point_proj,
                 {fuse_contact_ao ? ao_intensity : 0.f,
-                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? 2.55f : 1.20f) : 0.f,
+                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? (parked ? 1.85f : 3.85f) : 1.20f) : 0.f,
                  ao_bent_normals ? 1.f : 0.f, ao_sun_share},
                 {r_axis[1], u_axis[1], f_axis[1], ao_sun_share},
                 {ao_sun[0] * sx, ao_sun[1] * sy, ao_sun[2] * sz, rtgi_output ? 1.f : 0.f}};

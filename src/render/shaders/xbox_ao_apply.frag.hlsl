@@ -995,8 +995,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                     }
                     else
                     {
-                        float maxDarken = shadowIblOk ? lerp(0.68, 0.84, shadowIbl.sunStrength) : 0.78;
-                        directDarken = clamp(options.x * 1.40, 0.58, maxDarken);
+                        float maxDarken = shadowIblOk ? lerp(0.74, 0.88, shadowIbl.sunStrength) : 0.82;
+                        directDarken = clamp(options.x * 1.55, 0.64, maxDarken);
                     }
                     float3 skyTint = float3(1.0, 1.0, 1.0);
                     if (!isParked)
@@ -1014,7 +1014,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                         }
                     }
                     diffShadow = lerp(float3(1.0, 1.0, 1.0), (1.0 - directDarken) * skyTint, shadowFactor);
-                    specShadow = lerp(1.0, isNightShadow ? 0.80 : 0.45, shadowFactor);
+                    specShadow = lerp(1.0, isNightShadow ? 0.78 : 0.22, shadowFactor);
                     hasShadow = true;
                 }
             }
@@ -1155,12 +1155,14 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             if (sunShareRt > 0.01 && dot(aoSunLight.xyz, aoSunLight.xyz) > 0.25)
                 sunFacingRt = saturate(dot(N, normalize(aoSunLight.xyz)));
             float sunLitEstimate = sunShareRt * sunFacingRt * (hasShadow ? dot(diffShadow, float3(0.333, 0.333, 0.334)) : 1.0);
-            float tightOcc = 1.0 - smoothstep(0.06, 0.42, rtSkyVisVal);
+            float tightOcc = 1.0 - smoothstep(0.08, 0.34, rtSkyVisVal);
+            float castShadRt = hasShadow ? saturate(1.0 - dot(diffShadow, float3(0.333, 0.333, 0.334))) : 0.0;
             float shadowWeight = max(saturate(1.0 - sunLitEstimate * 0.65), tightOcc * 0.92);
-            // Smooth physical sky-visibility floor: tight under-car contact reaches ~0.26,
-            // open overhangs/grandstands stay ~0.44..0.75 so indirect GI paints them cleanly.
-            float rtSkyFloor = lerp(0.42, 0.24, tightOcc);
-            float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.15));
+            // Smooth physical sky-visibility floor: tight under-car/tire/curb contact reaches ~0.20
+            // for crisp grounded cars, while covered pit bays & grandstands stay ~0.60..0.85 and
+            // never triple-darken inside cast CSM shadows so RTGI bounce illuminates them cleanly.
+            float rtSkyFloor = lerp(lerp(0.62, 0.20, tightOcc), lerp(0.72, 0.32, tightOcc), castShadRt * 0.75);
+            float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.05));
             float3 rtAmbMod = float3(rtSkyGround, rtSkyGround, rtSkyGround);
 
             if (!isParked)
@@ -1212,7 +1214,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             }
 
             float linLum = dot(linColor, float3(0.2126, 0.7152, 0.0722));
-            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.22 : 0.42));
+            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
             // Shadowed regions (cast sun shadows, pit overhangs, shaded car flanks) reveal rich
             // multi-bounce colored indirect GI from sunlit asphalt, curbs, grass, and painted cars.
             float shadowBoost = 1.0;
@@ -1220,7 +1222,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             {
                 float castShad = hasShadow ? saturate(1.0 - dot(diffShadow, float3(0.333, 0.333, 0.334))) : 0.0;
                 float skyOcc = hasRtSkyVis ? saturate(1.0 - rtSkyVisVal) : 0.0;
-                shadowBoost = lerp(1.0, 1.85, max(castShad, skyOcc * 0.85));
+                shadowBoost = lerp(1.0, 2.45, max(castShad, skyOcc * 0.90));
             }
             // RTGI outputs incident irradiance E_inc (W/m^2); Lambertian reflected exitance is (albedo / PI) * E_inc.
             float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
@@ -1466,8 +1468,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float sunFacingRt = (sunShareRt > 0.01 && dot(sunLight.xyz, sunLight.xyz) > 0.25) ? saturate(dot(N, normalize(sunLight.xyz))) : 0.0;
         float tightOcc = 1.0 - smoothstep(0.06, 0.42, rtSkyVisVal);
         float shadowWeight = max(saturate(1.0 - sunShareRt * sunFacingRt * 0.65), tightOcc * 0.92);
-        float rtSkyFloor = lerp(0.42, 0.24, tightOcc);
-        float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.15));
+        float rtSkyFloor = lerp(0.58, 0.18, tightOcc);
+        float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.10));
         float3 curDiff = max(finalLin - specIbl, 0.0);
         float3 curSpec = min(specIbl, finalLin);
         finalLin = curDiff * lerp(1.0, rtSkyGround, ssgiFarFade * shadowWeight) +
