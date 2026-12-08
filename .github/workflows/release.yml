@@ -80,7 +80,7 @@ jobs:
           ### How to Install / Update
           - **Windows (x64):** Download \`sega_gt_online_windows.exe\` and run it. If already installed, launching the app automatically updates to **${NEXT_TAG}** in place.
           - **Linux (x64):** Download \`sega_gt_online_linux\`, mark it executable (\`chmod +x sega_gt_online_linux\`), and run \`./sega_gt_online_linux\`.
-          - **Optional HD Texture Pack (~775 MB):** [Download \`sega_gt_online_hd_textures.zip\`](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1) and extract its \`textures/\` folder next to the executable — the launcher automatically detects it and unlocks **Graphics → HD textures**.
+          - **Optional HD Texture Pack (~1.25 GB):** [Download \`sega_gt_online_hd_textures.zip\`](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1) and extract its \`textures/\` folder next to the executable — the launcher automatically detects it and unlocks **Graphics → HD textures**.
           - **First time?** Select your own European Sega GT Online Xbox ISO in the launcher.
           EOF
 

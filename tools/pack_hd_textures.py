@@ -186,8 +186,21 @@ def downsample_box2x(arr: np.ndarray) -> np.ndarray:
     return arr.reshape(nh, 1, nw, 2, c).mean(axis=(1, 3))
 
 
-def pack_albedo_image(im: Image.Image, dst_dds: Path) -> tuple[int, int, int]:
-    arr = np.asarray(im.convert("RGBA"), dtype=np.float32) / 255.0
+def compute_target_dims(w: int, h: int, max_dim: int) -> tuple[int, int]:
+    if max_dim <= 0 or max(w, h) <= max_dim:
+        return w, h
+    scale = max_dim / float(max(w, h))
+    tw = max(4, (int(round(w * scale)) // 4) * 4)
+    th = max(4, (int(round(h * scale)) // 4) * 4)
+    return tw, th
+
+
+def pack_albedo_image(im: Image.Image, dst_dds: Path, max_dim: int = 0) -> tuple[int, int, int]:
+    im = im.convert("RGBA")
+    tw, th = compute_target_dims(im.width, im.height, max_dim)
+    if (tw, th) != im.size:
+        im = im.resize((tw, th), Image.Resampling.LANCZOS)
+    arr = np.asarray(im, dtype=np.float32) / 255.0
     h, w, _ = arr.shape
     lin = np.empty_like(arr)
     lin[..., :3] = srgb_to_linear(arr[..., :3])
@@ -208,8 +221,8 @@ def pack_albedo_image(im: Image.Image, dst_dds: Path) -> tuple[int, int, int]:
     return w, h, len(mips)
 
 
-def pack_albedo(src_png: Path, dst_dds: Path) -> tuple[int, int, int]:
-    return pack_albedo_image(Image.open(src_png), dst_dds)
+def pack_albedo(src_png: Path, dst_dds: Path, max_dim: int = 0) -> tuple[int, int, int]:
+    return pack_albedo_image(Image.open(src_png), dst_dds, max_dim=max_dim)
 
 
 # Stitched 640x480 upright title screen backgrounds -> 4 Xbox tiles (each flipped vertically back to Xbox UV layout).
@@ -270,8 +283,11 @@ STITCHED_TITLE_BACKGROUNDS = {
 }
 
 
-def pack_normal(src_png: Path, dst_dds: Path) -> tuple[int, int, int]:
+def pack_normal(src_png: Path, dst_dds: Path, max_dim: int = 0) -> tuple[int, int, int]:
     im = Image.open(src_png).convert("RGB")
+    tw, th = compute_target_dims(im.width, im.height, max_dim)
+    if (tw, th) != im.size:
+        im = im.resize((tw, th), Image.Resampling.LANCZOS)
     arr = np.asarray(im, dtype=np.float32) / 255.0 * 2.0 - 1.0
     h, w, _ = arr.shape
     # Ensure unit-length tangent normals at mip 0
@@ -298,8 +314,7 @@ def pack_orm(rough_png: Path, metal_png: Path, normal_png: Path, dst_dds: Path, 
     n_im = Image.open(normal_png).convert("RGB")
 
     w, h = r_im.size
-    scale = max(1, max(w, h) // max_dim)
-    tw, th = max(1, w // scale), max(1, h // scale)
+    tw, th = compute_target_dims(w, h, max_dim)
     if (tw, th) != (w, h):
         r_im = r_im.resize((tw, th), Image.Resampling.BOX)
         m_im = m_im.resize((tw, th), Image.Resampling.BOX)
@@ -333,14 +348,20 @@ def pack_orm(rough_png: Path, metal_png: Path, normal_png: Path, dst_dds: Path, 
     return tw, th, len(mips)
 
 
-def read_dds_dxgi_format(path: Path) -> int:
+def read_dds_meta(path: Path) -> tuple[int, int, int]:
     if not path.is_file() or path.stat().st_size < 148:
-        return 0
+        return (0, 0, 0)
     with path.open("rb") as f:
         hdr = f.read(148)
     if hdr[:4] != b"DDS " or hdr[84:88] != b"DX10":
-        return 0
-    return struct.unpack_from("<I", hdr, 128)[0]
+        return (0, 0, 0)
+    h, w = struct.unpack_from("<II", hdr, 12)
+    dxgi = struct.unpack_from("<I", hdr, 128)[0]
+    return (dxgi, w, h)
+
+
+def read_dds_dxgi_format(path: Path) -> int:
+    return read_dds_meta(path)[0]
 
 
 def ensure_texconv(root: Path) -> Path | None:
@@ -389,13 +410,104 @@ def compress_dds_bc(dst_dds: Path, bc_format: str, texconv: Path | None) -> None
     raise RuntimeError(f"texconv failed for {dst_dds.name} ({bc_format}): {res.stdout} {res.stderr}")
 
 
-def needs_repack(dst: Path, *srcs: Path, force: bool = False, expected_dxgi: int = 0) -> bool:
+def needs_repack(
+    dst: Path,
+    *srcs: Path,
+    force: bool = False,
+    expected_dxgi: int = 0,
+    expected_dims: tuple[int, int] | None = None,
+) -> bool:
     if force or not dst.is_file():
         return True
-    if expected_dxgi and read_dds_dxgi_format(dst) != expected_dxgi:
+    dxgi, dw, dh = read_dds_meta(dst)
+    if expected_dxgi and dxgi != expected_dxgi:
+        return True
+    if expected_dims and (dw, dh) != expected_dims:
         return True
     dst_mtime = dst.stat().st_mtime
     return any(s.stat().st_mtime > dst_mtime for s in srcs if s.is_file())
+
+
+CURATED_ROAD_CORE = re.compile(
+    r"(romen|road|asph|doro|douro|tarmac|pave|rd\d|rd_|_rd\b|pitlane|pit_?road|start|goal|grid|oudan|crosswalk)",
+    re.I,
+)
+CURATED_CURB = re.compile(r"(zebra|enseki|curb|kerb)", re.I)
+CURATED_ROAD_DETAIL = re.compile(
+    r"(tiremark|trmk|wadachi|line\d|white_?line|rokata|rdsd|hodou|sidewalk|runoff|roka)",
+    re.I,
+)
+CURATED_GROUND = re.compile(
+    r"(siba|shiba|grass|kusa|turf|lawn|gravel|jari|sand|suna|dirt|tuti|tsuchi|soil|mud|snow|snw|yuki|ice|jimen|ground|dote|hara|oka\d|gake|iwa\d|tonnel|tunnnel|tire_barrier|kussyon|sponji)",
+    re.I,
+)
+CURATED_COURSE_EXCL = re.compile(
+    r"(kyaku|bill|biru|kanban|kanb|sign|tree|mori|ki_|_ki|stand|tent|kaidan|hasira|tesuri|fence|gard|guard|post|lamp|light|lump|cloud|sora|sky|sun|flag|tower|roof|yane|mado|win|house|shop|arch|gate|bord|board|bara|bar0|bar1|kage|shadow|ura|box|car|truck|bus|ship|boat|plane|heli|crane|tank|drum|cone|pylon|pole|wire|rope|cable|pipe|duct|vent|stair|door|shutter|wall|kabe|pillar|railing|low_tree|sakumoto|hayashi)",
+    re.I,
+)
+CURATED_GARAGE_ARCH = re.compile(
+    r"(jimen|yuka|floor|kabe|wall|tenjou|roof|yane|siba|shiba|grass|road|douro|michi|door|shutter|gate|hashira|pillar|concrete|brick|wood|tile|mado|window)",
+    re.I,
+)
+CURATED_CAR_SHARED = re.compile(r"(tire|tyre|b_disk|disk|brake|br_disc|cariper|caliper)", re.I)
+
+CURATED_UI_GROUPS = {
+    "pic_spr_title_euro", "pic_spr_title_euro_wide", "pic_spr_title00", "pic_spr_startmenu", "pic_spr_openinglogo",
+    "pic_spr_mainmenu", "pic_spr_menucommon", "pic_spr_menucommon_e", "pic_spr_menucommon_f", "pic_spr_menucommon_g",
+    "pic_spr_menucommon_i", "pic_spr_menucommon_s", "pic_spr_common", "pic_spr_load", "pic_spr_save", "pic_spr_memory",
+    "pic_spr_option", "pic_spr_config", "pic_spr_pause", "pic_spr_meter", "pic_spr_racecommon", "pic_spr_game",
+    "pic_spr_game01", "pic_spr_game02", "pic_spr_game03", "pic_spr_navi", "pic_spr_segagt01", "pic_spr_mygarage01",
+    "pic_spr_garage", "pic_spr_carshop", "pic_spr_maker", "pic_spr_carselect", "pic_spr_carlogo", "pic_spr_carstatus",
+    "pic_syamei", "pic_spr_parts01", "pic_spr_courseselect", "pic_spr_courselogo", "pic_spr_official01",
+    "pic_spr_officialrace", "pic_spr_eventrace01", "pic_spr_licenserace", "pic_spr_licenserace_e",
+    "pic_spr_licenserace_f", "pic_spr_licenserace_g", "pic_spr_licenserace_i", "pic_spr_licenserace_s",
+    "pic_spr_quickbattle", "pic_spr_singlerace", "pic_spr_timeattack", "pic_spr_chronicle01", "pic_spr_chroniclerace",
+    "pic_spr_replay", "pic_spr_prize", "pic_spr_testrun",
+}
+
+
+def classify_curated_pbr(
+    stem: str,
+    hex_h: str,
+    src_dir: Path,
+    pbr_root: Path,
+    manifest_by_hash: dict[str, dict],
+) -> tuple[str, tuple[int, int, int]] | None:
+    """Return (bucket_name, (alb_max, nrm_max, orm_max)) if selected for the curated pack, else None."""
+    if src_dir == pbr_root:
+        return ("hero_root", (2048, 1024, 512))
+    it = manifest_by_hash.get(hex_h)
+    if it is None or it.get("status") == "skip_stub":
+        return None
+    name = stem.split("__")[0]
+    cat = it.get("category", "")
+    srcs = " ".join(it.get("sources", [])).lower()
+    max_orig = max(int(it.get("width", 0)), int(it.get("height", 0)))
+    if cat == "courses":
+        if CURATED_COURSE_EXCL.search(name):
+            return None
+        if CURATED_CURB.search(name):
+            return ("course_curb", (1024, 512, 256))
+        if CURATED_ROAD_CORE.search(name):
+            if max_orig >= 256:
+                return ("course_road_main", (2048, 1024, 512))
+            return ("course_road_sub", (1024, 512, 256))
+        if CURATED_ROAD_DETAIL.search(name):
+            return ("course_shoulder_mark", (1024, 512, 256))
+        if CURATED_GROUND.search(name) and (it.get("tileable_hint") or max_orig >= 128):
+            return ("course_ground", (1024, 512, 256))
+        return None
+    if cat == "showroom_garage":
+        if "show.afs" in srcs:
+            return ("showroom", (2048, 1024, 512))
+        if "garage_01a.afs" in srcs and CURATED_GARAGE_ARCH.search(name) and max_orig >= 128:
+            return ("garage_arch", (1024, 512, 256))
+        return None
+    if cat == "cars":
+        if CURATED_CAR_SHARED.search(name) and int(it.get("occurrence_count", 0)) >= 3:
+            return ("car_tires_brakes", (1024, 512, 256))
+        return None
+    return None
 
 
 def write_release_zip(out_dir: Path, zip_path: Path, indexed_stems: list[str]) -> int:
@@ -426,6 +538,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Pack Sega GT Online HD PBR + UI texture pack")
     parser.add_argument("--uncompressed", action="store_true", help="Write uncompressed RGBA8/RG8 DDS instead of BC7/BC5")
     parser.add_argument("--force", action="store_true", help="Force repack of all DDS files")
+    parser.add_argument("--curated", action="store_true", help="Pack only high-impact curated PBR (roads, curbs, ground, showroom, garage, tires) + common UI with smart mip caps")
+    parser.add_argument("--clean", action="store_true", help="Delete unindexed stale .dds files in binaries/textures/ after packing")
+    parser.add_argument("--dry-run", action="store_true", help="Report selected texture counts without writing files")
     parser.add_argument("--workers", type=int, default=max(1, min(8, (os.cpu_count() or 4) // 2)), help="Parallel compression workers (default: auto)")
     parser.add_argument("--zip", nargs="?", const="default", metavar="OUT_ZIP", help="Also build shippable release ZIP (default: release/sega_gt_online_hd_textures.zip)")
     args = parser.parse_args()
@@ -438,11 +553,18 @@ def main() -> int:
     out_dir = root / "binaries" / "textures"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    texconv = None if args.uncompressed else ensure_texconv(root)
+    manifest_by_hash: dict[str, dict] = {}
+    manifest_path = root / "hd_textures_wip" / "all_originals" / "manifest.json"
+    if manifest_path.is_file():
+        mf_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for it in mf_data.get("textures", []):
+            manifest_by_hash[it["hash"].lower()] = it
+
+    texconv = None if (args.uncompressed or args.dry_run) else ensure_texconv(root)
     use_bc = texconv is not None
     expected_albedo_dxgi = DXGI_FORMAT_BC7_UNORM if use_bc else DXGI_FORMAT_R8G8B8A8_UNORM
     expected_normal_dxgi = DXGI_FORMAT_BC5_UNORM if use_bc else DXGI_FORMAT_R8G8_UNORM
-    print(f"Compression: {'BC7/BC5 via ' + str(texconv) if use_bc else 'uncompressed RGBA8/RG8'}")
+    print(f"Mode: {'CURATED' if args.curated else 'ALL'} | Compression: {'BC7/BC5 via ' + str(texconv) if use_bc else ('dry-run' if args.dry_run else 'uncompressed RGBA8/RG8')}")
 
     hashes = read_iso_mip0_hashes(iso_path)
     lines = ["# Sega GT Online HD texture index (fnv64_mip0 base_name)"]
@@ -452,11 +574,15 @@ def main() -> int:
     packed_ui = 0
 
     pbr_hash_re = re.compile(r"^(.+)__([0-9a-fA-F]{16})_albedo$")
-    pbr_jobs: list[tuple[str, str, Path]] = []
+    # (stem, hex_h, src_dir, (alb_max, nrm_max, orm_max), bucket)
+    pbr_jobs: list[tuple[str, str, Path, tuple[int, int, int], str]] = []
     seen_pbr_hashes: set[str] = set()
+    pbr_bucket_counts: dict[str, int] = {}
     for stem in sorted(STARTER_SOURCES.keys()):
         hex_h = f"{hashes[stem]:016x}"
-        pbr_jobs.append((stem, hex_h, pbr_dir))
+        caps = (2048, 1024, 512) if args.curated else (0, 0, 2048)
+        pbr_jobs.append((stem, hex_h, pbr_dir, caps, "hero_root"))
+        pbr_bucket_counts["hero_root"] = pbr_bucket_counts.get("hero_root", 0) + 1
         seen_pbr_hashes.add(hex_h)
     if pbr_dir.is_dir():
         for alb_png in sorted(pbr_dir.rglob("*_albedo.png")):
@@ -467,11 +593,26 @@ def main() -> int:
             stem = f"{m.group(1)}__{hex_h}"
             if hex_h in seen_pbr_hashes:
                 continue
+            if args.curated:
+                sel = classify_curated_pbr(stem, hex_h, alb_png.parent, pbr_dir, manifest_by_hash)
+                if sel is None:
+                    continue
+                bucket, caps = sel
+            else:
+                bucket, caps = ("all", (0, 0, 2048))
             seen_pbr_hashes.add(hex_h)
-            pbr_jobs.append((stem, hex_h, alb_png.parent))
+            pbr_jobs.append((stem, hex_h, alb_png.parent, caps, bucket))
+            pbr_bucket_counts[bucket] = pbr_bucket_counts.get(bucket, 0) + 1
 
-    def process_pbr_job(job: tuple[str, str, Path]) -> tuple[str, str, int] | None:
-        stem, hex_h, src_dir = job
+    if args.curated:
+        print("Curated PBR buckets:", ", ".join(f"{k}={v}" for k, v in sorted(pbr_bucket_counts.items())), f"(total={len(pbr_jobs)})")
+
+    def png_target_dims(png_path: Path, max_dim: int) -> tuple[int, int]:
+        with Image.open(png_path) as im:
+            return compute_target_dims(im.width, im.height, max_dim)
+
+    def process_pbr_job(job: tuple[str, str, Path, tuple[int, int, int], str]) -> tuple[str, str, int] | None:
+        stem, hex_h, src_dir, (alb_max, nrm_max, orm_max), _bucket = job
         alb_src = src_dir / f"{stem}_albedo.png"
         nrm_src = src_dir / f"{stem}_normal.png"
         rgh_src = src_dir / f"{stem}_roughness.png"
@@ -484,18 +625,23 @@ def main() -> int:
         orm_dst = out_dir / f"{stem}_orm.dds"
 
         try:
-            if needs_repack(alb_dst, alb_src, force=args.force, expected_dxgi=expected_albedo_dxgi):
-                aw, ah, am = pack_albedo(alb_src, alb_dst)
+            alb_dims = png_target_dims(alb_src, alb_max)
+            if needs_repack(alb_dst, alb_src, force=args.force, expected_dxgi=expected_albedo_dxgi, expected_dims=alb_dims):
+                aw, ah, am = pack_albedo(alb_src, alb_dst, max_dim=alb_max)
                 compress_dds_bc(alb_dst, "BC7_UNORM", texconv)
                 print(f"Packed PBR albedo {stem}: {aw}x{ah} ({am} mips){' [BC7]' if use_bc else ''}", flush=True)
-            if nrm_src.is_file() and needs_repack(nrm_dst, nrm_src, force=args.force, expected_dxgi=expected_normal_dxgi):
-                nw, nh, nm = pack_normal(nrm_src, nrm_dst)
-                compress_dds_bc(nrm_dst, "BC5_UNORM", texconv)
-                print(f"Packed PBR normal {stem}: {nw}x{nh} ({nm} mips){' [BC5]' if use_bc else ''}", flush=True)
-            if rgh_src.is_file() and met_src.is_file() and nrm_src.is_file() and needs_repack(orm_dst, rgh_src, met_src, nrm_src, force=args.force, expected_dxgi=expected_albedo_dxgi):
-                ow, oh, om = pack_orm(rgh_src, met_src, nrm_src, orm_dst)
-                compress_dds_bc(orm_dst, "BC7_UNORM", texconv)
-                print(f"Packed PBR ORM    {stem}: {ow}x{oh} ({om} mips){' [BC7]' if use_bc else ''}", flush=True)
+            if nrm_src.is_file():
+                nrm_dims = png_target_dims(nrm_src, nrm_max)
+                if needs_repack(nrm_dst, nrm_src, force=args.force, expected_dxgi=expected_normal_dxgi, expected_dims=nrm_dims):
+                    nw, nh, nm = pack_normal(nrm_src, nrm_dst, max_dim=nrm_max)
+                    compress_dds_bc(nrm_dst, "BC5_UNORM", texconv)
+                    print(f"Packed PBR normal {stem}: {nw}x{nh} ({nm} mips){' [BC5]' if use_bc else ''}", flush=True)
+            if rgh_src.is_file() and met_src.is_file() and nrm_src.is_file():
+                orm_dims = png_target_dims(rgh_src, orm_max)
+                if needs_repack(orm_dst, rgh_src, met_src, nrm_src, force=args.force, expected_dxgi=expected_albedo_dxgi, expected_dims=orm_dims):
+                    ow, oh, om = pack_orm(rgh_src, met_src, nrm_src, orm_dst, max_dim=orm_max)
+                    compress_dds_bc(orm_dst, "BC7_UNORM", texconv)
+                    print(f"Packed PBR ORM    {stem}: {ow}x{oh} ({om} mips){' [BC7]' if use_bc else ''}", flush=True)
         except Exception as exc:
             print(f"[skip] PBR {stem} (likely mid-write): {exc}", flush=True)
             return None
@@ -503,25 +649,26 @@ def main() -> int:
         sz = sum(p.stat().st_size for p in (alb_dst, nrm_dst, orm_dst) if p.is_file())
         return (stem, hex_h, sz)
 
-    pbr_results: list[tuple[str, str, int]] = []
-    if args.workers > 1 and len(pbr_jobs) > 1:
-        with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            for res in pool.map(process_pbr_job, pbr_jobs):
+    if not args.dry_run:
+        pbr_results: list[tuple[str, str, int]] = []
+        if args.workers > 1 and len(pbr_jobs) > 1:
+            with ThreadPoolExecutor(max_workers=args.workers) as pool:
+                for res in pool.map(process_pbr_job, pbr_jobs):
+                    if res is not None:
+                        pbr_results.append(res)
+        else:
+            for job in pbr_jobs:
+                res = process_pbr_job(job)
                 if res is not None:
                     pbr_results.append(res)
-    else:
-        for job in pbr_jobs:
-            res = process_pbr_job(job)
-            if res is not None:
-                pbr_results.append(res)
 
-    for stem, hex_h, sz in pbr_results:
-        total_bytes += sz
-        lines.append(f"{hex_h} {stem}")
-        for alias_h in PBR_HASH_ALIASES.get(hex_h, []):
-            lines.append(f"{alias_h} {stem}")
-        indexed_stems.append(stem)
-        packed_pbr += 1
+        for stem, hex_h, sz in pbr_results:
+            total_bytes += sz
+            lines.append(f"{hex_h} {stem}")
+            for alias_h in PBR_HASH_ALIASES.get(hex_h, []):
+                lines.append(f"{alias_h} {stem}")
+            indexed_stems.append(stem)
+            packed_pbr += 1
 
     # Also pack any remade HD UI PNGs in hd_textures_wip/ui_hd/ named:
     #   <stem>__<16hex>.png       (raw Xbox orientation, e.g. spr_title00__485c6ad1b6ed8505.png)
@@ -536,6 +683,7 @@ def main() -> int:
 
     hash_re = re.compile(r"^(.+)__([0-9a-fA-F]{16})(__up)?$")
     seen_hashes: set[str] = set()
+    ui_max_dim = 1024 if args.curated else 0
     # Explicit per-hash artwork takes precedence over tiles cut from composite images.
     ordered_ui_pngs = sorted(ui_hd_dir.rglob("*.png"), key=lambda p: (
         p.stem.lower() in sheet_manifests,
@@ -543,7 +691,13 @@ def main() -> int:
         p,
     ))
     single_ui_jobs: list[tuple[Path, str, str, bool]] = []
+    sheet_ui_count = 0
+    stitched_ui_count = 0
     for png in ordered_ui_pngs:
+        if args.curated and png.parent != ui_hd_dir:
+            rel_grp = png.relative_to(ui_hd_dir).parts[0].lower()
+            if rel_grp not in CURATED_UI_GROUPS:
+                continue
         if png.stem.lower() in sheet_manifests:
             meta = sheet_manifests[png.stem.lower()]
             cw, ch = meta["canvas"]
@@ -553,9 +707,14 @@ def main() -> int:
                 if hex_hash in seen_hashes:
                     continue
                 seen_hashes.add(hex_hash)
+                sheet_ui_count += 1
+                if args.dry_run:
+                    continue
                 stem = f"ui_{sp['name']}__{hex_hash}"
                 alb_dst = out_dir / f"{stem}_albedo.dds"
-                if needs_repack(alb_dst, png, force=args.force, expected_dxgi=expected_albedo_dxgi):
+                ow, oh = sp["orig_size"]
+                tw, th = compute_target_dims(ow * 4, oh * 4, ui_max_dim)
+                if needs_repack(alb_dst, png, force=args.force, expected_dxgi=expected_albedo_dxgi, expected_dims=(tw, th)):
                     if src_sheet is None:
                         src_sheet = Image.open(png).convert("RGBA")
                     sw, sh = src_sheet.size
@@ -567,8 +726,6 @@ def main() -> int:
                         int(round(x1 * sx)),
                         int(round(y1 * sy)),
                     ))
-                    ow, oh = sp["orig_size"]
-                    tw, th = ow * 4, oh * 4
                     if crop.size != (tw, th):
                         crop = crop.resize((tw, th), Image.Resampling.LANCZOS)
                     crop = crop.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
@@ -588,12 +745,15 @@ def main() -> int:
                 if hex_hash in seen_hashes:
                     continue
                 seen_hashes.add(hex_hash)
+                stitched_ui_count += 1
+                if args.dry_run:
+                    continue
                 stem = f"ui_{tile_name}__{hex_hash}"
                 alb_dst = out_dir / f"{stem}_albedo.dds"
                 if needs_repack(alb_dst, png, force=args.force, expected_dxgi=expected_albedo_dxgi):
                     if canvas is None:
                         src_im = Image.open(png).convert("RGBA")
-                        scale = 8 if src_im.width >= 3840 else 4
+                        scale = 4 if args.curated else (8 if src_im.width >= 3840 else 4)
                         canvas_w, canvas_h = 640 * scale, 512 * scale
                         visible_h = 480 * scale
                         if src_im.size != (canvas_w, visible_h):
@@ -620,20 +780,26 @@ def main() -> int:
         seen_hashes.add(hex_hash)
         single_ui_jobs.append((png, f"ui_{base_name}__{hex_hash}", hex_hash, is_upright))
 
+    if args.dry_run:
+        alias_cnt = sum(len(PBR_HASH_ALIASES.get(j[1], [])) for j in pbr_jobs)
+        print(f"Dry-run summary: {len(pbr_jobs)} PBR sets (+{alias_cnt} aliases = {len(pbr_jobs) + alias_cnt} hashes) + {len(single_ui_jobs) + sheet_ui_count + stitched_ui_count} UI sprites.")
+        return 0
+
     def process_ui_job(job: tuple[Path, str, str, bool]) -> tuple[str, str, int] | None:
         png, stem, hex_hash, is_upright = job
         alb_dst = out_dir / f"{stem}_albedo.dds"
-        if needs_repack(alb_dst, png, force=args.force, expected_dxgi=expected_albedo_dxgi):
-            try:
+        try:
+            ui_dims = png_target_dims(png, ui_max_dim)
+            if needs_repack(alb_dst, png, force=args.force, expected_dxgi=expected_albedo_dxgi, expected_dims=ui_dims):
                 im = Image.open(png)
                 if is_upright:
                     im = im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-                aw, ah, am = pack_albedo_image(im, alb_dst)
+                aw, ah, am = pack_albedo_image(im, alb_dst, max_dim=ui_max_dim)
                 compress_dds_bc(alb_dst, "BC7_UNORM", texconv)
                 print(f"Packed UI  albedo {stem}: {aw}x{ah} ({am} mips){' [flipped]' if is_upright else ''}{' [BC7]' if use_bc else ''}", flush=True)
-            except Exception as exc:
-                print(f"[skip] UI  {png.name} (likely mid-write): {exc}", flush=True)
-                return None
+        except Exception as exc:
+            print(f"[skip] UI  {png.name} (likely mid-write): {exc}", flush=True)
+            return None
         return (stem, hex_hash, alb_dst.stat().st_size)
 
     if args.workers > 1 and len(single_ui_jobs) > 1:
@@ -650,6 +816,20 @@ def main() -> int:
 
     (out_dir / "index.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"Done: {packed_pbr} PBR sets + {packed_ui} UI textures indexed in {out_dir} ({total_bytes / (1024*1024):.1f} MB total).")
+
+    if args.clean:
+        keep_files = {"index.txt"}
+        for stem in indexed_stems:
+            for suffix in ("_albedo.dds", "_normal.dds", "_orm.dds"):
+                keep_files.add(f"{stem}{suffix}")
+        removed = 0
+        freed = 0
+        for p in out_dir.glob("*.dds"):
+            if p.name not in keep_files:
+                freed += p.stat().st_size
+                p.unlink()
+                removed += 1
+        print(f"Cleaned {removed} unindexed DDS files from {out_dir} (freed {freed / (1024*1024):.1f} MB).")
 
     if args.zip:
         zip_path = root / "release" / "sega_gt_online_hd_textures.zip" if args.zip == "default" else Path(args.zip)

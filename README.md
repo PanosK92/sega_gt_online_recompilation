@@ -7,7 +7,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 [![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-d5f49b?style=for-the-badge&logo=github&logoColor=131b10)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
 [![Linux x64](https://img.shields.io/badge/Linux-x64-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
-[![HD Texture Pack](https://img.shields.io/badge/HD%20Texture%20Pack-775%20MB-8fceff?style=for-the-badge)](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)
+[![HD Texture Pack](https://img.shields.io/badge/HD%20Texture%20Pack-1.25%20GB-8fceff?style=for-the-badge)](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)
 
 > **[Project Page & Interactive Sliders](https://panoskarabelas.com/ports/sega-gt-online/)** · **[Report a Bug / Suggest a Feature](https://github.com/PanosK92/sega_gt_online_recompilation/issues)**
 
@@ -19,7 +19,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
    - **Windows:** `sega_gt_online_windows.exe` — drop in any writable folder and run.
    - **Linux:** `sega_gt_online_linux` — `chmod +x sega_gt_online_linux` and run.
 2. **Select your legally owned European Sega GT Online Xbox ISO** in the launcher and hit **Play** (your ISO is never modified).
-3. **Optional HD Texture Pack (775 MB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
+3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
 4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** press **`Ctrl+G`** anytime in-game to flip visual upgrades on or off live. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
 
 ---
@@ -72,7 +72,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | :---: | :---: |
 | ![6-car grid picker in Quick Battle Single Race](docs/media/handpick-opponents.png) | ![11 cut models in Car Maker Select](docs/media/unreleased-cars.png) |
 
-| **Greek Localization & 4× HD Fonts**<br>Full Greek translation alongside all 6 original European languages | **Optional HD Texture Pack (775 MB)**<br>2K PBR track/showroom/garage/tire surfaces + 4× remastered BC7/BC5 UI |
+| **Greek Localization & 4× HD Fonts**<br>Full Greek translation alongside all 6 original European languages | **Optional HD Texture Pack (1.25 GB)**<br>~500 PBR track/showroom/garage/tire surfaces + 2,368 core BC7/BC5 UI sprites |
 | :---: | :---: |
 | ![Greek localization in SEGA GT 2002 career menu](docs/media/language-greek.png) | ![HD UI panels, logos, and license badges from the optional HD texture pack](docs/media/hd-textures-showcase.png) |
 
@@ -96,7 +96,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | **AO & GI** | CORTAO ambient occlusion with one diffuse indirect bounce (SSGI), plus experimental DXR 1.1 path-traced GI (WIP) |
 | **Shadows & SSR** | Cascaded sun shadows, dedicated player-car shadow map, headlight shadows, contact shadows, and screen-space reflections |
 | **Post-processing** | Volumetric sun shafts, 16-bit HDR + GT7 tone mapping, auto-exposure, bloom, radial wheel motion blur, optical circular bokeh DoF, and FidelityFX CAS |
-| **HD Texture Pack (optional)** | Curated 2K PBR surfaces (roads, grass, curbs, gravel, snow, showroom, garage, tires) and 4× remastered UI/menus/badges in BC7/BC5 |
+| **HD Texture Pack (optional)** | Curated PBR surfaces (all track roads, curbs, shoulders, grass, gravel, snow, showroom, garage, tires) and 2,368 remastered core UI/HUD/menus in BC7/BC5 |
 | **Filtering** | 16× anisotropic filtering on 3D surfaces and smooth UI filtering |
 
 ### Display, Camera & Audio
