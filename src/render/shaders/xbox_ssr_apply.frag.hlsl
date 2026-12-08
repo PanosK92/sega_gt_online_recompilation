@@ -183,10 +183,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float3 rtRadiance = hitLin * ssrWeight;
         if (parked)
         {
-            // Indoor showroom/garage TLAS geometry is low-detail unlit panels; preserve authored
-            // studio softbox highlights from the showroom cubemap while showcasing crisp 3D RT reflections.
-            rtRadiance = max(rtRadiance, clampedFallback * 0.48);
-            confidence *= 0.82;
+            // Indoor showroom/garage TLAS walls lack high-energy studio softbox lights; preserve the
+            // bright studio cubemap highlights while layering crisp 3D RT reflections of the room & floor.
+            rtRadiance = max(rtRadiance * 1.15, clampedFallback * 0.88);
+            confidence *= 0.85;
         }
         float3 finalLin = max(sceneLin + confidence * (rtRadiance - clampedFallback), 0.0);
         return float4(encodeSRGB(finalLin), color.a);

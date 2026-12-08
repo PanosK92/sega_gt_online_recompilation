@@ -1302,11 +1302,11 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         : stage_lighting.from_course_table
             ? std::clamp((0.55f - stage_lighting.scenery_strength) / 0.45f, 0.0f, 0.70f)
             : 0.35f;
-    const float exposure_target_key = !stage_lighting.valid ? 0.160f
+    const float exposure_target_key = !stage_lighting.valid ? 0.145f
         : is_dark_stage ? 0.115f
         : stage_lighting.from_course_table
-            ? (0.165f - 0.010f * std::clamp(stage_lighting.sun_strength, 0.0f, 1.0f))
-            : 0.155f;
+            ? (0.146f - 0.012f * std::clamp(stage_lighting.sun_strength, 0.0f, 1.0f))
+            : 0.140f;
     const float exposure_min = stage_lighting.valid
         ? (is_dark_stage
             ? 0.65f
@@ -1438,8 +1438,8 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             if (stage_lighting.valid)
             {
                 // Physically balanced daylight sun irradiance so off-screen sunlit asphalt, cars,
-                // and walls radiate warm bounce light cleanly without 1-spp fireflies.
-                const float sun_scale = stage_lighting.is_night ? 0.65f : (3.00f * (std::max)(stage_lighting.sun_strength, 0.55f));
+                // and walls radiate rich warm bounce light cleanly without 1-spp fireflies.
+                const float sun_scale = stage_lighting.is_night ? 0.65f : (4.40f * (std::max)(stage_lighting.sun_strength, 0.55f));
                 rp.sun_dir_strength = {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2],
                                        stage_lighting.sun_strength};
                 rp.sun_color_shadow = {stage_lighting.sun_diffuse_linear[0] * sun_scale,
@@ -2304,7 +2304,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 frame_shadows.point_atten,
                 frame_shadows.point_proj,
                 {fuse_contact_ao ? ao_intensity : 0.f,
-                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? 2.10f : 1.20f) : 0.f,
+                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? 2.55f : 1.20f) : 0.f,
                  ao_bent_normals ? 1.f : 0.f, ao_sun_share},
                 {r_axis[1], u_axis[1], f_axis[1], ao_sun_share},
                 {ao_sun[0] * sx, ao_sun[1] * sy, ao_sun[2] * sz, rtgi_output ? 1.f : 0.f}};

@@ -545,18 +545,18 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
 #ifdef XBOX_STAGE_IBL_BOUND
     float sunStrS1 = sqrt(max(stageIblData.sunStrength, 0.0));
     float courseEnvScale = isCourseStage
-        ? (isNightCourse ? 0.56 : lerp(0.88, 1.38, sunStrS1 * sqrt(sunStrS1)))
-        : 1.08;
+        ? (isNightCourse ? 0.65 : lerp(1.20, 1.72, sunStrS1 * sqrt(sunStrS1)))
+        : 1.65;
     float envHotBoost = isCourseStage
-        ? (isNightCourse ? 0.32 : lerp(0.85, 2.20, stageIblData.sunStrength))
-        : 2.15;
+        ? (isNightCourse ? 0.45 : lerp(1.55, 3.10, stageIblData.sunStrength))
+        : 3.85;
     float hiEnvScale = isCourseStage
-        ? (isNightCourse ? 0.48 : lerp(0.75, 1.45, stageIblData.sunStrength))
-        : 1.12;
+        ? (isNightCourse ? 0.60 : lerp(1.10, 1.90, stageIblData.sunStrength))
+        : 1.68;
 #else
-    float courseEnvScale = 1.0;
-    float envHotBoost = 1.75;
-    float hiEnvScale = 1.0;
+    float courseEnvScale = 1.25;
+    float envHotBoost = 2.60;
+    float hiEnvScale = 1.25;
 #endif
 
     float3 envBaseLin = hasEnv ? decodeSRGBFast(envCube) : 0;
@@ -706,8 +706,8 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     // Physical diffuse ambient with true metallic energy conservation and HD ambient occlusion.
     float3 diffuseKeep = (1.0 - diffMetal) * (1.0 - saturate(baseBrdf)) * coatTrans_v;
     // Ground legacy Xbox flat grey ambient on sunlit courses so sunlit vs. shaded body panels
-    // have a real modern photographic key-to-fill ratio with cool sky-chroma shadows instead of flat grey.
-    float ambGround = (isCourseStage && !isNightCourse) ? (isScenery ? 0.66 : 0.58) : 1.0;
+    // have a rich modern key-to-fill ratio with cool sky-chroma shadows without crushing cars black.
+    float ambGround = (isCourseStage && !isNightCourse) ? (isScenery ? 0.70 : 0.72) : 1.0;
     float3 ambientDiffuse = totalAmbLin * diffuseIblMod * diffuseKeep * hdAo * ambGround;
 
     // Recover surface albedo for physical L2 SH irradiance bounce on dark/shadowed sides.
@@ -786,18 +786,21 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         if (coatedPaint)
         {
             float3 coatEnv = envLin * courseEnvScale;
-            float3 coatRefl = coatEnv * coatBrdf * coatSpecAo;
+            float3 coatRefl = coatEnv * coatBrdf * coatSpecAo * (isCourseStage ? 1.32 : 1.58);
             // Metallic-flake basecoat under clearcoat blends smoothly into prefilteredBase
             // (rotation-invariant hemisphere IBL on courses, fixed room cubemap in showroom).
             float3 baseEnv = lerp(envLin * courseEnvScale, prefilteredBase, smoothstep(0.08, 0.30, baseFlakeRough));
             float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * envMask * specAo;
-            float3 hiRefl = hiLin * (coatBrdf + clearCoat * (isCourseStage ? 0.10 : 0.24)) * hiEnvScale * coatSpecAo;
+            float3 hiRefl = hiLin * (coatBrdf + clearCoat * (isCourseStage ? 0.18 : 0.42)) * hiEnvScale * coatSpecAo;
             envRefl = baseRefl + coatRefl + hiRefl;
             ssrFallbackRefl = coatRefl + hiRefl;
-            ssrWeightRgb = saturate(coatBrdf * coatSpecAo).xxx;
+            // Include automotive clearcoat specular weight across viewing angles so DXR RT reflections
+            // visibly reflect surrounding cars, trackside barriers, bridges, and studio softboxes
+            // while keeping vertical normal-incidence paint panels rich and saturated.
+            ssrWeightRgb = saturate((coatBrdf * 1.30 + clearCoat * 0.04) * coatSpecAo).xxx;
             if (!isCourseStage)
             {
-                float coatDiffKeep = 1.0 - saturate(coatBrdf) * 0.35;
+                float coatDiffKeep = 1.0 - saturate(coatBrdf) * 0.28;
                 ambientDiffuse *= coatDiffKeep;
                 directDiffuse *= coatDiffKeep;
             }
@@ -877,6 +880,10 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     float texPeak = max(texLin.r, max(texLin.g, texLin.b));
     float texTrough = min(texLin.r, min(texLin.g, texLin.b));
     float texSat = (texPeak - texTrough) / max(texPeak, 1e-4);
+    // Painted trackside sponsor banners/billboards carry dielectric paint, not bare mirror metal;
+    // keep bare grey/silver steel metallic while preventing saturated painted signs from turning black.
+    if (!smoothSurface && !polishedFloor)
+        metallic *= 1.0 - 0.88 * smoothstep(0.22, 0.50, texSat);
 
     float3 worldUp = float3(0, 1, 0);
 #ifdef XBOX_STAGE_IBL_BOUND
@@ -892,34 +899,43 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     bool isNightStage = false;
 #endif
 
-    // Catch both explicitly classified asphalt AND unclassified horizontal neutral-grey tarmac roads
-    // (preserving white lane markings, red/white curbs, grass, and tan dirt/gravel cleanly).
-    float horizRoad = (!smoothSurface && !polishedFloor && !suppressScreenRefl)
+    // Catch both explicitly classified asphalt AND unclassified horizontal neutral/warm tarmac & concrete
+    // roads (including golden-hour sunset courses like City Sunset whose baked road texture has linear
+    // saturation ~0.55), while cleanly excluding green grass, vivid red curbs, and yellow/white paint lines.
+    bool isGreenFoliage = texLin.g > texLin.r * 1.08 && texLin.g > texLin.b * 1.12;
+    bool isVividRed = texLin.r > texLin.g * 1.65 && texSat > 0.45;
+    bool isVividYellowLine = texLin.r > texLin.b * 2.85 && texLin.g > texLin.b * 2.05 && texSat > 0.62;
+    float horizRoad = (!smoothSurface && !polishedFloor && !suppressScreenRefl && !isGreenFoliage && !isVividRed && !isVividYellowLine)
         ? (smoothstep(0.84, 0.96, dot(N_base, worldUp))
-           * (1.0 - smoothstep(0.08, 0.20, texSat))
-           * smoothstep(0.03, 0.08, texLumaLin)
-           * (1.0 - smoothstep(0.42, 0.62, texLumaLin)))
+           * (1.0 - smoothstep(0.56, 0.76, texSat))
+           * smoothstep(0.02, 0.07, texLumaLin)
+           * (1.0 - smoothstep(0.72, 0.92, texLumaLin)))
         : 0.0;
     float roadMask = isAsphalt ? 1.0 : horizRoad;
     if (roadMask > 0.01)
     {
-        // Keep dry asphalt in its realistic micro-faceted PBR roughness band (0.46..0.82) rather than
-        // dead matte 0.96 clay so 2K aggregate normals actually catch crisp sun & sky specular sheen.
+        // Worn dry asphalt sits in a cohesive PBR roughness band (0.30..0.60) with smoother rubbered-in
+        // dark racing lines so daylight & sunset skies + sun glints shimmer cleanly across the tarmac.
         float roadRough = gHasHdOrm
-            ? clamp(lerp(0.46, 0.82, saturate((rough - 0.15) / 0.80)), 0.44, 0.84)
-            : clamp(lerp(0.50, 0.84, smoothstep(0.04, 0.34, texLumaLin)), 0.46, 0.88);
+            ? clamp(lerp(0.30, 0.60, saturate((rough - 0.15) / 0.80)), 0.28, 0.62)
+            : clamp(lerp(0.32, 0.62, smoothstep(0.04, 0.42, texLumaLin)), 0.30, 0.64);
         rough = lerp(rough, roadRough, roadMask);
     }
 
     float NoV_base = max(dot(N_base, V), 0.001);
 
-    // Full-strength HD tangent normal map (or crisp Mikkelsen luminance relief when no HD normal exists).
+    // Calibrated HD tangent normal map: cohesive micro-relief on roads (avoids noisy static grain),
+    // crisp masonry/concrete relief on walls, and attenuated on vivid flat painted logos/banners.
     float3 N = N_base;
     if (gHasHdNormal && !smoothSurface)
     {
-        float nFade = 1.0 - smoothstep(85.0, 240.0, dist);
+        float nFade = 1.0 - smoothstep(65.0, 200.0, dist);
         if (nFade > 0.01)
-            N = applyHdNormalMap(N_base, eyePos, V, gHdUv, gHdNormalXY, 1.35 * nFade);
+        {
+            float logoFlat = 1.0 - 0.72 * smoothstep(0.30, 0.65, texSat);
+            float nStrength = lerp(0.68 * logoFlat, 0.46, roadMask) * nFade;
+            N = applyHdNormalMap(N_base, eyePos, V, gHdUv, gHdNormalXY, nStrength);
+        }
     }
     else if (!smoothSurface && !polishedFloor && !suppressScreenRefl)
     {
@@ -1087,7 +1103,8 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
         nightAmbFill = texLin * nightSkyUnlit * 0.72 * starveMask * (1.0 - metallic);
     }
 
-    float3 envSheen = envSky * envBrdf * envVis * specAo;
+    float roadGraze = lerp(1.0, 1.95, roadMask * smoothstep(0.15, 0.75, 1.0 - NoV));
+    float3 envSheen = envSky * envBrdf * envVis * specAo * roadGraze;
     float3 diffuseKeep = (1.0 - metallic) * (1.0 - saturate(envBrdf) * envVis);
 
     // Legacy/night/tunnel fallback diffuse with normal-map relief.
@@ -1100,21 +1117,24 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     float3 diffuseTerm = legacyDiff;
     if (!isNightStage && !smoothSurface && sunActive > 0.05 && texLumaLin > 0.008)
     {
-        // True physical PBR daylight shading (~3.2:1 warm sunlit vs cool sky-lit contrast):
-        // - Warm direct sunlight with full 2K normal-mapped NoL (`physSunIrr`),
-        // - Cool L2 SH sky-dome irradiance + warm ground bounce on shaded verticals,
-        // - Physical dark charcoal tarmac albedo calibration on daytime asphalt so 2003 pale-grey
-        //   roads don't wash out white and 2K normal relief, specular, curbs, and shadows pop!
-        float3 pbrAlbedo = albedo * lerp(1.0, 0.58, roadMask);
-        float3 physSunIrr = sunChroma * lerp(1.05, 1.65, sunStr) * max(sunActive, 0.55);
+        // True physical PBR daylight/sunset shading (~3.4:1 warm sunlit vs cool sky-lit contrast):
+        // - Warm direct sunlight with clean normal-mapped NoL (`physSunIrr`),
+        // - Luminous L2 SH sky-dome irradiance + warm tarmac ground bounce on shaded walls/undersides
+        //   so overhangs, grandstands, and shaded banners stay rich and readable instead of black,
+        // - Physical charcoal-warm tarmac albedo calibration on daytime & sunset roads so 2003
+        //   pale-grey/beige roads ground properly and sky/sun grazing sheen + cast shadows pop!
+        float3 pbrAlbedo = albedo * lerp(1.0, 0.66, roadMask);
+        float3 physSunIrr = sunChroma * lerp(1.45, 2.25, sunStr) * max(sunActive, 0.55);
         float shL = max(dot(shN, float3(0.2126, 0.7152, 0.0722)), 0.02);
-        float3 shDirNorm = clamp(shN / shL, 0.72, 1.38);
+        float3 shDirNorm = clamp(shN / shL, 0.76, 1.34);
         float nUpSky = saturate(dot(N, worldUp) * 0.5 + 0.5);
-        float3 skyHemi = skyChroma * shDirNorm * lerp(0.32, 0.54, nUpSky);
-        float3 groundBounce = sunChroma * lerp(0.14, 0.04, nUpSky) * lerp(0.55, 1.0, sunStr);
-        float3 physSkyIrr = (skyHemi + groundBounce) * lerp(0.65, 1.0, saturate(bakedAoMask));
-        float3 pbrDiff = pbrAlbedo * (physSunIrr * NoL + physSkyIrr * lerp(0.30, 1.0, hdAo)) * diffuseKeep;
-        float relightMix = 0.85 * tunnelVis * (1.0 - 0.30 * smoothstep(0.82, 0.99, bakedLuma));
+        float3 skyHemi = skyChroma * shDirNorm * lerp(0.54, 0.74, nUpSky);
+        float3 groundBounce = sunChroma * lerp(0.28, 0.08, nUpSky) * lerp(0.55, 1.0, sunStr);
+        float3 physSkyIrr = (skyHemi + groundBounce) * lerp(0.80, 1.0, saturate(bakedAoMask));
+        float3 pbrDiff = pbrAlbedo * (physSunIrr * NoL + physSkyIrr * lerp(0.50, 1.0, hdAo)) * diffuseKeep;
+        // Preserve vivid painted banners/signage and dark checkered bridges from crushing when back-lit.
+        float signPreserve = smoothstep(0.20, 0.55, texSat) * (1.0 - roadMask) * (1.0 - smoothstep(0.05, 0.35, NoL_base));
+        float relightMix = 0.86 * tunnelVis * (1.0 - 0.30 * smoothstep(0.82, 0.99, bakedLuma)) * (1.0 - 0.52 * signPreserve);
         diffuseTerm = lerp(legacyDiff, pbrDiff, relightMix);
     }
 
@@ -1122,7 +1142,7 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     // Keep only sky IBL sheen in gPbrSpecOut so direct sun specular (`specAdd`) is cleanly blocked
     // inside cast sun shadows by `diffShadow` in xbox_ao_apply!
     gPbrSpecOut = float4(max(envSheen * distFade, 0), max(rough, 0.04));
-    bool allowSsrUnlit = !suppressScreenRefl && (smoothSurface || polishedFloor || (roadMask < 0.35 && rough < 0.40));
+    bool allowSsrUnlit = !suppressScreenRefl && (smoothSurface || polishedFloor || (roadMask < 0.35 && rough < 0.42));
     float ssrWeightUnlit = allowSsrUnlit ? saturate(max(envBrdf.r, max(envBrdf.g, envBrdf.b)) * envVis * specAo * distFade) : 0.0;
     // Output smooth per-pixel normal with positive roughness whenever we have interpolated vertex normals
     // or an HD normal map so ao_geometry / ao_apply / GTAO / SSGI / RTGI all use per-pixel normals.

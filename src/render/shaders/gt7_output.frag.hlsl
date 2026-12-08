@@ -33,8 +33,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float shadowLift = 1.0 + lerp(0.0, 0.68, darkStage) * toeMask;
         // Clean photographic contrast expansion around 18% middle grey on daylight/sunset tracks
         // to ground flat legacy Xbox shadows and give sunlit highlights crisp GT7 dynamic range.
-        float dayContrast = lerp(1.10, 1.0, darkStage);
-        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.88, 1.16);
+        float dayContrast = lerp(1.15, 1.0, darkStage);
+        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.85, 1.22);
         float gradeScale = shadowLift * dayCurve;
         linearColor *= gradeScale;
         luma *= gradeScale;

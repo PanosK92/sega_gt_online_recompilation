@@ -187,7 +187,6 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 prevDir = rtgiSafeNormalize(prev.hitPos - worldPos, worldN);
     float prevPHat = (rtgiLuma(prev.radiance) > 1e-5) ? rtgiTargetPdf(prev.radiance, worldN, prevDir) : 0.0;
 
-    // Reconstruct approximate previous world pos for Jacobian (if moving rapidly, attenuate weight).
     float jac = (dot(prev.hitNormal, prev.hitNormal) > 0.25)
         ? rtgiJacobian(prev.hitPos, prev.hitNormal, worldPos, worldPos)
         : 1.0;

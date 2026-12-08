@@ -141,7 +141,7 @@ float2 rtgiQuasiRand2(uint2 pixel, uint frame, uint sampleIdx)
     float2 fp = float2(pixel);
     float b0 = frac(52.9829189 * frac(dot(fp, float2(0.06711056, 0.00583715))));
     float b1 = frac(52.9829189 * frac(dot(fp.yx + float2(37.0, 17.0), float2(0.06711056, 0.00583715))));
-    float t = float((frame * 2u + sampleIdx) & 4095u);
+    float t = float((frame * 4u + sampleIdx) & 4095u);
     return float2(frac(b0 + t * 0.7548776662466927), frac(b1 + t * 0.5698402909980532));
 }
 

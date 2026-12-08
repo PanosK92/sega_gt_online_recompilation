@@ -129,9 +129,9 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
 
     // 4. Multi-bounce indirect light from SHaRC cache + live sky fill.
     float3 cachedIndirect = rtgiQueryRadianceCache(gRadianceHash, hitPos, hitN, camDist, currentFrame);
-    float skyFillWeight = (skyHorizon.w > 0.5) ? 0.16 : 0.42;
+    float skyFillWeight = (skyHorizon.w > 0.5) ? 0.20 : 0.58;
     float3 ambientSky = rtgiSampleSky(hitN) * skyFillWeight;
-    float3 worldOut = albedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.90) + albedo * emissiveBoost;
+    float3 worldOut = albedo * ((directIrr * 1.35 + ambientSky) * RTGI_INV_PI + cachedIndirect * 1.10) + albedo * emissiveBoost * 1.25;
 
     // 5. Hybrid On-Screen HD Radiance: if the reflection hit lies on-screen and matches depth,
     // blend up to 92% crisp rendered scene color (logos, 2K textures, brake lights, car liveries!).
@@ -193,7 +193,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float4 surf = gSsrSurface.SampleLevel(gPointClamp, uv, 0);
     float rawRough = abs(surf.a);
     float ssrWeight = surf.b;
-    if (rawRough <= 0.001 || ssrWeight <= 0.012 || rawRough >= 0.44)
+    if (rawRough <= 0.001 || ssrWeight <= 0.012 || rawRough >= 0.54)
     {
         gRtReflOut[px] = float4(0.0, 0.0, 0.0, 0.0);
         return;

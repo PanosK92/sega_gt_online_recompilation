@@ -43,8 +43,8 @@ float3 eval_gt7_linear(int2 px, int2 maxCoord, float expScale, out float outAlph
         float darkStage = saturate(fuseFlags.z);
         float toeMask = (1.0 - smoothstep(0.0, 0.14, luma)) * smoothstep(0.0004, 0.0035, luma);
         float shadowLift = 1.0 + lerp(0.0, 0.68, darkStage) * toeMask;
-        float dayContrast = lerp(1.10, 1.0, darkStage);
-        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.88, 1.16);
+        float dayContrast = lerp(1.15, 1.0, darkStage);
+        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.85, 1.22);
         float gradeScale = shadowLift * dayCurve;
         linearColor *= gradeScale;
         luma *= gradeScale;

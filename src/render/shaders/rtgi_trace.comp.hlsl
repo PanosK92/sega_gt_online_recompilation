@@ -119,16 +119,16 @@ float3 rtgiShadeHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoo
 
     // Subtle open-sky ambient fill on hit surfaces so shadowed surfaces still carry natural sky bounce
     // before the hash grid warms up on disoccluded areas.
-    float skyFillWeight = (skyHorizon.w > 0.5) ? 0.10 : 0.22;
+    float skyFillWeight = (skyHorizon.w > 0.5) ? 0.12 : 0.28;
     float3 ambientSky = rtgiSampleSky(hitN) * skyFillWeight;
 
-    // Energy-conserving bounce albedo: preserve true physical reflectance (<= 0.76)
+    // Energy-conserving bounce albedo: preserve true physical reflectance (<= 0.80)
     // so multi-bounce SHaRC accumulation stays strictly convergent and never looks self-lit.
     float3 bounceAlbedo = saturate(albedo);
     float bLuma = rtgiLuma(bounceAlbedo);
-    if (bLuma > 0.76) bounceAlbedo *= 0.76 / bLuma;
+    if (bLuma > 0.80) bounceAlbedo *= 0.80 / bLuma;
 
-    float3 worldOutgoing = bounceAlbedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.48) + albedo * emissiveBoost;
+    float3 worldOutgoing = bounceAlbedo * ((directIrr + ambientSky) * RTGI_INV_PI + cachedIndirect * 0.62) + albedo * emissiveBoost;
 
     // 5. Hybrid On-Screen Radiance Enhancement:
     // If the hit point is cleanly visible in the current rendered frame (depth AND normal validated),

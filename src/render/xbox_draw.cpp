@@ -26,6 +26,44 @@
 using sgt::render::load_shader;
 using sgt::render::texture_filter_supported;
 
+namespace
+{
+std::array<float, 16> inverse_transpose_3x3_nv2a_draw(const std::array<float, 16>& mv_nv2a)
+{
+    const double m00 = mv_nv2a[0], m10 = mv_nv2a[1], m20 = mv_nv2a[2];
+    const double m01 = mv_nv2a[4], m11 = mv_nv2a[5], m21 = mv_nv2a[6];
+    const double m02 = mv_nv2a[8], m12 = mv_nv2a[9], m22 = mv_nv2a[10];
+    const double c00 = m11 * m22 - m12 * m21;
+    const double c01 = m12 * m20 - m10 * m22;
+    const double c02 = m10 * m21 - m11 * m20;
+    const double det = m00 * c00 + m01 * c01 + m02 * c02;
+    std::array<float, 16> out{};
+    out[15] = 1.0f;
+    if (std::fabs(det) < 1e-12)
+    {
+        out[0] = out[5] = out[10] = 1.0f;
+        return out;
+    }
+    const double inv_det = 1.0 / det;
+    const double c10 = m02 * m21 - m01 * m22;
+    const double c11 = m00 * m22 - m02 * m20;
+    const double c12 = m01 * m20 - m00 * m21;
+    const double c20 = m01 * m12 - m02 * m11;
+    const double c21 = m02 * m10 - m00 * m12;
+    const double c22 = m00 * m11 - m01 * m10;
+    out[0] = float(c00 * inv_det);
+    out[1] = float(c10 * inv_det);
+    out[2] = float(c20 * inv_det);
+    out[4] = float(c01 * inv_det);
+    out[5] = float(c11 * inv_det);
+    out[6] = float(c21 * inv_det);
+    out[8] = float(c02 * inv_det);
+    out[9] = float(c12 * inv_det);
+    out[10] = float(c22 * inv_det);
+    return out;
+}
+} // namespace
+
 void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const PackedSpan* direct)
 {
     bool deferred_indexed = direct && direct->indexed_source != 0;
@@ -3642,6 +3680,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 entry.model = model_view[0];
             if ((fixed && lighting) || refl_table)
                 entry.inverse_model = direct_table ? inverse_model_view[0] : constants.inverse;
+            else if (unlit_pbr && table)
+                entry.inverse_model = inverse_transpose_3x3_nv2a_draw(model_view[0]);
             if (projected_texture)
             {
                 std::memcpy(&entry.inverse_model[0], constants.projected.inputs.data(), 48);
@@ -4088,6 +4128,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 entry.model = model_view[0];
             if ((fixed && lighting) || rec_refl_table)
                 entry.inverse_model = direct_table ? inverse_model_view[0] : constants.inverse;
+            else if (unlit_pbr && rec_table)
+                entry.inverse_model = inverse_transpose_3x3_nv2a_draw(model_view[0]);
             if (projected_texture)
             {
                 std::memcpy(&entry.inverse_model[0], constants.projected.inputs.data(), 48);

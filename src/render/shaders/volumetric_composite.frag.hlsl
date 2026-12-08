@@ -89,8 +89,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float sunElev = saturate(sunViewDir.w);
     float3 sunLin = stageIblValid(ibl) ? ibl.sunDiffuseLin : max(sunRadiance.rgb, 0);
 
-    // Distance factor toward the horizon (0 in foreground, 1 in far distance).
-    float farFrac = smoothstep(35.0, 220.0, z);
+    // Distance factor toward the horizon (0 in foreground/midground, 1 in far distance).
+    float farFrac = smoothstep(70.0, 310.0, z);
     float lowSun = 1.0 - smoothstep(0.25, 0.72, sunElev);
 
     // 1) Sky-IBL Rayleigh aerial perspective: driven by the live sky horizon + zenith

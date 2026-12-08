@@ -830,13 +830,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     {
         rtSkyVisVal = saturate(rtSkyVisSum / ssgiWeight);
         hasRtSkyVis = true;
-        // True world-space ray-traced sky occlusion (deep under cars, canopies, bridges & overhangs).
-        float rtao = lerp(0.10, 1.0, pow(rtSkyVisVal, 1.65));
-        ao = min(ao, lerp(1.0, rtao, ssgiFarFade));
-        if (ao < 0.999) aoValid = true;
     }
     bool hasSsgi = doSsgi && any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
-    bool hasAo = (doAo || rtgiActive) && aoValid && ao < 0.999;
+    bool hasAo = doAo && aoValid && ao < 0.999;
 
     // Evaluate shadows first (without decoding sRGB or fetching pbrSpec until needed).
     float3 diffShadow = float3(1.0, 1.0, 1.0);
@@ -963,16 +959,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 float ptAtt = 1.0 / max(pointLightAtten.x + ptDist * (pointLightAtten.y + ptDist * pointLightAtten.z), 0.15);
                 float dirE = hasDir ? max(pointShadowProj.w, options.x) * max(NdotL, 0.05) * dirFacing : 0.0;
                 float ptE = pointLightColor.w * ptAtt * ptRangeFade * max(ptNdotL, 0.05) * ptFacing;
-                float ambFloor = isParked ? 0.22 : 0.28;
+                float ambFloor = isParked ? 0.16 : 0.25;
                 float unshadowed = ambFloor + dirE + ptE;
                 float shadowed = ambFloor + dirE * dirVis + ptE * ptVis;
                 float lightRatio = saturate(shadowed / max(unshadowed, 1e-4));
                 float shadowFactor = saturate(1.0 - lightRatio);
                 if (shadowFactor > 0.0005)
                 {
-                    float3 shadowTint = isParked ? float3(0.96, 0.97, 1.0) : float3(0.88, 0.94, 1.06);
+                    float3 shadowTint = isParked ? float3(0.95, 0.97, 1.0) : float3(0.86, 0.93, 1.08);
                     diffShadow = lerp(float3(1.0, 1.0, 1.0), shadowTint, shadowFactor) * lightRatio;
-                    specShadow = lerp(1.0, isParked ? 0.42 : 0.68, shadowFactor);
+                    specShadow = lerp(1.0, isParked ? 0.35 : 0.62, shadowFactor);
                     hasShadow = true;
                 }
             }
@@ -989,7 +985,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                     float directDarken;
                     if (isParked)
                     {
-                        directDarken = clamp(options.x * 1.05, 0.42, 0.65);
+                        directDarken = clamp(options.x * 1.15, 0.48, 0.72);
                     }
                     else if (isNightShadow)
                     {
@@ -999,8 +995,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                     }
                     else
                     {
-                        float maxDarken = shadowIblOk ? lerp(0.66, 0.82, shadowIbl.sunStrength) : 0.76;
-                        directDarken = clamp(options.x * 1.35, 0.56, maxDarken);
+                        float maxDarken = shadowIblOk ? lerp(0.68, 0.84, shadowIbl.sunStrength) : 0.78;
+                        directDarken = clamp(options.x * 1.40, 0.58, maxDarken);
                     }
                     float3 skyTint = float3(1.0, 1.0, 1.0);
                     if (!isParked)
@@ -1030,15 +1026,17 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float3 linColor = decodeSRGBFastHdr(color.rgb);
     float4 specBuf = hasPbrSpec ? pbrSpec.SampleLevel(specSampler, uv, 0) : float4(0, 0, 0, 0);
     float rough = specBuf.a;
+    // Preserve pre-shadow diffuse radiance so Path-Traced GI estimates true surface albedo
+    // even inside cast sun shadows (pit walls, grandstand undersides, shaded car flanks).
+    float3 preShadowSpec = (hasPbrSpec && rough > 0.001) ? min(max(specBuf.rgb, 0.0), max(linColor, 0.0)) : float3(0, 0, 0);
+    float3 preShadowDiff = max(linColor - preShadowSpec, 0.0);
 
     // Apply shadows.
     if (hasShadow)
     {
         if (hasPbrSpec && rough > 0.001)
         {
-            float3 specIbl0 = min(max(specBuf.rgb, 0.0), linColor);
-            float3 diff0 = max(linColor - specIbl0, 0.0);
-            linColor = min(diff0 * diffShadow + specIbl0 * specShadow, linColor);
+            linColor = min(preShadowDiff * diffShadow + preShadowSpec * specShadow, linColor);
         }
         else
         {
@@ -1149,17 +1147,20 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         linColor = aoLin;
         if (rtgiActive && hasRtSkyVis)
         {
-            // True Path-Traced GI Ambient Replacement:
-            // Deepen contact grounding where hemisphere sky rays are occluded (under cars,
-            // wheel wells, bumpers, pit overhangs, bridges) and tint shadowed ambient with live sky chroma.
+            // Single-pass physically calibrated RT Sky Occlusion & Sky-Chroma Tinting:
+            // Deep contact grounding right under cars/tires/curbs, while roofs, grandstands,
+            // bridges, and shaded car flanks stay luminous and readable instead of crushing black.
             float sunShareRt = saturate(aoViewUp.w);
             float sunFacingRt = 0.0;
             if (sunShareRt > 0.01 && dot(aoSunLight.xyz, aoSunLight.xyz) > 0.25)
                 sunFacingRt = saturate(dot(N, normalize(aoSunLight.xyz)));
             float sunLitEstimate = sunShareRt * sunFacingRt * (hasShadow ? dot(diffShadow, float3(0.333, 0.333, 0.334)) : 1.0);
-            float tightOcc = 1.0 - smoothstep(0.12, 0.78, rtSkyVisVal);
-            float shadowWeight = max(saturate(1.0 - sunLitEstimate * 0.50), tightOcc);
-            float rtSkyGround = lerp(0.14, 1.0, pow(rtSkyVisVal, 1.45));
+            float tightOcc = 1.0 - smoothstep(0.06, 0.42, rtSkyVisVal);
+            float shadowWeight = max(saturate(1.0 - sunLitEstimate * 0.65), tightOcc * 0.92);
+            // Smooth physical sky-visibility floor: tight under-car contact reaches ~0.26,
+            // open overhangs/grandstands stay ~0.44..0.75 so indirect GI paints them cleanly.
+            float rtSkyFloor = lerp(0.42, 0.24, tightOcc);
+            float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.15));
             float3 rtAmbMod = float3(rtSkyGround, rtSkyGround, rtSkyGround);
 
             if (!isParked)
@@ -1171,21 +1172,21 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 }
                 if (stageIblValid(cachedStageIbl) && !(stageIblIsCourse(cachedStageIbl) && stageIblIsNight(cachedStageIbl)))
                 {
-                    float3 skyAvg = cachedStageIbl.skyZenith * 0.62 + cachedStageIbl.skyHorizon * 0.38;
+                    float3 skyAvg = cachedStageIbl.skyZenith * 0.60 + cachedStageIbl.skyHorizon * 0.40;
                     float skyAvgL = dot(skyAvg, float3(0.2126, 0.7152, 0.0722));
-                    float3 skyChroma = skyAvgL > 0.015 ? clamp(skyAvg / skyAvgL, 0.76, 1.24) : float3(0.86, 0.94, 1.14);
-                    rtAmbMod *= lerp(float3(1.0, 1.0, 1.0), skyChroma, 0.50 * rtSkyVisVal * shadowWeight);
+                    float3 skyChroma = skyAvgL > 0.015 ? clamp(skyAvg / skyAvgL, 0.74, 1.28) : float3(0.84, 0.93, 1.16);
+                    rtAmbMod *= lerp(float3(1.0, 1.0, 1.0), skyChroma, 0.55 * rtSkyVisVal * shadowWeight);
                 }
             }
 
             float3 curDiff = max(linColor - specIbl, 0.0);
             float3 curSpec = min(specIbl, linColor);
             float3 groundedDiff = curDiff * lerp(float3(1.0, 1.0, 1.0), rtAmbMod, ssgiFarFade * shadowWeight);
-            linColor = groundedDiff + curSpec * lerp(1.0, lerp(0.18, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.88);
+            linColor = groundedDiff + curSpec * lerp(1.0, lerp(0.26, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.85);
         }
         if (hasSsgi)
         {
-            float hemi = lerp(0.32, 0.78, saturate(dot(N, skyUp) * 0.5 + 0.5));
+            float hemi = lerp(0.30, 0.72, saturate(dot(N, skyUp) * 0.5 + 0.5));
             float sunTerm = 0.0;
             float sunShare = saturate(aoViewUp.w);
             if (sunShare > 0.01 && dot(aoSunLight.xyz, aoSunLight.xyz) > 0.25)
@@ -1193,10 +1194,12 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 float3 L = normalize(aoSunLight.xyz);
                 sunTerm = sunShare * saturate(dot(N, L)) * 0.55;
             }
-            float estIrr = max(hemi + sunTerm, 0.26);
-            float3 estAlbedo = clamp(diffusePart / estIrr, 0.0, 0.88);
-            float diffLum = dot(diffusePart, float3(0.2126, 0.7152, 0.0722));
-            estAlbedo *= smoothstep(rtgiActive ? 0.0015 : 0.0025, rtgiActive ? 0.015 : 0.022, diffLum);
+            float estIrr = max(hemi + sunTerm, 0.24);
+            // Estimate albedo from pre-shadow diffuse so shadowed surfaces retain full bounce reflectance!
+            float3 albedoSrc = rtgiActive ? preShadowDiff : diffusePart;
+            float3 estAlbedo = clamp(albedoSrc / estIrr, 0.0, 0.88);
+            float diffLum = dot(albedoSrc, float3(0.2126, 0.7152, 0.0722));
+            estAlbedo *= smoothstep(rtgiActive ? 0.0005 : 0.0025, rtgiActive ? 0.008 : 0.022, diffLum);
 
             float diffuseShare = 1.0;
             if (hasPbrSpec && rough > 0.001)
@@ -1204,18 +1207,24 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
                 float specFrac = specLum / max(specLum + diffLum, 1e-4);
                 diffuseShare = rtgiActive
-                    ? (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough))
+                    ? (lerp(1.0, 0.58, saturate(specFrac)) * smoothstep(0.012, 0.12, rough))
                     : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
             }
 
             float linLum = dot(linColor, float3(0.2126, 0.7152, 0.0722));
-            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
-            // Shadowed regions (cast sun shadows & occluded undersides) visibly reveal multi-bounce
-            // colored indirect GI from sunlit asphalt, red/white curbs, grass, and painted cars.
-            float shadowBounceLift = (rtgiActive && hasShadow) ? lerp(1.0, 1.65, saturate(1.0 - dot(diffShadow, float3(0.333, 0.333, 0.334)))) : 1.0;
+            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.22 : 0.42));
+            // Shadowed regions (cast sun shadows, pit overhangs, shaded car flanks) reveal rich
+            // multi-bounce colored indirect GI from sunlit asphalt, curbs, grass, and painted cars.
+            float shadowBoost = 1.0;
+            if (rtgiActive)
+            {
+                float castShad = hasShadow ? saturate(1.0 - dot(diffShadow, float3(0.333, 0.333, 0.334))) : 0.0;
+                float skyOcc = hasRtSkyVis ? saturate(1.0 - rtSkyVisVal) : 0.0;
+                shadowBoost = lerp(1.0, 1.85, max(castShad, skyOcc * 0.85));
+            }
             // RTGI outputs incident irradiance E_inc (W/m^2); Lambertian reflected exitance is (albedo / PI) * E_inc.
             float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * aoParams.y * diffuseShare * shoulder * shadowBounceLift);
+            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * aoParams.y * diffuseShare * shoulder * shadowBoost);
             linColor = max(linColor + max(diffuseBounce, 0.0), linColor);
         }
     }
@@ -1370,11 +1379,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     {
         rtSkyVisVal = saturate(rtSkyVisSum / ssgiWeight);
         hasRtSkyVis = true;
-        float rtao = lerp(0.14, 1.0, pow(rtSkyVisVal, 1.15));
-        ao = min(ao, lerp(1.0, rtao, ssgiFarFade));
     }
     bool hasSsgi = doSsgi && any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
-    if (ao >= 0.999 && !hasSsgi) return color;
+    if (ao >= 0.999 && !hasSsgi && !(rtgiActive && hasRtSkyVis)) return color;
 
     uint flags = uint(sunLight.w + 0.5);
     bool bentEnabled = (flags & 1u) != 0u;
@@ -1457,13 +1464,14 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     {
         float sunShareRt = saturate(viewUp.w);
         float sunFacingRt = (sunShareRt > 0.01 && dot(sunLight.xyz, sunLight.xyz) > 0.25) ? saturate(dot(N, normalize(sunLight.xyz))) : 0.0;
-        float tightOcc = 1.0 - smoothstep(0.05, 0.45, rtSkyVisVal);
-        float shadowWeight = max(saturate(1.0 - sunShareRt * sunFacingRt * 0.65), tightOcc * 0.90);
-        float rtSkyGround = lerp(0.18, 1.0, pow(rtSkyVisVal, 1.30));
+        float tightOcc = 1.0 - smoothstep(0.06, 0.42, rtSkyVisVal);
+        float shadowWeight = max(saturate(1.0 - sunShareRt * sunFacingRt * 0.65), tightOcc * 0.92);
+        float rtSkyFloor = lerp(0.42, 0.24, tightOcc);
+        float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.15));
         float3 curDiff = max(finalLin - specIbl, 0.0);
         float3 curSpec = min(specIbl, finalLin);
         finalLin = curDiff * lerp(1.0, rtSkyGround, ssgiFarFade * shadowWeight) +
-                   curSpec * lerp(1.0, lerp(0.22, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.85);
+                   curSpec * lerp(1.0, lerp(0.26, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.85);
     }
     if (hasSsgi)
     {
