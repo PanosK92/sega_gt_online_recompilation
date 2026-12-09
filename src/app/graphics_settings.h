@@ -63,6 +63,8 @@ struct GameplaySettings
     bool quick_race_retry = true;
     bool custom_single_race_opponents = false;
     bool unrestricted_upgrades = false;
+    bool remove_speed_limit = false;
+    bool disable_parts_degradation = false;
     bool custom_paint_studio = false;
     bool all_cars_buyable = false;
     bool randomize_car_prices = false;
@@ -196,6 +198,8 @@ bool renderer_enable_unused_cars(SDL_Renderer*);
 bool renderer_enable_online_prize_cars(SDL_Renderer*);
 bool renderer_enable_online_upgrade_parts(SDL_Renderer*);
 bool renderer_unrestricted_upgrades(SDL_Renderer*);
+bool renderer_remove_speed_limit(SDL_Renderer*);
+bool renderer_disable_parts_degradation(SDL_Renderer*);
 bool renderer_custom_paint_studio(SDL_Renderer*);
 bool renderer_all_cars_buyable(SDL_Renderer*);
 bool renderer_randomize_car_prices(SDL_Renderer*);

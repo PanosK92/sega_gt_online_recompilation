@@ -1,6 +1,7 @@
 #pragma once
 #include "cpu.h"
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -42,6 +43,8 @@ struct XboxQolPartsPreview
 {
     bool visible = false;
     bool has_dyno = false;
+    bool is_garage_tune = false;
+    bool show_4k_marker = false;
     uint32_t category = 0;
     uint32_t current_tier = 0;
     uint32_t preview_tier = 0;
@@ -55,6 +58,9 @@ struct XboxQolPartsPreview
     int mid_pct = 0;
     int top_pct = 0;
     std::string header;
+    std::string spec_line;
+    std::string badge_text;
+    int badge_tone = 0;
     std::string summary;
     std::string sub_note;
     std::array<XboxQolPartsStatBar, 2> bars{};
@@ -111,6 +117,7 @@ public:
 
     // Guest observer entry points (emulation thread).
     void observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom, uint32_t unused_showroom, std::ostream& log);
+    void sync_speed_limit(Cpu& c);
     void on_new_career_initialized(Cpu& c, const std::function<void(uint16_t)>& init_stock_car, std::ostream& log);
 
     // Patch or restore Parts Shop / Garage tier names and descriptions in the Xbox UTF-16 message table (0x0045b6a8).
@@ -195,6 +202,8 @@ private:
         bool custom_single_race_opponents = false;
         bool enable_online_upgrade_parts = true;
         bool unrestricted_upgrades = false;
+        bool remove_speed_limit = false;
+        bool disable_parts_degradation = false;
         bool custom_paint_studio = false;
         bool randomize_car_prices = false;
         std::string randomize_prize_cars = "off";
@@ -356,7 +365,11 @@ private:
     uint32_t expanded_grid_cars = 0;
     bool ai_speed_tables_extended = false;
 
-    // Parts Shop live dyno & stat preview state (emulation thread).
+    // Top speed cap uncap state (emulation thread).
+    std::atomic<bool> speed_limit_requested{false};
+    bool speed_limit_removed_applied = false;
+
+    // Parts Shop & Garage Tuning live dyno / stat preview state (emulation thread).
     uint64_t parts_preview_ms = 0;
     uint32_t parts_preview_slot = 0;
     uint32_t parts_preview_cat = UINT32_MAX;
@@ -373,12 +386,15 @@ private:
     void observe_custom_single_race(Cpu& c, std::ostream& log);
     void observe_online_upgrade_parts(Cpu& c, std::ostream& log);
     void observe_unrestricted_upgrades(Cpu& c);
+    void restore_active_car_parts_condition(Cpu& c);
+    void observe_parts_degradation(Cpu& c);
     void sync_career_randomizer(Cpu& c, std::ostream& log);
     void sync_career_prize_multiplier(Cpu& c, std::ostream& log);
     void apply_career_grid_size(Cpu& c, std::ostream& log);
     void cap_career_race_audio_voices(Cpu& c, std::ostream& log);
     void observe_career_rivals(Cpu& c, std::ostream& log);
     void observe_parts_shop_preview(Cpu& c);
+    void observe_garage_tuning(Cpu& c);
     void apply_online_upgrade_parts_message_pointers(Cpu& c, bool enable);
     std::string prompt_label(const char* xbox, const char* ps, const char* kb) const;
     void refresh_overlay_locked(uint64_t now_ms);

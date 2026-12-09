@@ -338,6 +338,458 @@ void XboxQol::observe_parts_shop_preview(Cpu& c)
     refresh_overlay_locked(now);
 }
 
+void XboxQol::observe_garage_tuning(Cpu& c)
+{
+    const uint32_t obj = c.r[1];
+    if (!obj)
+    {
+        return;
+    }
+
+    const uint32_t phase = c.rd32(obj + 0x38u);
+    if (phase != 3u && phase != 6u)
+    {
+        return;
+    }
+
+    const uint16_t count = c.rd16(0x4e4488u);
+    const uint16_t slot = c.rd16(0x4e448au);
+    if (count == 0u || count > 351u || slot >= count)
+    {
+        return;
+    }
+    const uint32_t car = 0x4e448cu + uint32_t(slot) * 0x2a0u;
+
+    auto read_f32 = [&](uint32_t addr) -> float
+    {
+        const uint32_t bits = c.rd32(addr);
+        float v = 0.f;
+        std::memcpy(&v, &bits, 4);
+        return v;
+    };
+    auto fmt_signed_int = [](int v) -> std::string
+    {
+        if (v > 0) return "+" + std::to_string(v);
+        return std::to_string(v);
+    };
+    auto fmt_fixed1 = [](float v) -> std::string
+    {
+        char buf[32]{};
+        std::snprintf(buf, sizeof(buf), "%.1f", double(v));
+        return buf;
+    };
+    auto fmt_fixed2 = [](float v) -> std::string
+    {
+        char buf[32]{};
+        std::snprintf(buf, sizeof(buf), "%.2f", double(v));
+        return buf;
+    };
+    auto drive_name = [](uint8_t d) -> const char*
+    {
+        switch (d)
+        {
+        case 0: return "FF";
+        case 1: return "FR";
+        case 2: return "MR";
+        case 3: return "4WD";
+        case 4: return "RR";
+        default: return "---";
+        }
+    };
+
+    bool no_wear = false;
+    {
+        std::lock_guard guard(lock);
+        no_wear = settings.disable_parts_degradation;
+    }
+
+    const uint64_t now = SDL_GetTicks();
+    const uint32_t row = c.rd32(obj + 0x3cu);
+    const int8_t item = (row < 7u) ? int8_t(c.rd8(obj + 0x17u + row)) : int8_t(-1);
+    const bool editing = (phase == 6u);
+    const uint32_t active_axis = c.rd32(obj + 0x44u);
+    const uint32_t avail_mask = c.rd32(obj + 0x5cu);
+
+    const float hp_unit_scale = read_f32(0x2b2790u);
+    const bool is_ps = (hp_unit_scale > 0.995f);
+    const float kg_base = read_f32(0x2a26c0u);
+    const float base_hp_f = float(int16_t(c.rd16(car + 4u))) * read_f32(car + 0x124u) * read_f32(car + 0x120u) * hp_unit_scale;
+    const int weight_kg = int(std::lround((read_f32(car + 0x64u) - kg_base) * 2.f + kg_base));
+    const uint16_t model = c.rd16(car + 0x286u);
+    const CarSpecs specs = read_car_specs(c, model);
+
+    // Overall condition across engine, tires, suspension and brakes.
+    const uint32_t tire_tier = (std::min)(uint32_t(c.rd8(car + 0x22cu)), 6u);
+    const uint32_t susp_tier = (std::min)(uint32_t(c.rd8(car + 0x22du)), 7u);
+    const uint32_t brake_tier = (std::min)(uint32_t(c.rd8(car + 0x22eu)), 6u);
+    const uint32_t eng_cond = c.rd8(car + 0x22bu);
+    const uint32_t tire_cond = c.rd8(car + 0x154u + tire_tier * 4u + 3u);
+    const uint32_t susp_cond = c.rd8(car + 0x170u + susp_tier * 4u + 3u);
+    const uint32_t brake_cond = c.rd8(car + 0x190u + brake_tier * 4u + 3u);
+    const uint32_t min_cond = (std::min)({eng_cond, tire_cond, susp_cond, brake_cond});
+
+    // Baseline vs live Boost Pressure multiplier (boost scales positive torque above 4,000 RPM in 0x35f00).
+    const bool has_boost_tune = (avail_mask & (1u << 2u)) != 0u;
+    float orig_boost = std::clamp(read_f32(car + 0x148u), 0.90f, 1.10f);
+    if (orig_boost < 0.5f)
+    {
+        orig_boost = 1.0f;
+    }
+    if (has_boost_tune)
+    {
+        const float ob_norm = std::clamp(read_f32(obj + 0x64u + 2u * 8u), 0.f, 1.f);
+        orig_boost = 1.0f + (ob_norm * 2.f - 1.f) * 0.10f;
+    }
+    float live_boost = orig_boost;
+    if (has_boost_tune)
+    {
+        const float lb_norm = std::clamp((editing && item == 2) ? read_f32(obj + 0x48u) : read_f32(obj + 0x9cu + 2u * 8u), 0.f, 1.f);
+        live_boost = 1.0f + (lb_norm * 2.f - 1.f) * 0.10f;
+    }
+
+    const int cur_hp = int(std::lround(base_hp_f * orig_boost));
+    const int live_hp = int(std::lround(base_hp_f * live_boost));
+
+    XboxQolPartsPreview p{};
+    p.visible = true;
+    p.is_garage_tune = true;
+    p.is_ps_unit = is_ps;
+    p.current_hp = cur_hp;
+    p.preview_hp = live_hp;
+    p.current_kg = weight_kg;
+    p.preview_kg = weight_kg;
+    p.spec_line = std::to_string(live_hp) + (is_ps ? " PS  |  " : " HP  |  ") +
+                  std::to_string(weight_kg) + " kg  |  " +
+                  drive_name(specs.drive) + "  |  COND " + std::to_string(min_cond) + "%";
+
+    auto fill_boost_dyno = [&](float b_orig, float b_new)
+    {
+        p.has_dyno = true;
+        p.show_4k_marker = true;
+        const float scale = read_f32(car + 0x124u);
+        for (size_t k = 0; k < 20u; ++k)
+        {
+            const float base_v = read_f32(car + 0x7cu + uint32_t(k) * 4u) * scale;
+            // In 0x35f00, boost applies strictly above 4,000 RPM (knots k >= 8 at 500 RPM/knot).
+            const float m_cur = (k >= 8u) ? b_orig : 1.0f;
+            const float m_new = (k >= 8u) ? b_new : 1.0f;
+            p.current_curve[k] = base_v * m_cur;
+            p.preview_curve[k] = base_v * m_new;
+        }
+        float cur_mid = 0.f, new_mid = 0.f, cur_top = 0.f, new_top = 0.f;
+        for (size_t k = 8u; k <= 13u; ++k)
+        {
+            cur_mid += p.current_curve[k];
+            new_mid += p.preview_curve[k];
+        }
+        for (size_t k = 14u; k <= 19u; ++k)
+        {
+            cur_top += p.current_curve[k];
+            new_top += p.preview_curve[k];
+        }
+        p.mid_pct = cur_mid > 1e-4f ? int(std::lround(((new_mid - cur_mid) / cur_mid) * 100.f)) : 0;
+        p.top_pct = cur_top > 1e-4f ? int(std::lround(((new_top - cur_top) / cur_top) * 100.f)) : 0;
+    };
+
+    if (item >= 0 && item <= 4)
+    {
+        const float orig0 = std::clamp(read_f32(obj + 0x64u + uint32_t(item) * 8u), 0.f, 1.f);
+        const float orig1 = std::clamp(read_f32(obj + 0x68u + uint32_t(item) * 8u), 0.f, 1.f);
+        const float cur0 = std::clamp(editing ? read_f32(obj + 0x48u) : read_f32(obj + 0x9cu + uint32_t(item) * 8u), 0.f, 1.f);
+        const float cur1 = std::clamp(editing ? read_f32(obj + 0x4cu) : read_f32(obj + 0xa0u + uint32_t(item) * 8u), 0.f, 1.f);
+        const float s0 = cur0 * 2.f - 1.f;
+        const float s1 = cur1 * 2.f - 1.f;
+        const float os0 = orig0 * 2.f - 1.f;
+        const bool modified = (std::fabs(cur0 - orig0) > 0.005f) ||
+                              ((item == 0 || item == 1 || item == 3) && std::fabs(cur1 - orig1) > 0.005f);
+
+        if (item == 0)
+        {
+            // Suspension (0x4a150): Front (+0x248) & Rear (+0x250) spring rate multiplier 0.90x..1.10x (-10%..+10%).
+            const float base_f = read_f32(0x2a6cb0u + susp_tier * 0x1cu);
+            const float base_r = read_f32(0x2a6cb0u + susp_tier * 0x1cu + 8u);
+            const float mf = 1.0f + s0 * 0.10f;
+            const float mr = 1.0f + s1 * 0.10f;
+            const int pf = int(std::lround(s0 * 10.f));
+            const int pr = int(std::lround(s1 * 10.f));
+
+            p.header = "SUSPENSION TUNE";
+            p.badge_text = editing ? (active_axis == 0u ? "FRONT" : "REAR") : (modified ? "MODIFIED" : "SAVED");
+            p.badge_tone = modified ? 1 : 0;
+            p.bar_count = 2;
+            p.bars[0] = {
+                (editing && active_axis == 0u) ? "> FRONT SPRINGS" : "FRONT SPRINGS",
+                orig0, cur0,
+                fmt_signed_int(pf) + "% (" + fmt_fixed1(base_f * mf) + "x)",
+                cur0 > orig0 + 0.005f ? 1 : (cur0 < orig0 - 0.005f ? -1 : 0)
+            };
+            p.bars[1] = {
+                (editing && active_axis == 1u) ? "> REAR SPRINGS" : "REAR SPRINGS",
+                orig1, cur1,
+                fmt_signed_int(pr) + "% (" + fmt_fixed1(base_r * mr) + "x)",
+                cur1 > orig1 + 0.005f ? 1 : (cur1 < orig1 - 0.005f ? -1 : 0)
+            };
+            const float avg = 0.5f * (s0 + s1);
+            if (s0 - s1 > 0.18f)
+            {
+                p.summary = "Stiffer front: calmer rear & stable braking, mild understeer";
+            }
+            else if (s1 - s0 > 0.18f)
+            {
+                p.summary = "Stiffer rear: quicker turn-in & livelier oversteer rotation";
+            }
+            else if (avg > 0.25f)
+            {
+                p.summary = "Firm springs: cuts body roll & sharpens smooth-track response";
+            }
+            else if (avg < -0.25f)
+            {
+                p.summary = "Soft springs: absorbs bumps & boosts mechanical grip";
+            }
+            else
+            {
+                p.summary = "Balanced spring rate: even front/rear roll stiffness";
+            }
+            p.sub_note = "Soft = bump grip & traction  |  Hard = less body roll";
+        }
+        else if (item == 1)
+        {
+            // Camber Angle (0x4a220 & 0x39230 & 0x33710): 0.0..3.0 deg negative camber.
+            // Cuts lateral slip loss up to 50% at 3.0 deg, trims straight-line grip ~1%, raises tire wear up to +43%.
+            const float deg_f = std::clamp((s0 + 1.f) * 1.5f, 0.f, 3.f);
+            const float deg_r = std::clamp((s1 + 1.f) * 1.5f, 0.f, 3.f);
+            const int corner_pct = int(std::lround(0.5f * (deg_f + deg_r) * 16.67f));
+            const float max_deg = (std::max)(deg_f, deg_r);
+            const float wear_den = std::clamp(1.f - max_deg * 0.10f, 0.5f, 1.f);
+            const int wear_pct = int(std::lround((1.f / wear_den - 1.f) * 100.f));
+
+            p.header = "CAMBER ANGLE";
+            p.badge_text = editing ? (active_axis == 0u ? "FRONT" : "REAR") : (modified ? "MODIFIED" : "SAVED");
+            p.badge_tone = modified ? 1 : 0;
+            p.bar_count = 2;
+            p.bars[0] = {
+                (editing && active_axis == 0u) ? "> FRONT CAMBER" : "FRONT CAMBER",
+                orig0, cur0,
+                "-" + fmt_fixed1(deg_f) + " deg",
+                cur0 > orig0 + 0.005f ? 1 : (cur0 < orig0 - 0.005f ? -1 : 0)
+            };
+            p.bars[1] = {
+                (editing && active_axis == 1u) ? "> REAR CAMBER" : "REAR CAMBER",
+                orig1, cur1,
+                "-" + fmt_fixed1(deg_r) + " deg",
+                cur1 > orig1 + 0.005f ? 1 : (cur1 < orig1 - 0.005f ? -1 : 0)
+            };
+            const float avg_deg = 0.5f * (deg_f + deg_r);
+            if (deg_f - deg_r > 0.45f)
+            {
+                p.summary = "Front bias: stronger turn-in bite & less cornering understeer";
+            }
+            else if (deg_r - deg_f > 0.45f)
+            {
+                p.summary = "Rear bias: plants the rear mid-corner, steadier exit";
+            }
+            else if (avg_deg > 2.0f)
+            {
+                p.summary = "High negative camber: max corner grip, slight straight launch loss";
+            }
+            else if (avg_deg < 0.7f)
+            {
+                p.summary = "Upright tires: best straight-line acceleration & braking grip";
+            }
+            else
+            {
+                p.summary = "Moderate camber: balanced cornering bite & braking traction";
+            }
+            if (no_wear)
+            {
+                p.sub_note = "Lateral slip -" + std::to_string(corner_pct) + "%  |  Tire wear disabled";
+            }
+            else
+            {
+                p.sub_note = "Lateral slip -" + std::to_string(corner_pct) + "%  |  Tire wear +" + std::to_string(wear_pct) + "%";
+            }
+        }
+        else if (item == 2)
+        {
+            // Boost Pressure (0x4a2c0 & 0x35f00 & 0x33710): 0.90x..1.10x torque strictly above 4,000 RPM.
+            const float b_orig = 1.0f + os0 * 0.10f;
+            const float b_new = 1.0f + s0 * 0.10f;
+            const int bpct = int(std::lround(s0 * 10.f));
+            const float wear_den = std::clamp(1.f - (b_new - 1.f) * 4.f, 0.5f, 1.5f);
+            const int wear_pct = int(std::lround((1.f / wear_den - 1.f) * 100.f));
+
+            p.header = "BOOST PRESSURE";
+            fill_boost_dyno(b_orig, b_new);
+            if (bpct > 0)
+            {
+                p.summary = "Boost " + fmt_signed_int(bpct) + "% (" + fmt_fixed2(b_new) + "x): stronger pull above 4,000 RPM";
+            }
+            else if (bpct < 0)
+            {
+                p.summary = "Boost " + fmt_signed_int(bpct) + "% (" + fmt_fixed2(b_new) + "x): tames top-end wheelspin above 4,000 RPM";
+            }
+            else
+            {
+                p.summary = "Stock boost (1.00x): baseline torque above 4,000 RPM";
+            }
+            if (no_wear)
+            {
+                p.sub_note = "Applies above 4,000 RPM  |  Engine wear disabled";
+            }
+            else if (wear_pct > 2)
+            {
+                p.sub_note = "4,000+ RPM only  |  Engine wear +" + std::to_string(wear_pct) + "% faster";
+            }
+            else if (wear_pct < -2)
+            {
+                p.sub_note = "4,000+ RPM only  |  Engine wear " + std::to_string(wear_pct) + "% slower";
+            }
+            else
+            {
+                p.sub_note = "4,000+ RPM only  |  Baseline engine wear rate";
+            }
+        }
+        else if (item == 3)
+        {
+            // Ride Height (0x4a360 & 0x34550): Front (+0x260) & Rear (+0x264) -30 mm to +30 mm.
+            const int mm_f = int(std::lround(s0 * 30.f));
+            const int mm_r = int(std::lround(s1 * 30.f));
+
+            p.header = "RIDE HEIGHT";
+            p.badge_text = editing ? (active_axis == 0u ? "FRONT" : "REAR") : (modified ? "MODIFIED" : "SAVED");
+            p.badge_tone = modified ? 1 : 0;
+            p.bar_count = 2;
+            p.bars[0] = {
+                (editing && active_axis == 0u) ? "> FRONT HEIGHT" : "FRONT HEIGHT",
+                orig0, cur0,
+                fmt_signed_int(mm_f) + " mm",
+                cur0 < orig0 - 0.005f ? 1 : (cur0 > orig0 + 0.005f ? -1 : 0)
+            };
+            p.bars[1] = {
+                (editing && active_axis == 1u) ? "> REAR HEIGHT" : "REAR HEIGHT",
+                orig1, cur1,
+                fmt_signed_int(mm_r) + " mm",
+                cur1 < orig1 - 0.005f ? 1 : (cur1 > orig1 + 0.005f ? -1 : 0)
+            };
+            const float avg_mm = 0.5f * float(mm_f + mm_r);
+            if (mm_f < mm_r - 5)
+            {
+                p.summary = "Forward rake: sharper turn-in, lighter rear under braking";
+            }
+            else if (mm_r < mm_f - 5)
+            {
+                p.summary = "Rear squat: stronger launch traction, calmer tail";
+            }
+            else if (avg_mm < -8.f)
+            {
+                p.summary = "Lowered stance: lower CG & less roll, watch high curbs";
+            }
+            else if (avg_mm > 8.f)
+            {
+                p.summary = "Raised stance: extra travel over bumps & uneven curbs";
+            }
+            else
+            {
+                p.summary = "Balanced ride height: neutral CG & suspension travel";
+            }
+            p.sub_note = "Low = lower CG & sharper corners  |  High = bump travel";
+        }
+        else if (item == 4)
+        {
+            // LSD (0x4a3f0 & 0x34420): Engagement slip threshold 0.10 (early/tight) to 0.40 (late/loose).
+            const float thresh = (s0 + 1.f) * 0.15f + 0.10f;
+            const float orig_sens = 1.f - orig0;
+            const float cur_sens = 1.f - cur0;
+            const uint32_t lsd_tier = (std::min)(uint32_t(c.rd8(car + 0x23au)), 4u);
+            float decel_lock = std::clamp(read_f32(car + 0x274u), 0.f, 1.f);
+            float accel_lock = std::clamp(read_f32(car + 0x278u), 0.f, 1.f);
+            if (decel_lock <= 0.001f && accel_lock <= 0.001f && lsd_tier > 0u)
+            {
+                decel_lock = read_f32(0x2a6ed8u + lsd_tier * 8u);
+                accel_lock = read_f32(0x2a6edcu + lsd_tier * 8u);
+            }
+            const char* lock_tag = (thresh < 0.18f) ? "EARLY" : (thresh > 0.32f ? "LATE" : "MID");
+            const std::string diff_val = (accel_lock > 0.001f || decel_lock > 0.001f)
+                ? (std::to_string(int(std::lround(accel_lock * 100.f))) + "% / " + std::to_string(int(std::lround(decel_lock * 100.f))) + "%")
+                : "FACTORY LSD";
+
+            p.header = "LSD TUNING";
+            p.badge_text = editing ? "LIVE" : (modified ? "MODIFIED" : "SAVED");
+            p.badge_tone = modified ? 1 : 0;
+            p.bar_count = 2;
+            p.bars[0] = {
+                editing ? "> LOCK SENSITIVITY" : "LOCK SENSITIVITY",
+                orig_sens, cur_sens,
+                std::string(lock_tag) + " (" + fmt_fixed2(thresh) + ")",
+                cur_sens > orig_sens + 0.005f ? 1 : (cur_sens < orig_sens - 0.005f ? -1 : 0)
+            };
+            p.bars[1] = {
+                "DIFF ACCEL / DECEL",
+                accel_lock, accel_lock,
+                diff_val,
+                0
+            };
+            if (thresh < 0.18f)
+            {
+                p.summary = "Early lock: strong corner-exit drive, tighter turn-in understeer";
+            }
+            else if (thresh > 0.32f)
+            {
+                p.summary = "Late lock: freer coasting & turn-in, looser exit traction";
+            }
+            else
+            {
+                p.summary = "Balanced LSD: smooth corner entry with steady exit drive";
+            }
+            p.sub_note = "Left = locks earlier (exit grip)  |  Right = freer turn-in";
+        }
+    }
+    else
+    {
+        // Hovering Exit (row 7) or Reset (row 8): show overall Car Spec & live staged Dyno.
+        int modified_cats = 0;
+        for (uint32_t k = 0; k < 5u; ++k)
+        {
+            if ((avail_mask & (1u << k)) == 0u) continue;
+            const float o0 = read_f32(obj + 0x64u + k * 8u);
+            const float o1 = read_f32(obj + 0x68u + k * 8u);
+            const float n0 = read_f32(obj + 0x9cu + k * 8u);
+            const float n1 = read_f32(obj + 0xa0u + k * 8u);
+            if (std::fabs(n0 - o0) > 0.005f || ((k == 0u || k == 1u || k == 3u) && std::fabs(n1 - o1) > 0.005f))
+            {
+                ++modified_cats;
+            }
+        }
+        p.header = "CAR SPEC & DYNO";
+        fill_boost_dyno(orig_boost, live_boost);
+        if (row == 8u)
+        {
+            p.summary = "Reset restores all sliders to saved setup";
+        }
+        else if (modified_cats > 0)
+        {
+            p.summary = std::to_string(modified_cats) + (modified_cats == 1 ? " setting" : " settings") + " modified - Exit saves setup";
+        }
+        else
+        {
+            p.summary = "Select any category to tune power & handling";
+        }
+        if (no_wear)
+        {
+            p.sub_note = "Parts wear disabled - running at peak 100% condition";
+        }
+        else
+        {
+            p.sub_note = "Engine " + std::to_string(eng_cond) + "%  |  Tires " + std::to_string(tire_cond) + "%  |  Brakes " + std::to_string(brake_cond) + "%";
+        }
+    }
+
+    std::lock_guard guard(lock);
+    parts_preview_ms = now;
+    overlay.parts_preview = std::move(p);
+    refresh_overlay_locked(now);
+}
+
 void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, uint8_t ov_alpha)
 {
     const auto& p = ov.parts_preview;
@@ -372,6 +824,8 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
     const bool compact = !widescreen_clear;
 
     const float card_y = compact ? 75.0f : 8.0f;
+    const float spec_h = p.spec_line.empty() ? 0.0f : (compact ? 12.0f : 15.0f);
+    const float extra_text_h = p.is_garage_tune ? 14.0f : 0.0f;
     float card_h = 84.0f;
     if (p.has_dyno)
     {
@@ -389,6 +843,7 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
     {
         card_h = compact ? 64.0f : 74.0f;
     }
+    card_h += spec_h + extra_text_h;
 
     // Tone accent color from primary delta
     int tone = 0;
@@ -400,6 +855,10 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
     else if (p.bar_count > 0)
     {
         tone = p.bars[0].delta_sign;
+        if (tone == 0 && p.bar_count > 1)
+        {
+            tone = p.bars[1].delta_sign;
+        }
     }
     const uint8_t acc_r = tone > 0 ? 74 : (tone < 0 ? 255 : 102);
     const uint8_t acc_g = tone > 0 ? 236 : (tone < 0 ? 184 : 216);
@@ -430,6 +889,10 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
         {
             badge = "INSTALLED";
         }
+        else if (dhp == 0 && p.is_garage_tune)
+        {
+            badge = std::to_string(p.preview_hp) + (p.is_ps_unit ? " PS" : " HP");
+        }
         else
         {
             badge = (dhp > 0 ? "+" : "") + std::to_string(dhp) + (p.is_ps_unit ? " PS" : " HP");
@@ -437,6 +900,14 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
         const std::u16string badge_u16 = to_u16(badge);
         const float bw = host::modern_text_width(renderer, badge_u16, header_size);
         host::modern_text(renderer, badge_u16, card_x + card_w - pad_x - bw, card_y + 6.0f, header_size, acc_hex, alpha, anchor);
+    }
+    else if (!p.badge_text.empty())
+    {
+        const std::u16string badge_u16 = to_u16(p.badge_text);
+        const float bsz = compact ? 8.0f : 8.5f;
+        const float bw = host::modern_text_width(renderer, badge_u16, bsz);
+        const unsigned bcol = p.badge_tone > 0 ? 0x4aec8au : (p.badge_tone < 0 ? 0xffb84eu : 0x66d8ffu);
+        host::modern_text(renderer, badge_u16, card_x + card_w - pad_x - bw, card_y + 7.5f, bsz, bcol, alpha, anchor);
     }
     else if (p.sub_note == "Currently installed")
     {
@@ -449,11 +920,16 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
     SDL_SetRenderDrawColor(renderer, 92, 134, 182, alpha_u8(95));
     host::render_ui_fill(renderer, &divider, anchor);
 
+    if (!p.spec_line.empty())
+    {
+        host::modern_text(renderer, to_u16(p.spec_line), card_x + pad_x, card_y + 25.0f, compact ? 7.5f : 8.2f, 0xd8ebffu, alpha, anchor);
+    }
+
     if (p.has_dyno)
     {
         const int dhp = p.preview_hp - p.current_hp;
         const float gx = card_x + pad_x;
-        const float gy = card_y + 26.0f;
+        const float gy = card_y + 26.0f + spec_h;
         const float gw = inner_w;
         const float gh = compact ? 38.0f : 62.0f;
 
@@ -546,6 +1022,18 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
         }
 
         // Crisp legend inside plot
+        if (p.show_4k_marker)
+        {
+            const float x4k = gx + 4.0f + (gw - 8.0f) * (8.0f / 19.0f);
+            const SDL_FPoint t4k = host::ui_point(renderer, {x4k, gy + 2.0f}, anchor);
+            const SDL_FPoint b4k = host::ui_point(renderer, {x4k, gy + gh - 2.0f}, anchor);
+            SDL_SetRenderDrawColor(renderer, 102, 216, 255, alpha_u8(120));
+            SDL_RenderLine(renderer, t4k.x, t4k.y, b4k.x, b4k.y);
+            if (!compact)
+            {
+                host::modern_text(renderer, u"4k", x4k + 2.5f, gy + gh - 10.0f, 6.8f, 0x80e6ffu, alpha, anchor);
+            }
+        }
         host::modern_text(renderer, u"CUR", gx + 5.0f, gy + 2.5f, 7.5f, 0xa2b8d0u, alpha, anchor);
         host::modern_text(renderer, u"NEW", gx + 28.0f, gy + 2.5f, 7.5f, acc_hex, alpha, anchor);
         if (!compact)
@@ -581,23 +1069,25 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
 
         // Summary + optional sub-note
         const float sum_y = band_y + (compact ? 11.0f : 15.0f);
-        host::modern_paragraph(renderer, to_u16(p.summary), gx, sum_y, inner_w, compact ? 8.0f : 9.0f, 0xf2f7ffu, alpha, anchor);
+        host::modern_paragraph(renderer, to_u16(p.summary), gx, sum_y, inner_w, compact ? 8.0f : 8.8f, 0xf2f7ffu, alpha, anchor);
         if (!compact && !p.sub_note.empty())
         {
             const unsigned note_col = dhp < 0 ? 0xffcb6bu : 0x9ec0e2u;
-            host::modern_paragraph(renderer, to_u16(p.sub_note), gx, sum_y + 16.0f, inner_w, 8.5f, note_col, alpha, anchor);
+            const float note_y = sum_y + (p.is_garage_tune ? 26.0f : 16.0f);
+            host::modern_paragraph(renderer, to_u16(p.sub_note), gx, note_y, inner_w, 8.2f, note_col, alpha, anchor);
         }
         return;
     }
 
     // Chassis / Drivetrain stat bars
-    float ry = card_y + 27.0f;
+    float ry = card_y + 27.0f + spec_h;
     const float row_step = compact ? 20.0f : 26.0f;
     for (int i = 0; i < p.bar_count; ++i)
     {
         const auto& b = p.bars[size_t(i)];
         const float lbl_sz = compact ? 8.0f : 8.5f;
-        host::modern_text(renderer, to_u16(b.label), card_x + pad_x, ry, lbl_sz, 0xbcd0e6u, alpha, anchor);
+        const bool active_row = !b.label.empty() && b.label[0] == '>';
+        host::modern_text(renderer, to_u16(b.label), card_x + pad_x, ry, lbl_sz, active_row ? 0x80e6ffu : 0xbcd0e6u, alpha, anchor);
 
         const std::u16string val_u16 = to_u16(b.value_text);
         const float vw = host::modern_text_width(renderer, val_u16, lbl_sz);
@@ -653,11 +1143,11 @@ void draw_parts_shop_overlay(SDL_Renderer* renderer, const XboxQolOverlay& ov, u
 
     if (!p.summary.empty())
     {
-        host::modern_paragraph(renderer, to_u16(p.summary), card_x + pad_x, ry + 2.0f, inner_w, compact ? 8.0f : 9.0f, 0xf2f7ffu, alpha, anchor);
-        ry += 16.0f;
+        host::modern_paragraph(renderer, to_u16(p.summary), card_x + pad_x, ry + 2.0f, inner_w, compact ? 8.0f : 8.8f, 0xf2f7ffu, alpha, anchor);
+        ry += p.is_garage_tune ? 26.0f : 16.0f;
     }
     if (!compact && !p.sub_note.empty() && p.sub_note != "Currently installed")
     {
-        host::modern_paragraph(renderer, to_u16(p.sub_note), card_x + pad_x, ry + 2.0f, inner_w, 8.5f, 0x9ec0e2u, alpha, anchor);
+        host::modern_paragraph(renderer, to_u16(p.sub_note), card_x + pad_x, ry + 2.0f, inner_w, 8.2f, 0x9ec0e2u, alpha, anchor);
     }
 }

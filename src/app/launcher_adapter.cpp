@@ -191,6 +191,8 @@ const Presentation presentation[]{
     {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose opponent cars and cosmetics in Single Race"},
     {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cut cars: all appear under X except Opel, which has its own restored dealership"},
     {"game", "unrestricted_upgrades", mods_section, L"Unrestricted upgrades", "Remove per-car Parts Shop locks (Weight Reduction, Bolt-on Turbo, Bugatti Veyron)"},
+    {"game", "remove_speed_limit", mods_section, L"Remove speed limit", "Remove the original 268 MPH (432 km/h) hard-coded top speed cap"},
+    {"game", "disable_parts_degradation", mods_section, L"No parts & tire wear", "Disable parts/tire wear and in-race failures to keep peak 100% performance"},
     {"game", "custom_paint_studio", mods_section, L"Custom paint studio", "Repaint owned cars in the Garage with custom colors and PBR finishes ($1,500 per respray)"},
     {"game", "all_cars_buyable", mods_section, L"All cars buyable", "Make prize-only, stage-locked, Chronicle and Live cars buyable in their retail showrooms"},
     {"game", "randomize_car_prices", mods_section, L"Randomize car prices", "Vary showroom and sell prices realistically (-35% to +40%) using the seed"},

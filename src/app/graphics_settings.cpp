@@ -35,6 +35,8 @@ constexpr GameplayBoolProp gameplay_bool_props[]{
     {"sgt.quick_race_retry", &GameplaySettings::quick_race_retry},
     {"sgt.custom_single_race_opponents", &GameplaySettings::custom_single_race_opponents},
     {"sgt.unrestricted_upgrades", &GameplaySettings::unrestricted_upgrades},
+    {"sgt.remove_speed_limit", &GameplaySettings::remove_speed_limit},
+    {"sgt.disable_parts_degradation", &GameplaySettings::disable_parts_degradation},
     {"sgt.custom_paint_studio", &GameplaySettings::custom_paint_studio},
     {"sgt.all_cars_buyable", &GameplaySettings::all_cars_buyable},
     {"sgt.randomize_car_prices", &GameplaySettings::randomize_car_prices},
@@ -902,6 +904,16 @@ bool renderer_enable_online_upgrade_parts(SDL_Renderer* r)
 bool renderer_unrestricted_upgrades(SDL_Renderer* r)
 {
     return read_bool(r, "sgt.unrestricted_upgrades", false);
+}
+
+bool renderer_remove_speed_limit(SDL_Renderer* r)
+{
+    return read_bool(r, "sgt.remove_speed_limit", false);
+}
+
+bool renderer_disable_parts_degradation(SDL_Renderer* r)
+{
+    return read_bool(r, "sgt.disable_parts_degradation", false);
 }
 
 bool renderer_custom_paint_studio(SDL_Renderer* r)

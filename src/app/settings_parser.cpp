@@ -32,6 +32,8 @@ constexpr BoolGameplayKey gameplay_bool_keys[]{
     {"quick_race_retry", &GameplaySettings::quick_race_retry},
     {"custom_single_race_opponents", &GameplaySettings::custom_single_race_opponents},
     {"unrestricted_upgrades", &GameplaySettings::unrestricted_upgrades},
+    {"remove_speed_limit", &GameplaySettings::remove_speed_limit},
+    {"disable_parts_degradation", &GameplaySettings::disable_parts_degradation},
     {"custom_paint_studio", &GameplaySettings::custom_paint_studio},
     {"all_cars_buyable", &GameplaySettings::all_cars_buyable},
     {"randomize_car_prices", &GameplaySettings::randomize_car_prices},

@@ -196,6 +196,9 @@ XboxQol::XboxQol(SDL_Renderer* renderer, bool automated)
         settings.custom_single_race_opponents = host::renderer_qol(renderer, "custom_single_race_opponents");
         settings.enable_online_upgrade_parts = host::renderer_enable_online_upgrade_parts(renderer);
         settings.unrestricted_upgrades = host::renderer_unrestricted_upgrades(renderer);
+        settings.remove_speed_limit = host::renderer_remove_speed_limit(renderer);
+        settings.disable_parts_degradation = host::renderer_disable_parts_degradation(renderer);
+        speed_limit_requested.store(settings.remove_speed_limit, std::memory_order_relaxed);
         settings.custom_paint_studio = host::renderer_custom_paint_studio(renderer);
         settings.randomize_car_prices = host::renderer_randomize_car_prices(renderer);
         settings.randomize_prize_cars = host::renderer_randomize_prize_cars(renderer);
@@ -237,6 +240,9 @@ void XboxQol::sample_host(const std::array<uint8_t, 18>& port0_report, bool wind
         settings.custom_single_race_opponents = host::renderer_qol(renderer, "custom_single_race_opponents");
         settings.enable_online_upgrade_parts = host::renderer_enable_online_upgrade_parts(renderer);
         settings.unrestricted_upgrades = host::renderer_unrestricted_upgrades(renderer);
+        settings.remove_speed_limit = host::renderer_remove_speed_limit(renderer);
+        settings.disable_parts_degradation = host::renderer_disable_parts_degradation(renderer);
+        speed_limit_requested.store(settings.remove_speed_limit, std::memory_order_relaxed);
         settings.custom_paint_studio = host::renderer_custom_paint_studio(renderer);
         settings.randomize_car_prices = host::renderer_randomize_car_prices(renderer);
         settings.randomize_prize_cars = host::renderer_randomize_prize_cars(renderer);
@@ -688,7 +694,28 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
         return;
     }
 
-    // 2f. Parts Shop live dyno & stat comparison card (0x4bab0 / 0x4bb98 / 0x4bbcd).
+    // 2f. Parts Shop live dyno & stat comparison card (0x4bab0 / 0x4bb98 / 0x4bbcd),
+    // Garage Tuning live dyno & Car Spec overlay (0x91dc0), and no-wear / part-failure bypass
+    // (0x33710 post-race wear, 0x2ee50 blown turbine, 0x2ef40 blown muffler).
+    if (c.eip == 0x2ee50 || c.eip == 0x2ef40 || c.eip == 0x33710)
+    {
+        observe_parts_degradation(c);
+        return;
+    }
+    if (c.eip == 0x91dc0)
+    {
+        bool no_wear = false;
+        {
+            std::lock_guard guard(lock);
+            no_wear = settings.disable_parts_degradation;
+        }
+        if (no_wear)
+        {
+            restore_active_car_parts_condition(c);
+        }
+        observe_garage_tuning(c);
+        return;
+    }
     if (c.eip == 0x4bab0 || c.eip == 0x4bb98 || c.eip == 0x4bbcd)
     {
         observe_parts_shop_preview(c);
@@ -757,9 +784,19 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
     // 3. Track recent driven car when starting a race (0x1252b0 phase 0) and reset cached expanded grid state.
     if (c.eip == 0x1252b0)
     {
+        sync_speed_limit(c);
         const uint32_t task = c.r[1];
         if (c.rd32(task + 4u) == 0)
         {
+            bool no_wear = false;
+            {
+                std::lock_guard guard(lock);
+                no_wear = settings.disable_parts_degradation;
+            }
+            if (no_wear)
+            {
+                restore_active_car_parts_condition(c);
+            }
             sync_career_prize_multiplier(c, log);
             expanded_grid_course = UINT32_MAX;
             expanded_grid_cars = 0;
@@ -1040,6 +1077,15 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
     // 8. My Garage (0xc0fc0): hub idle UI + remembered row + Change Car sorting & favourites.
     if (c.eip == 0xc0fc0)
     {
+        bool no_wear = false;
+        {
+            std::lock_guard guard(lock);
+            no_wear = settings.disable_parts_degradation;
+        }
+        if (no_wear)
+        {
+            restore_active_car_parts_condition(c);
+        }
         const uint32_t garage = c.r[1];
         const uint32_t phase = c.rd32(garage + 0x10u);
 
@@ -1185,6 +1231,15 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
     // 9. Career Garage hub (0xc40f0): idle UI (car parked in 3D garage).
     if (c.eip == 0xc40f0)
     {
+        bool no_wear = false;
+        {
+            std::lock_guard guard(lock);
+            no_wear = settings.disable_parts_degradation;
+        }
+        if (no_wear)
+        {
+            restore_active_car_parts_condition(c);
+        }
         const uint32_t hub = c.r[1];
         const bool hub_ready = (c.rd32(hub + 0x20u) == 17 && !c.rd8(hub + 0x12u));
         if (hub_ready)
@@ -1214,6 +1269,16 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
     // 9b. Career Garage Test Run setup (0xbcfe0): binds slot 0 directly from active garage car without calling 0x376c0.
     if (c.eip == 0xbcfe0)
     {
+        sync_speed_limit(c);
+        bool no_wear = false;
+        {
+            std::lock_guard guard(lock);
+            no_wear = settings.disable_parts_degradation;
+        }
+        if (no_wear)
+        {
+            restore_active_car_parts_condition(c);
+        }
         if (paint_studio)
         {
             paint_studio->clear_race_slots();
@@ -1231,6 +1296,16 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
     // 10. Car profile assignment (0x376c0) & Quick Battle Single Race custom opponents handpicker (Issue #18).
     if (c.eip == 0x376c0)
     {
+        sync_speed_limit(c);
+        bool no_wear = false;
+        {
+            std::lock_guard guard(lock);
+            no_wear = settings.disable_parts_degradation;
+        }
+        if (no_wear)
+        {
+            restore_active_car_parts_condition(c);
+        }
         if (paint_studio)
         {
             const uint32_t race_slot = c.rd32(c.r[4] + 4u);
@@ -1310,4 +1385,69 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
         observe_custom_single_race(c, log);
         return;
     }
+}
+
+void XboxQol::sync_speed_limit(Cpu& c)
+{
+    const bool want = speed_limit_requested.load(std::memory_order_relaxed);
+    if (want == speed_limit_removed_applied)
+    {
+        return;
+    }
+    // DAT_002a28d8: 60 Hz velocity clamp in m/frame inside Physical_car_tick_and_post_contact_motion_caches (0x3be60 @ 0x3d00a).
+    // Original 1.999f = 268.3 MPH (431.8 km/h); 6.0f (~805 MPH) removes the cap so fast cars exceed 300 MPH naturally.
+    c.wr32(0x2a28d8u, want ? 0x40c00000u : 0x3ffffbe7u);
+    speed_limit_removed_applied = want;
+}
+
+void XboxQol::restore_active_car_parts_condition(Cpu& c)
+{
+    const uint16_t count = c.rd16(0x4e4488u);
+    const uint16_t slot = c.rd16(0x4e448au);
+    if (count == 0u || count > 351u || slot >= count)
+    {
+        return;
+    }
+    const uint32_t car = 0x4e448cu + uint32_t(slot) * 0x2a0u;
+    constexpr uint32_t k_one_f = 0x3f800000u; // 1.0f
+    // Clear blown turbine / muffler flags and restore peak 1.0x condition multipliers.
+    c.wr8(car + 0x136u, 0u);
+    c.wr8(car + 0x137u, 0u);
+    c.wr32(car + 0x138u, k_one_f); // engine
+    c.wr32(car + 0x13cu, k_one_f); // suspension
+    c.wr32(car + 0x140u, k_one_f); // tires
+    c.wr32(car + 0x144u, k_one_f); // brakes
+    // Reset engine wear counter and condition to 100%.
+    c.wr8(car + 0x228u, 0u);
+    c.wr8(car + 0x22bu, 100u);
+    // Reset installed tires, suspension and brakes wear counters and conditions to 100%.
+    const uint32_t tire_tier = (std::min)(uint32_t(c.rd8(car + 0x22cu)), 6u);
+    const uint32_t susp_tier = (std::min)(uint32_t(c.rd8(car + 0x22du)), 7u);
+    const uint32_t brake_tier = (std::min)(uint32_t(c.rd8(car + 0x22eu)), 6u);
+    c.wr8(car + 0x154u + tire_tier * 4u, 0u);
+    c.wr8(car + 0x154u + tire_tier * 4u + 3u, 100u);
+    c.wr8(car + 0x170u + susp_tier * 4u, 0u);
+    c.wr8(car + 0x170u + susp_tier * 4u + 3u, 100u);
+    c.wr8(car + 0x190u + brake_tier * 4u, 0u);
+    c.wr8(car + 0x190u + brake_tier * 4u + 3u, 100u);
+}
+
+void XboxQol::observe_parts_degradation(Cpu& c)
+{
+    bool enabled = false;
+    {
+        std::lock_guard guard(lock);
+        enabled = settings.disable_parts_degradation;
+    }
+    if (!enabled)
+    {
+        return;
+    }
+    if (c.eip == 0x33710u)
+    {
+        restore_active_car_parts_condition(c);
+    }
+    // Skip post-race wear (0x33710) or in-race blown turbine (0x2ee50) / blown muffler (0x2ef40).
+    // All three take zero stack arguments (void / __fastcall with ecx) and return with plain ret.
+    c.eip = c.pop32();
 }
