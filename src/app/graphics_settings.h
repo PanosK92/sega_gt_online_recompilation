@@ -69,6 +69,7 @@ struct GameplaySettings
     bool all_cars_buyable = false;
     bool randomize_car_prices = false;
     std::string randomize_prize_cars = "off";
+    std::string randomize_official_events = "off";
     std::string randomize_career_rivals = "off";
     std::string random_starter_car = "off";
     int starting_cash = 13000;
@@ -204,6 +205,7 @@ bool renderer_custom_paint_studio(SDL_Renderer*);
 bool renderer_all_cars_buyable(SDL_Renderer*);
 bool renderer_randomize_car_prices(SDL_Renderer*);
 std::string renderer_randomize_prize_cars(SDL_Renderer*);
+std::string renderer_randomize_official_events(SDL_Renderer*);
 std::string renderer_randomize_career_rivals(SDL_Renderer*);
 std::string renderer_random_starter_car(SDL_Renderer*);
 int renderer_starting_cash(SDL_Renderer*);

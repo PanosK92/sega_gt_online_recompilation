@@ -197,6 +197,7 @@ const Presentation presentation[]{
     {"game", "all_cars_buyable", mods_section, L"All cars buyable", "Make prize-only, stage-locked, Chronicle and Live cars buyable in their retail showrooms"},
     {"game", "randomize_car_prices", mods_section, L"Randomize car prices", "Vary showroom and sell prices realistically (-35% to +40%) using the seed"},
     {"game", "randomize_prize_cars", mods_section, L"Randomize prize cars", "Shuffle the 31 Career prize cars across Official & Event races, or pick any retail car"},
+    {"game", "randomize_official_events", mods_section, L"Randomize official events", "Randomize Career Official & circuit Event Race tracks (and optionally lap counts)"},
     {"game", "randomize_career_rivals", mods_section, L"Randomize career rivals", "Replace AI opponents in Career races (keeps themed Event rules, opens Winding Road to all cars)"},
     {"game", "random_starter_car", mods_section, L"Random starter car", "Start a new Career already owning a random car (Starter tier <= $20k or Any car)"},
     {"game", "starting_cash", mods_section, L"Starting cash", "Starting credits for a new Career"},
@@ -347,6 +348,8 @@ void present(Field& f, int index)
         f.choices = {"auto", "1", "2", "3", "4", "5"};
     if (f.key == "randomize_prize_cars")
         f.choices = {"off", "shuffle", "any"};
+    if (f.key == "randomize_official_events")
+        f.choices = {"off", "tracks", "tracks_laps"};
     if (f.key == "randomize_career_rivals")
         f.choices = {"off", "class", "any"};
     if (f.key == "random_starter_car")
@@ -664,6 +667,8 @@ std::wstring segment_label(const Field& f, const std::string& value)
         return L"XeSS";
     if (f.key == "randomize_prize_cars")
         return value == "shuffle" ? L"Shuffle" : value == "any" ? L"Any car" : L"Off";
+    if (f.key == "randomize_official_events")
+        return value == "tracks" ? L"Tracks only" : value == "tracks_laps" ? L"Tracks & laps" : L"Off";
     if (f.key == "randomize_career_rivals")
         return value == "class" ? L"Class-matched" : value == "any" ? L"Any car" : L"Off";
     if (f.key == "random_starter_car")
@@ -1035,6 +1040,7 @@ int verify_launcher()
     if (!parsed.graphics.gameplay.custom_paint_studio ||
         !parsed.graphics.gameplay.all_cars_buyable || !parsed.graphics.gameplay.randomize_car_prices ||
         parsed.graphics.gameplay.randomize_prize_cars != "any" ||
+        parsed.graphics.gameplay.randomize_official_events != "tracks_laps" ||
         parsed.graphics.gameplay.randomize_career_rivals != "any" ||
         parsed.graphics.gameplay.random_starter_car != "any" ||
         parsed.graphics.gameplay.starting_cash != 1000000 ||
@@ -1149,6 +1155,7 @@ int verify_launcher()
                                                {"game.race_extra_laps=2laps"},
                                                {"game.race_extra_laps=2", "game.race_extra_laps=3"},
                                                {"game.randomize_prize_cars=invalid"},
+                                               {"game.randomize_official_events=invalid"},
                                                {"game.randomize_career_rivals=invalid"},
                                                {"game.random_starter_car=invalid"},
                                                {"game.starting_cash=9999"},

@@ -123,12 +123,14 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
 {
     bool want_prices = false;
     std::string want_prizes;
+    std::string want_events;
     std::string want_rivals;
     std::string want_seed;
     {
         std::lock_guard guard(lock);
         want_prices = settings.randomize_car_prices;
         want_prizes = settings.randomize_prize_cars;
+        want_events = settings.randomize_official_events;
         want_rivals = settings.randomize_career_rivals;
         want_seed = settings.randomizer_seed;
     }
@@ -138,8 +140,10 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
                               (want_prices && want_seed != randomizer_prices_applied_seed);
     const bool prizes_dirty = (want_prizes != randomizer_prizes_applied_mode) ||
                               (want_prizes != "off" && want_seed != randomizer_prizes_applied_seed);
+    const bool events_dirty = (want_events != randomizer_events_applied_mode) ||
+                              (want_events != "off" && want_seed != randomizer_events_applied_seed);
     const bool winding_dirty = (want_winding_open != randomizer_winding_road_open);
-    if (!prices_dirty && !prizes_dirty && !winding_dirty)
+    if (!prices_dirty && !prizes_dirty && !events_dirty && !winding_dirty)
         return;
 
     // 0. Winding Road Race (event index 15, eligibility byte at 0x439dba + 15 * 0xc = 0x439e6e):
@@ -166,7 +170,7 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
         }
     }
 
-    if (!prices_dirty && !prizes_dirty)
+    if (!prices_dirty && !prizes_dirty && !events_dirty)
         return;
 
     ensure_randomizer_catalog(c);
@@ -312,6 +316,182 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
             randomizer_prizes_applied_seed = want_seed;
             log << "Randomized 31 Career prize cars from full retail roster (seed=\"" << display_seed
                 << "\").\n" << std::flush;
+        }
+    }
+
+    // 3. Official & Event Race track (+ optional lap) randomizer.
+    // Keeps License Tests (0x439c0c), Drag Race (ev 5, course 17) and Winding Road (ev 15, course 16) intact,
+    // while keeping Official Race track names (+0), minimap previews (+4) and race courses (+6) 100% synced.
+    if (events_dirty)
+    {
+        constexpr uint32_t k_s1_table = 0x439b28u;
+        constexpr uint32_t k_s2_table = 0x439c48u;
+        constexpr uint32_t k_ev_table = 0x439db0u;
+        constexpr uint32_t k_pool_desc = 0x439d30u; // 0x439bb0 + 48 * 8
+
+        if (!randomizer_events_backed_up)
+        {
+            for (unsigned i = 0; i < 19u; ++i)
+            {
+                const uint32_t a1 = k_s1_table + i * 12u;
+                randomizer_orig_s1_events[i] = {
+                    int16_t(c.rd16(a1 + 0u)),
+                    int16_t(c.rd16(a1 + 4u)),
+                    int16_t(c.rd16(a1 + 6u)),
+                    c.rd8(a1 + 9u),
+                };
+                const uint32_t a2 = k_s2_table + i * 12u;
+                randomizer_orig_s2_events[i] = {
+                    int16_t(c.rd16(a2 + 0u)),
+                    int16_t(c.rd16(a2 + 4u)),
+                    int16_t(c.rd16(a2 + 6u)),
+                    c.rd8(a2 + 9u),
+                };
+            }
+            for (unsigned ev = 0; ev < 16u; ++ev)
+            {
+                randomizer_orig_event_laps[ev] = c.rd8(k_ev_table + ev * 12u + 9u);
+            }
+            for (unsigned p = 0; p < 8u; ++p)
+            {
+                const uint32_t ptr = c.rd32(k_pool_desc + p * 8u);
+                const uint8_t cnt = c.rd8(k_pool_desc + p * 8u + 4u);
+                randomizer_orig_event_pools[p].ptr = ptr;
+                randomizer_orig_event_pools[p].courses.resize(cnt);
+                for (uint8_t j = 0; j < cnt; ++j)
+                {
+                    randomizer_orig_event_pools[p].courses[j] = int16_t(c.rd16(ptr + uint32_t(j) * 2u));
+                }
+            }
+            randomizer_events_backed_up = true;
+        }
+
+        if (want_events == "off")
+        {
+            for (unsigned i = 0; i < 19u; ++i)
+            {
+                const uint32_t a1 = k_s1_table + i * 12u;
+                c.wr16(a1 + 0u, uint16_t(randomizer_orig_s1_events[i].msg_id));
+                c.wr16(a1 + 4u, uint16_t(randomizer_orig_s1_events[i].icon_id));
+                c.wr16(a1 + 6u, uint16_t(randomizer_orig_s1_events[i].course_id));
+                c.wr8(a1 + 9u, randomizer_orig_s1_events[i].laps);
+
+                const uint32_t a2 = k_s2_table + i * 12u;
+                c.wr16(a2 + 0u, uint16_t(randomizer_orig_s2_events[i].msg_id));
+                c.wr16(a2 + 4u, uint16_t(randomizer_orig_s2_events[i].icon_id));
+                c.wr16(a2 + 6u, uint16_t(randomizer_orig_s2_events[i].course_id));
+                c.wr8(a2 + 9u, randomizer_orig_s2_events[i].laps);
+            }
+            for (unsigned ev = 0; ev < 16u; ++ev)
+            {
+                c.wr8(k_ev_table + ev * 12u + 9u, randomizer_orig_event_laps[ev]);
+            }
+            for (unsigned p = 0; p < 8u; ++p)
+            {
+                const auto& bk = randomizer_orig_event_pools[p];
+                for (size_t j = 0; j < bk.courses.size(); ++j)
+                {
+                    c.wr16(bk.ptr + uint32_t(j) * 2u, uint16_t(bk.courses[j]));
+                }
+            }
+            randomizer_events_applied_mode = "off";
+            randomizer_events_applied_seed.clear();
+            log << "Restored original Career Official & Event Race tracks and laps.\n" << std::flush;
+        }
+        else if (want_events == "tracks" || want_events == "tracks_laps")
+        {
+            const bool rand_laps = (want_events == "tracks_laps");
+
+            // Build deduplicated pool of 25 verified Official Race closed circuits (with synced names & map icons).
+            std::map<int16_t, OfficialEventEntry> official_map;
+            for (const auto& e : randomizer_orig_s1_events)
+            {
+                official_map[e.course_id] = e;
+            }
+            for (const auto& e : randomizer_orig_s2_events)
+            {
+                official_map[e.course_id] = e;
+            }
+            std::vector<OfficialEventEntry> official_pool;
+            official_pool.reserve(official_map.size());
+            for (const auto& [cid, e] : official_map)
+            {
+                official_pool.push_back(e);
+            }
+
+            // Build deduplicated pool of 27 verified closed circuits from Event Race pools 48..55.
+            std::set<int16_t> ev_circuit_set;
+            for (const auto& bk : randomizer_orig_event_pools)
+            {
+                for (const int16_t cid : bk.courses)
+                {
+                    ev_circuit_set.insert(cid);
+                }
+            }
+            std::vector<int16_t> ev_circuit_pool(ev_circuit_set.begin(), ev_circuit_set.end());
+
+            SplitMix64 rng(base_seed ^ 0x4556454e54533031ull);
+
+            // Season 1 Official Races (19 unique circuits).
+            auto s1_pick = official_pool;
+            deterministic_shuffle(s1_pick, rng);
+            for (unsigned i = 0; i < 19u && i < s1_pick.size(); ++i)
+            {
+                const uint32_t a1 = k_s1_table + i * 12u;
+                c.wr16(a1 + 0u, uint16_t(s1_pick[i].msg_id));
+                c.wr16(a1 + 4u, uint16_t(s1_pick[i].icon_id));
+                c.wr16(a1 + 6u, uint16_t(s1_pick[i].course_id));
+                const uint8_t laps = rand_laps
+                    ? uint8_t((i >= 13u ? 3u : 2u) + rng.next_bound(3u))
+                    : randomizer_orig_s1_events[i].laps;
+                c.wr8(a1 + 9u, laps);
+            }
+
+            // Season 2 Official Races (19 unique circuits).
+            auto s2_pick = official_pool;
+            deterministic_shuffle(s2_pick, rng);
+            for (unsigned i = 0; i < 19u && i < s2_pick.size(); ++i)
+            {
+                const uint32_t a2 = k_s2_table + i * 12u;
+                c.wr16(a2 + 0u, uint16_t(s2_pick[i].msg_id));
+                c.wr16(a2 + 4u, uint16_t(s2_pick[i].icon_id));
+                c.wr16(a2 + 6u, uint16_t(s2_pick[i].course_id));
+                const uint8_t laps = rand_laps
+                    ? uint8_t(3u + rng.next_bound(3u))
+                    : randomizer_orig_s2_events[i].laps;
+                c.wr8(a2 + 9u, laps);
+            }
+
+            // Circuit Event Race rotating pools (pools 48..55) + optional lap randomization (skip Drag ev 5 & Winding Road ev 15).
+            for (unsigned p = 0; p < 8u; ++p)
+            {
+                auto pool_pick = ev_circuit_pool;
+                deterministic_shuffle(pool_pick, rng);
+                const auto& bk = randomizer_orig_event_pools[p];
+                for (size_t j = 0; j < bk.courses.size() && j < pool_pick.size(); ++j)
+                {
+                    c.wr16(bk.ptr + uint32_t(j) * 2u, uint16_t(pool_pick[j]));
+                }
+            }
+            for (unsigned ev = 0; ev < 16u; ++ev)
+            {
+                if (ev == 5u || ev == 15u)
+                {
+                    c.wr8(k_ev_table + ev * 12u + 9u, randomizer_orig_event_laps[ev]);
+                }
+                else
+                {
+                    const uint8_t laps = rand_laps
+                        ? uint8_t(1u + rng.next_bound(3u))
+                        : randomizer_orig_event_laps[ev];
+                    c.wr8(k_ev_table + ev * 12u + 9u, laps);
+                }
+            }
+
+            randomizer_events_applied_mode = want_events;
+            randomizer_events_applied_seed = want_seed;
+            log << "Randomized 38 Official Races and 14 circuit Event Races (" << want_events
+                << ", seed=\"" << display_seed << "\").\n" << std::flush;
         }
     }
 }

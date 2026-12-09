@@ -207,6 +207,7 @@ private:
         bool custom_paint_studio = false;
         bool randomize_car_prices = false;
         std::string randomize_prize_cars = "off";
+        std::string randomize_official_events = "off";
         std::string randomize_career_rivals = "off";
         std::string random_starter_car = "off";
         int starting_cash = 13000;
@@ -349,6 +350,25 @@ private:
     bool randomizer_winding_road_backed_up = false;
     uint8_t randomizer_orig_winding_road_elig = 4u;
     bool randomizer_winding_road_open = false;
+    struct OfficialEventEntry
+    {
+        int16_t msg_id = 0;
+        int16_t icon_id = 0;
+        int16_t course_id = 0;
+        uint8_t laps = 0;
+    };
+    struct EventPoolBackup
+    {
+        uint32_t ptr = 0;
+        std::vector<int16_t> courses;
+    };
+    bool randomizer_events_backed_up = false;
+    std::array<OfficialEventEntry, 19> randomizer_orig_s1_events{};
+    std::array<OfficialEventEntry, 19> randomizer_orig_s2_events{};
+    std::array<uint8_t, 16> randomizer_orig_event_laps{};
+    std::array<EventPoolBackup, 8> randomizer_orig_event_pools{};
+    std::string randomizer_events_applied_mode = "off";
+    std::string randomizer_events_applied_seed;
 
     // Career prize multiplier state (emulation thread).
     bool prize_tables_backed_up = false;

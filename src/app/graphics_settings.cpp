@@ -142,6 +142,7 @@ bool apply_camera_tuning(SDL_PropertiesID props, const GameplaySettings& game)
 bool apply_randomizer_settings(SDL_PropertiesID props, const GameplaySettings& game)
 {
     return SDL_SetStringProperty(props, "sgt.randomize_prize_cars", game.randomize_prize_cars.c_str()) &&
+           SDL_SetStringProperty(props, "sgt.randomize_official_events", game.randomize_official_events.c_str()) &&
            SDL_SetStringProperty(props, "sgt.randomize_career_rivals", game.randomize_career_rivals.c_str()) &&
            SDL_SetStringProperty(props, "sgt.random_starter_car", game.random_starter_car.c_str()) &&
            SDL_SetNumberProperty(props, "sgt.starting_cash", game.starting_cash) &&
@@ -519,10 +520,10 @@ void poll_graphics_settings(SDL_Renderer* renderer)
         }
         if (!apply_gameplay_bools(props, next.gameplay))
             throw std::runtime_error(SDL_GetError());
-        if (std::tie(next.gameplay.randomize_prize_cars, next.gameplay.randomize_career_rivals, next.gameplay.random_starter_car,
+        if (std::tie(next.gameplay.randomize_prize_cars, next.gameplay.randomize_official_events, next.gameplay.randomize_career_rivals, next.gameplay.random_starter_car,
                      next.gameplay.starting_cash, next.gameplay.career_grid_size, next.gameplay.career_prize_multiplier,
                      next.gameplay.randomizer_seed) !=
-            std::tie(previous.gameplay.randomize_prize_cars, previous.gameplay.randomize_career_rivals, previous.gameplay.random_starter_car,
+            std::tie(previous.gameplay.randomize_prize_cars, previous.gameplay.randomize_official_events, previous.gameplay.randomize_career_rivals, previous.gameplay.random_starter_car,
                      previous.gameplay.starting_cash, previous.gameplay.career_grid_size, previous.gameplay.career_prize_multiplier,
                      previous.gameplay.randomizer_seed))
         {
@@ -934,6 +935,11 @@ bool renderer_randomize_car_prices(SDL_Renderer* r)
 std::string renderer_randomize_prize_cars(SDL_Renderer* r)
 {
     return read_string(r, "sgt.randomize_prize_cars", "off");
+}
+
+std::string renderer_randomize_official_events(SDL_Renderer* r)
+{
+    return read_string(r, "sgt.randomize_official_events", "off");
 }
 
 std::string renderer_randomize_career_rivals(SDL_Renderer* r)

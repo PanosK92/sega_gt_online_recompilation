@@ -202,6 +202,7 @@ XboxQol::XboxQol(SDL_Renderer* renderer, bool automated)
         settings.custom_paint_studio = host::renderer_custom_paint_studio(renderer);
         settings.randomize_car_prices = host::renderer_randomize_car_prices(renderer);
         settings.randomize_prize_cars = host::renderer_randomize_prize_cars(renderer);
+        settings.randomize_official_events = host::renderer_randomize_official_events(renderer);
         settings.randomize_career_rivals = host::renderer_randomize_career_rivals(renderer);
         settings.random_starter_car = host::renderer_random_starter_car(renderer);
         settings.starting_cash = host::renderer_starting_cash(renderer);
@@ -246,6 +247,7 @@ void XboxQol::sample_host(const std::array<uint8_t, 18>& port0_report, bool wind
         settings.custom_paint_studio = host::renderer_custom_paint_studio(renderer);
         settings.randomize_car_prices = host::renderer_randomize_car_prices(renderer);
         settings.randomize_prize_cars = host::renderer_randomize_prize_cars(renderer);
+        settings.randomize_official_events = host::renderer_randomize_official_events(renderer);
         settings.randomize_career_rivals = host::renderer_randomize_career_rivals(renderer);
         settings.random_starter_car = host::renderer_random_starter_car(renderer);
         settings.starting_cash = host::renderer_starting_cash(renderer);
