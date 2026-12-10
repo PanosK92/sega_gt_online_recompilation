@@ -74,7 +74,6 @@ constexpr BoolGraphicsKey graphics_bool_keys[]{
     {"gran_turismo_7_tonemapping", &GraphicsSettings::gran_turismo_7_tonemapping},
     {"track_lighting", &GraphicsSettings::track_lighting},
     {"headlight_illumination", &GraphicsSettings::headlight_illumination},
-    {"dynamic_reflections", &GraphicsSettings::dynamic_reflections},
     {"auto_exposure", &GraphicsSettings::auto_exposure},
     {"fidelityfx_cas", &GraphicsSettings::fidelityfx_cas},
     {"motion_blur", &GraphicsSettings::motion_blur},
@@ -115,6 +114,7 @@ constexpr const char* retired_graphics_bool_keys[]{
     "headlight_shadows",
     "distributed_reflection_filtering",
     "screen_space_shadows",
+    "dynamic_reflections",
 };
 
 std::string trim(std::string s)
@@ -548,6 +548,7 @@ void finalize_settings(ParseState& s, bool migrate)
 
     // Merged controls drive their grouped passes unless a legacy file sets a sub-key explicitly.
     gfx.fxaa = false;
+    gfx.dynamic_reflections = true;
     if (!s.seen_flags.count("screen_space_lighting") && (s.seen_flags.count("gtao") || s.seen_flags.count("ssgi")))
         gfx.screen_space_lighting = gfx.gtao || gfx.ssgi;
     if (!s.seen_flags.count("gtao"))
@@ -569,8 +570,6 @@ void finalize_settings(ParseState& s, bool migrate)
         gfx.gtao = false;
         gfx.ssgi = false;
     }
-    if (!s.seen_flags.count("dynamic_reflections"))
-        gfx.dynamic_reflections = gfx.ssr || gfx.path_traced_gi;
     if (!s.seen_flags.count("auto_exposure"))
         gfx.auto_exposure = gfx.gran_turismo_7_tonemapping;
     if (!s.seen_flags.count("game.car_shop_turntable"))

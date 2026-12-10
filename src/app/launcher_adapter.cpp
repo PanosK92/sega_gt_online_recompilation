@@ -161,7 +161,7 @@ const Presentation presentation[]{
     {"graphics", "shadows", graphics_section, L"Shadows (WIP)", "Cascaded, player car, headlight & screen-space shadows"},
     {"graphics", "screen_space_lighting", graphics_section, L"Screen Space Lighting (WIP)", "Ambient occlusion and indirect diffuse light bounce"},
     {"graphics", "path_traced_gi", graphics_section, L"Path-Traced GI (WIP)", "Hardware-accelerated DXR 1.1 multi-bounce global illumination and reflections (ReSTIR GI)"},
-    {"graphics", "ssr", graphics_section, L"Reflections (WIP)", "Live environment and screen-space reflections"},
+    {"graphics", "ssr", graphics_section, L"Reflections (WIP)", "Screen-space reflections on cars and glossy surfaces"},
     {"graphics", "volumetric_lighting", graphics_section, L"Volumetric lighting (WIP)", "Sun shafts during races"},
     {"graphics", "gran_turismo_7_tonemapping", graphics_section, L"Tone mapping (WIP)", "GT7 highlight curve and auto exposure"},
     {"graphics", "bloom", graphics_section, L"Bloom (WIP)", "Soft glow on lights and highlights"},
@@ -1064,11 +1064,12 @@ int verify_launcher()
     std::printf("Windows Play command passed all %zu launcher choices with non-default values.\n", profile.size());
 
     const auto saved_path = test_directory / "launcher.ini";
-    std::ofstream(saved_path) << "[game]\nrealistic_car_physics = true\n[graphics]\ninferred_pbr_materials = false\nfxaa = true\nframe_generation = true\n";
+    std::ofstream(saved_path) << "[game]\nrealistic_car_physics = true\n[graphics]\ninferred_pbr_materials = false\nfxaa = true\ndynamic_reflections = false\nframe_generation = true\n";
     save(saved_fields, saved_path);
     std::ifstream imported(saved_path);
     const auto stored = read_values(imported);
     if (stored.count("graphics.inferred_pbr_materials") || stored.count("graphics.fxaa") ||
+        stored.count("graphics.dynamic_reflections") ||
         stored.at("graphics.pbr") != "true" ||
         stored.count("game.realistic_car_physics") || stored.at("graphics.frame_generation") != "true")
         throw std::runtime_error("Legacy settings migration failed");
@@ -1078,6 +1079,7 @@ int verify_launcher()
         !saved.graphics.vsync || saved.graphics.window_mode != "borderless" ||
         saved.graphics.upscaler_mode != "ultra_performance" || !saved.graphics.frame_generation ||
         saved.graphics.gameplay.race_extra_laps != 5 || saved.graphics.fxaa ||
+        !saved.graphics.dynamic_reflections ||
         saved.graphics.gameplay.camera_fov != 72 || saved.graphics.gameplay.camera_speed_fov != 8 ||
         std::abs(saved.graphics.gameplay.camera_chase_distance - 1.25f) > 0.01f ||
         std::abs(saved.graphics.gameplay.camera_chase_height - 0.4f) > 0.01f ||
@@ -1095,7 +1097,7 @@ int verify_launcher()
     const auto merged = launch_settings({"graphics.pbr=false", "graphics.screen_space_lighting=false", "graphics.path_traced_gi=false", "graphics.ssr=false", "graphics.gran_turismo_7_tonemapping=false"});
     if (merged.graphics.track_lighting || merged.graphics.headlight_illumination ||
         merged.graphics.gtao || merged.graphics.ssgi || merged.graphics.path_traced_gi ||
-        merged.graphics.dynamic_reflections || merged.graphics.auto_exposure || merged.graphics.fxaa)
+        !merged.graphics.dynamic_reflections || merged.graphics.auto_exposure || merged.graphics.fxaa)
         throw std::runtime_error("Merged graphics toggles did not propagate");
     const auto rtgi_mutex = launch_settings({"graphics.path_traced_gi=true", "graphics.ssr=true", "graphics.screen_space_lighting=true"});
     if (!rtgi_mutex.graphics.path_traced_gi || rtgi_mutex.graphics.ssr ||

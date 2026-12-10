@@ -813,9 +813,9 @@ bool renderer_headlight_illumination(SDL_Renderer* r)
     return read_upgraded_bool(r, "sgt.headlight_illumination", true);
 }
 
-bool renderer_dynamic_reflections(SDL_Renderer* r)
+bool renderer_dynamic_reflections(SDL_Renderer*)
 {
-    return read_upgraded_bool(r, "sgt.dynamic_reflections", true);
+    return true;
 }
 
 bool renderer_auto_exposure(SDL_Renderer* r)
