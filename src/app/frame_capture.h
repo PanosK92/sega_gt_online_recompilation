@@ -15,6 +15,14 @@ inline void capture_frame(SDL_Renderer* renderer, const std::filesystem::path& d
     if (directory.empty())
         return;
 
+    if (SDL_Window* win = SDL_GetRenderWindow(renderer))
+    {
+        int pw = 0, ph = 0;
+        if ((SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) ||
+            !SDL_GetWindowSizeInPixels(win, &pw, &ph) || pw < 2 || ph < 2)
+            return;
+    }
+
     std::filesystem::create_directories(directory);
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
         SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);

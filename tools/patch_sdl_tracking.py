@@ -1676,5 +1676,39 @@ if "// SGT D3D12 hardening v4" not in s:
         s = s.replace(old, new, 1)
     p.write_text("// SGT D3D12 hardening v4\n" + s)
 
+# Guard GPU_RenderReadPixels against null or undersized backbuffer textures
+# (for example when the window is minimized or hidden).
+rg = Path(sys.argv[1]) / "src/render/gpu/SDL_render_gpu.c"
+if rg.exists():
+    rgs = rg.read_text()
+    rg_marker = "// SGT GPU_RenderReadPixels null backbuffer guard"
+    if rg_marker not in rgs:
+        rg_old = """    } else {
+        gpu_tex = data->backbuffer.texture;
+        pixfmt = SDL_GetPixelFormatFromGPUTextureFormat(data->backbuffer.format);
+
+        if (pixfmt == SDL_PIXELFORMAT_UNKNOWN) {"""
+        rg_new = """    } else {
+        gpu_tex = data->backbuffer.texture;
+        pixfmt = SDL_GetPixelFormatFromGPUTextureFormat(data->backbuffer.format);
+
+        if (!gpu_tex) {
+            SDL_SetError("Backbuffer texture is unavailable");
+            return NULL;
+        }
+
+        if (rect->x < 0 || rect->y < 0 || rect->w <= 0 || rect->h <= 0 ||
+            (Uint32)(rect->x + rect->w) > data->backbuffer.width ||
+            (Uint32)(rect->y + rect->h) > data->backbuffer.height) {
+            SDL_SetError("Readback rect exceeds backbuffer dimensions");
+            return NULL;
+        }
+
+        if (pixfmt == SDL_PIXELFORMAT_UNKNOWN) {"""
+        if rgs.count(rg_old) != 1:
+            raise RuntimeError("Unexpected GPU_RenderReadPixels anchor")
+        rg.write_text(rg_marker + "\n" + rgs.replace(rg_old, rg_new, 1))
+
+
 
 

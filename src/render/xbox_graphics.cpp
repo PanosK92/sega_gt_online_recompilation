@@ -942,8 +942,34 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         {
             f.graphics.paint_studio->draw_overlay(f.renderer, f.graphics.is_photo_active());
         }
+        const auto renderer_backbuffer_readable = [](SDL_Renderer* renderer, int& out_w, int& out_h) -> bool
+        {
+            out_w = 0;
+            out_h = 0;
+            if (!renderer) return false;
+            SDL_Window* win = SDL_GetRenderWindow(renderer);
+            int pw = 0, ph = 0;
+            if (win)
+            {
+                if (SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return false;
+                if (!SDL_GetWindowSizeInPixels(win, &pw, &ph) || pw < 2 || ph < 2) return false;
+            }
+            if (!SDL_GetCurrentRenderOutputSize(renderer, &out_w, &out_h) || out_w < 2 || out_h < 2) return false;
+            if (win)
+            {
+                out_w = (std::min)(out_w, pw);
+                out_h = (std::min)(out_h, ph);
+            }
+            return out_w >= 2 && out_h >= 2;
+        };
         if (f.hdr_capture && f.texture)
         {
+            int hdr_w = 0, hdr_h = 0;
+            if (!renderer_backbuffer_readable(f.renderer, hdr_w, hdr_h))
+            {
+                f.error = "HDR capture requires a visible non-minimized window";
+                return;
+            }
             // Read the composed floating-point SDL backbuffer, including the HUD.
             // PFM stores bottom-up, little-endian linear RGB relative to SDR white.
             std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels(
@@ -985,71 +1011,73 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         if (f.probe_pixels && f.texture)
         {
             int out_w = 0, out_h = 0;
-            SDL_GetCurrentRenderOutputSize(f.renderer, &out_w, &out_h);
-            const int rw = (std::min)(512, out_w) & ~63;
-            const int rh = (std::min)(256, out_h);
-            const auto dev_props = SDL_GetGPUDeviceProperties(f.graphics.device);
-            if (rw > 0 && rh > 0)
+            if (renderer_backbuffer_readable(f.renderer, out_w, out_h))
             {
-                const SDL_Rect rect{(out_w - rw) / 2, (out_h - rh) / 2, rw, rh};
-                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> snap(
-                    SDL_RenderReadPixels(f.renderer, &rect), SDL_DestroySurface);
-                if (!snap)
+                const int rw = (std::min)(512, out_w) & ~63;
+                const int rh = (std::min)(256, out_h);
+                const auto dev_props = SDL_GetGPUDeviceProperties(f.graphics.device);
+                if (rw > 0 && rh > 0)
                 {
-                    f.log << "Frame " << f.probe_frame_index << " pixel probe: xbox_surface="
-                          << f.xbox_probe_non_black << "/" << f.xbox_probe_total
-                          << " (sample=0x" << std::hex << f.xbox_probe_sample << std::dec
-                          << "), sdl_backbuffer=READ_FAILED (" << SDL_GetError()
-                          << "), out=" << out_w << "x" << out_h
-                          << ", present_ok=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_ok", 0)
-                          << ", present_fail=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_fail", 0)
-                          << ", last_hr=0x" << std::hex << SDL_GetNumberProperty(dev_props, "sgt.d3d12.last_present_hr", 0) << std::dec
-                          << ", upload_realigns=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_realigns", 0)
-                          << ", upload_directs=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_directs", 0)
-                          << ".\n" << std::flush;
-                }
-                else
-                {
-                    int non_black = 0;
-                    const int total = snap->w * snap->h;
-                    if (snap->format == SDL_PIXELFORMAT_RGBA64_FLOAT)
+                    const SDL_Rect rect{(out_w - rw) / 2, (out_h - rh) / 2, rw, rh};
+                    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> snap(
+                        SDL_RenderReadPixels(f.renderer, &rect), SDL_DestroySurface);
+                    if (!snap)
                     {
-                        for (int y = 0; y < snap->h; ++y)
+                        f.log << "Frame " << f.probe_frame_index << " pixel probe: xbox_surface="
+                              << f.xbox_probe_non_black << "/" << f.xbox_probe_total
+                              << " (sample=0x" << std::hex << f.xbox_probe_sample << std::dec
+                              << "), sdl_backbuffer=READ_FAILED (" << SDL_GetError()
+                              << "), out=" << out_w << "x" << out_h
+                              << ", present_ok=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_ok", 0)
+                              << ", present_fail=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_fail", 0)
+                              << ", last_hr=0x" << std::hex << SDL_GetNumberProperty(dev_props, "sgt.d3d12.last_present_hr", 0) << std::dec
+                              << ", upload_realigns=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_realigns", 0)
+                              << ", upload_directs=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_directs", 0)
+                              << ".\n" << std::flush;
+                    }
+                    else
+                    {
+                        int non_black = 0;
+                        const int total = snap->w * snap->h;
+                        if (snap->format == SDL_PIXELFORMAT_RGBA64_FLOAT)
                         {
-                            const auto* row = reinterpret_cast<const uint16_t*>(
-                                static_cast<const uint8_t*>(snap->pixels) + size_t(y) * snap->pitch);
-                            for (int x = 0; x < snap->w; ++x)
+                            for (int y = 0; y < snap->h; ++y)
                             {
-                                if (((row[4 * x] | row[4 * x + 1] | row[4 * x + 2]) & 0x7fffu) != 0)
-                                    ++non_black;
+                                const auto* row = reinterpret_cast<const uint16_t*>(
+                                    static_cast<const uint8_t*>(snap->pixels) + size_t(y) * snap->pitch);
+                                for (int x = 0; x < snap->w; ++x)
+                                {
+                                    if (((row[4 * x] | row[4 * x + 1] | row[4 * x + 2]) & 0x7fffu) != 0)
+                                        ++non_black;
+                                }
                             }
                         }
-                    }
-                    else if (SDL_BYTESPERPIXEL(snap->format) == 4)
-                    {
-                        for (int y = 0; y < snap->h; ++y)
+                        else if (SDL_BYTESPERPIXEL(snap->format) == 4)
                         {
-                            const auto* row = reinterpret_cast<const uint32_t*>(
-                                static_cast<const uint8_t*>(snap->pixels) + size_t(y) * snap->pitch);
-                            for (int x = 0; x < snap->w; ++x)
+                            for (int y = 0; y < snap->h; ++y)
                             {
-                                if ((row[x] & 0x00ffffffu) != 0)
-                                    ++non_black;
+                                const auto* row = reinterpret_cast<const uint32_t*>(
+                                    static_cast<const uint8_t*>(snap->pixels) + size_t(y) * snap->pitch);
+                                for (int x = 0; x < snap->w; ++x)
+                                {
+                                    if ((row[x] & 0x00ffffffu) != 0)
+                                        ++non_black;
+                                }
                             }
                         }
+                        f.log << "Frame " << f.probe_frame_index << " pixel probe: xbox_surface="
+                              << f.xbox_probe_non_black << "/" << f.xbox_probe_total
+                              << " (sample=0x" << std::hex << f.xbox_probe_sample << std::dec
+                              << "), sdl_backbuffer=" << non_black << "/" << total
+                              << " (fmt=" << SDL_GetPixelFormatName(snap->format)
+                              << ", out=" << out_w << "x" << out_h
+                              << ", present_ok=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_ok", 0)
+                              << ", present_fail=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_fail", 0)
+                              << ", last_hr=0x" << std::hex << SDL_GetNumberProperty(dev_props, "sgt.d3d12.last_present_hr", 0) << std::dec
+                              << ", upload_realigns=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_realigns", 0)
+                              << ", upload_directs=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_directs", 0)
+                              << ").\n" << std::flush;
                     }
-                    f.log << "Frame " << f.probe_frame_index << " pixel probe: xbox_surface="
-                          << f.xbox_probe_non_black << "/" << f.xbox_probe_total
-                          << " (sample=0x" << std::hex << f.xbox_probe_sample << std::dec
-                          << "), sdl_backbuffer=" << non_black << "/" << total
-                          << " (fmt=" << SDL_GetPixelFormatName(snap->format)
-                          << ", out=" << out_w << "x" << out_h
-                          << ", present_ok=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_ok", 0)
-                          << ", present_fail=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.present_fail", 0)
-                          << ", last_hr=0x" << std::hex << SDL_GetNumberProperty(dev_props, "sgt.d3d12.last_present_hr", 0) << std::dec
-                          << ", upload_realigns=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_realigns", 0)
-                          << ", upload_directs=" << SDL_GetNumberProperty(dev_props, "sgt.d3d12.upload_directs", 0)
-                          << ").\n" << std::flush;
                 }
             }
         }

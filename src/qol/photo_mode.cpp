@@ -1478,6 +1478,16 @@ std::string PhotoMode::capture_png(SDL_Renderer* renderer, float paper_white_nit
     const std::string filename = timestamp_filename();
     const std::filesystem::path full_path = directory / filename;
 
+    if (SDL_Window* win = SDL_GetRenderWindow(renderer))
+    {
+        int pw = 0, ph = 0;
+        if ((SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) ||
+            !SDL_GetWindowSizeInPixels(win, &pw, &ph) || pw < 2 || ph < 2)
+        {
+            throw std::runtime_error("Readback skipped: window is minimized or unavailable");
+        }
+    }
+
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> raw(
         SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
     if (!raw)
