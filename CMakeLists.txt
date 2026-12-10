@@ -21,7 +21,11 @@ endif()
 # Local SDL3 is built in Release; Development links that DLL.
 set(CMAKE_MAP_IMPORTED_CONFIG_DEVELOPMENT Release)
 if(WIN32)
-    option(SGT_PUBLISH "Publish the package and root solution after building" ON)
+    set(_default_publish OFF)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/../binaries")
+        set(_default_publish ON)
+    endif()
+    option(SGT_PUBLISH "Publish the package and root solution after building" ${_default_publish})
     if(EXISTS "${CMAKE_SOURCE_DIR}/.local/SDL3-3.4.16/cmake")
         list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/.local/SDL3-3.4.16")
     endif()
@@ -130,11 +134,16 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/std:c++20>$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-std=c++20>"
 )
 
-set(RECOMPILATIONS_LAUNCHER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../launcher" CACHE PATH
-    "Shared Recompilations Launcher source directory")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../launcher/CMakeLists.txt")
+    set(_default_launcher_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../launcher")
+else()
+    set(_default_launcher_dir "${CMAKE_CURRENT_SOURCE_DIR}/launcher")
+endif()
+set(RECOMPILATIONS_LAUNCHER_DIR "${_default_launcher_dir}" CACHE PATH
+    "Recompilations Launcher source directory")
 if(NOT TARGET recompilations::launcher)
     if(NOT EXISTS "${RECOMPILATIONS_LAUNCHER_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "Shared launcher missing: set RECOMPILATIONS_LAUNCHER_DIR to the launcher project")
+        message(FATAL_ERROR "Launcher missing at '${RECOMPILATIONS_LAUNCHER_DIR}': set RECOMPILATIONS_LAUNCHER_DIR to the launcher project")
     endif()
     add_subdirectory("${RECOMPILATIONS_LAUNCHER_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/launcher")
 endif()
@@ -530,7 +539,6 @@ if(SGT_PUBLISH)
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/publish_layout.py" "${CMAKE_BINARY_DIR}" "$<CONFIG>"
         VERBATIM
     )
+    set_property(TARGET sega_gt_online PROPERTY VS_DEBUGGER_COMMAND "${CMAKE_SOURCE_DIR}/../binaries/sega_gt_online.exe")
+    set_property(TARGET sega_gt_online PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/../binaries")
 endif()
-
-set_property(TARGET sega_gt_online PROPERTY VS_DEBUGGER_COMMAND "${CMAKE_SOURCE_DIR}/../binaries/sega_gt_online.exe")
-set_property(TARGET sega_gt_online PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/../binaries")

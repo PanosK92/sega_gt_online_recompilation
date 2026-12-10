@@ -1,0 +1,118 @@
+#pragma once
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d2d1.h>
+#else
+struct D2D1_RECT_F
+{
+    float left = 0, top = 0, right = 0, bottom = 0;
+};
+using HWND = void*;
+#endif
+#include <filesystem>
+#include <functional>
+#include <istream>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace recompilation_launcher
+{
+enum class Kind
+{
+    toggle,
+    choice,
+    text,
+    slider,
+    binding,
+    disc,
+    action
+};
+
+struct Field
+{
+    std::string section, key, value, initial, help;
+    std::string depends_on, depends_off, exclusive_with;
+    std::wstring label, summary;
+    Kind kind = Kind::text;
+    int category = 0, rank = 0;
+    // restart: locked while the game runs. live: the running game applies edits. next_start: editable while the game
+    // runs, saved for its next start.
+    bool restart = false, live = false, next_start = false, secret = false, wide = false;
+    bool opens_window = false; // Action opens a separate settings window.
+    bool preparation = false; // Choice shown inside the preparation workspace only.
+    bool unavailable = false; // Disabled on this platform (grayed out, non-interactive).
+    float minimum = 0, maximum = 1, step = 0.01f;
+    std::vector<std::string> choices;
+    std::vector<float> edges;
+    bool whole = false;
+    unsigned text_limit = 0;
+    std::wstring placeholder;
+    HWND control = nullptr;
+    D2D1_RECT_F rect{};
+    bool shown = false, stacked = false;
+    float on = 0, hover = 0, summary_height = 0;
+};
+
+struct Section
+{
+    const wchar_t* name;
+    const wchar_t* note;
+    const wchar_t* icon;
+};
+
+// The adapter owns settings and launch policy; the library owns the Windows UI.
+// The final section is reserved for maintenance and omitted from the navigation bar.
+struct Config
+{
+    const wchar_t* title = L"Native game";
+    const wchar_t* wordmark = L"GAME";
+    const wchar_t* subtitle = L"NATIVE";
+    const wchar_t* disc_prompt = L"Choose your game disc image";
+    const wchar_t* disc_filter = L"Disc images (*.iso)\0*.iso\0All files\0*.*\0";
+    const wchar_t* binding_hint = L"Options";
+    const wchar_t* cleanup_warning = L"";
+    const wchar_t* cleanup_detail = L"";
+    const wchar_t* cleanup_summary = L"";
+    const char* graphics_master = "";
+    unsigned icon_resource = 1;
+    D2D1_RECT_F cover_source{38, 0, 218, 256};
+    std::vector<Section> sections;
+    std::function<std::vector<Field>()> restore;
+    std::function<void(const std::vector<Field>&)> save;
+    std::function<std::wstring(const std::vector<Field>&)> launch_command;
+    // Optional offline work. Child stdout: PREPARATION_PROGRESS <done> <total> <label>.
+    // total=0 is indeterminate. Cancellation signals Local\RecompilationPreparation-<pid>.
+    std::function<std::wstring(const std::string&, const std::vector<Field>&)> action_command;
+    // Optional command launched when a Kind::binding chip is clicked (e.g. open calibration for that control).
+    std::function<std::wstring(const Field&, const std::vector<Field>&)> binding_command;
+    // Optional concise display label for a bound Kind::binding chip (e.g. "Axis 1", "Btn 3").
+    std::function<std::wstring(const Field&)> binding_text;
+    // Catalog pairs: original and result for the selected settings. Result may not exist yet.
+    std::function<std::vector<std::pair<std::filesystem::path, std::filesystem::path>>(const std::vector<Field>&)> preparation_catalog;
+    std::function<std::wstring(const Field&, const std::string&)> segment_label;
+    std::function<std::wstring(const Field&)> summary;
+    std::function<std::wstring(const Field&)> slider_text;
+};
+
+void validate(const Config& config, const std::vector<Field>& fields);
+int run(const Config& config);
+std::filesystem::path executable();
+std::filesystem::path package();
+std::wstring wide(const std::string& text);
+std::string utf8(const std::wstring& text);
+std::string trim(const std::string& text);
+std::wstring lower(std::wstring text);
+std::string strip_timing(std::string text);
+bool has_word(const std::string& text, const std::string& word);
+using Values = std::map<std::string, std::string>;
+Values read_values(std::istream& stream);
+std::string serialize(const std::vector<Field>& fields);
+std::wstring quote(const std::wstring& value);
+} // namespace recompilation_launcher

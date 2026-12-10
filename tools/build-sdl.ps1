@@ -1,9 +1,27 @@
 param(
-    [string]$Generator = 'Visual Studio 18 2026',
+    [string]$Generator = '',
     [string]$Python = ''
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if (-not $Generator)
+{
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere)
+    {
+        $major = (& $vswhere -latest -property installationVersion).Split('.')[0]
+        $Generator = switch ($major)
+        {
+            '18' { 'Visual Studio 18 2026' }
+            '17' { 'Visual Studio 17 2022' }
+            default { 'Visual Studio 18 2026' }
+        }
+    }
+    else
+    {
+        $Generator = 'Visual Studio 18 2026'
+    }
+}
 $archive = Join-Path $projectRoot '.local\SDL-release-3.4.16.zip'
 $source = Join-Path $projectRoot '.local\SDL-release-3.4.16'
 $build = Join-Path $projectRoot '.local\sdl-gpu-build'
@@ -18,7 +36,7 @@ function Invoke-Python([string[]]$ScriptArgs)
     }
     elseif (Get-Command py -ErrorAction SilentlyContinue)
     {
-        & py -3.14 @ScriptArgs
+        & py -3 @ScriptArgs
     }
     else
     {

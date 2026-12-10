@@ -138,6 +138,35 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ---
 
+## Building from Source
+
+You need your own legally owned **European Sega GT Online Xbox ISO** (to extract `default.xbe` for ahead-of-time translation) plus Python 3 with [`capstone`](https://pypi.org/project/capstone/), CMake 3.24+, and shader compilers.
+
+### 1. Extract `original/default.xbe`
+```bash
+pip install capstone
+python tools/extract_xbe.py /path/to/sega_gt_online_eu.iso
+```
+
+### 2. Windows (Visual Studio 2022 / 2026)
+Prerequisites: Visual Studio C++ toolchain, CMake, `dxc.exe` (DirectX Shader Compiler), and `glslangValidator.exe` (Vulkan SDK / glslang) on `PATH`.
+```powershell
+.\tools\build-sdl.ps1
+.\tools\build.ps1
+```
+Output binary: `.local\build-native\Release\sega_gt_online.exe` (DLSS, FSR, and XeSS SDKs are fetched automatically during CMake configure).
+
+### 3. Linux (Ubuntu / Debian)
+Prerequisites: `build-essential`, `cmake`, `ninja-build`, `pkg-config`, `python3-capstone`, `libfreetype-dev`, `zlib1g-dev`, X11/Wayland/Vulkan/audio dev packages (see `.github/workflows/release.yml`), and `glslangValidator` (16.x) on `PATH`.
+```bash
+bash tools/build-sdl-linux.sh
+cmake -S . -B .local/build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build .local/build-linux --parallel
+```
+Output binary: `.local/build-linux/sega_gt_online`.
+
+---
+
 ## Legal Notice
 
 This repository does **not** contain Sega GT Online, any ISO/disc image, or any original game assets. It provides only the recompilation source code and standalone PC executables to run your own **legally owned European Xbox copy**. Not affiliated with SEGA or WOW Entertainment.

@@ -221,15 +221,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $launcherDir = (Resolve-Path '.local\ci-inputs\unpacked\launcher').Path
-          $x86Dir = (Resolve-Path '.local\ci-inputs\unpacked\tools\x86').Path
           $pythonExe = (Get-Command python).Source
           cmake -S . -B .local\build-ci -G "${{ steps.vs.outputs.generator }}" -A x64 `
             -DSGT_PUBLISH=OFF `
             "-DPython3_EXECUTABLE=$pythonExe" `
-            "-DSGT_VERSION=${{ needs.prepare.outputs.version }}" `
-            "-DRECOMPILATIONS_LAUNCHER_DIR=$launcherDir" `
-            "-DRECOMPILATIONS_X86_DIR=$x86Dir"
+            "-DSGT_VERSION=${{ needs.prepare.outputs.version }}"
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
 
           cmake --build .local\build-ci --config Release --parallel
@@ -360,14 +356,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          LAUNCHER_DIR="$(realpath .local/ci-inputs/unpacked/launcher)"
-          X86_DIR="$(realpath .local/ci-inputs/unpacked/tools/x86)"
           cmake -S . -B .local/build-ci-linux -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DSGT_PUBLISH=OFF \
-            -DSGT_VERSION="${{ needs.prepare.outputs.version }}" \
-            -DRECOMPILATIONS_LAUNCHER_DIR="$LAUNCHER_DIR" \
-            -DRECOMPILATIONS_X86_DIR="$X86_DIR"
+            -DSGT_VERSION="${{ needs.prepare.outputs.version }}"
           cmake --build .local/build-ci-linux --parallel
 
           mkdir -p dist

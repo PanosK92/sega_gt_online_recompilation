@@ -1,12 +1,37 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(RECOMPILATIONS_X86_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/x86" CACHE PATH
-    "Shared x86 translator and CPU runtime directory")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/x86/translate.py")
+    set(_default_x86_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/x86")
+else()
+    set(_default_x86_dir "${CMAKE_CURRENT_SOURCE_DIR}/tools/x86")
+endif()
+set(RECOMPILATIONS_X86_DIR "${_default_x86_dir}" CACHE PATH
+    "x86-32 translator and CPU runtime directory")
 set(x86 "${RECOMPILATIONS_X86_DIR}")
-set(xbe "${CMAKE_CURRENT_SOURCE_DIR}/original/default.xbe")
+if(NOT EXISTS "${x86}/translate.py")
+    message(FATAL_ERROR "x86 translator missing at '${x86}': set RECOMPILATIONS_X86_DIR to the tools/x86 directory")
+endif()
+set(SGT_XBE "${CMAKE_CURRENT_SOURCE_DIR}/original/default.xbe" CACHE FILEPATH
+    "Path to your legally owned European Sega GT Online default.xbe")
+set(xbe "${SGT_XBE}")
+if(NOT EXISTS "${xbe}")
+    message(FATAL_ERROR
+        "Missing European Sega GT Online executable at '${xbe}'.\n"
+        "Extract default.xbe from your own European Xbox ISO with:\n"
+        "  python tools/extract_xbe.py <path-to-european-sega-gt-online.iso>\n"
+        "or pass -DSGT_XBE=<path-to-default.xbe> to CMake.")
+endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xbe}")
-file(SHA256 "${xbe}" identity)
-if(NOT identity STREQUAL "612a55b9a7ed8e5c06490562f423dfafc19956ec4978be0a67d3c9dd18f0f237")
-    message(FATAL_ERROR "Expected the supported European default.xbe")
+set(identity "612a55b9a7ed8e5c06490562f423dfafc19956ec4978be0a67d3c9dd18f0f237")
+file(SHA256 "${xbe}" _actual_xbe_sha256)
+if(NOT _actual_xbe_sha256 STREQUAL "${identity}")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_xbe.py" --verify "${xbe}"
+        RESULT_VARIABLE _xbe_verify_rc
+        ERROR_VARIABLE _xbe_verify_err
+    )
+    if(NOT _xbe_verify_rc EQUAL 0)
+        message(FATAL_ERROR "Expected the supported European default.xbe (SHA-256 ${_actual_xbe_sha256}). ${_xbe_verify_err}")
+    endif()
 endif()
 set(seed_file src/xbox/seeds.txt)
 set(last_chunk 63)
