@@ -126,7 +126,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | **Steering wheels & rigs** | Built-in calibration (`Wheel > Calibrate controls`) for wheel bases, USB pedals, clutch, handbrake, paddles, H-shifters, and force feedback |
 
 ### Original Xbox Bug Fixes
-- **Same-frame photo-finish ties** — Original Xbox ranked finishers by integer 60 Hz ticks, awarding duplicate `1st` places on same-frame finishes. Ties now resolve by continuous track progress past the line.
+- **Same-frame photo-finish ties** — Original Xbox ranked finishers by integer 60 Hz ticks, awarding duplicate `1st` places on same-frame finishes. Finish order is now strictly enforced by continuous track progress past the line, with dead heats awarded to the player.
 
 ---
 

@@ -3164,14 +3164,18 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                 return;
             }
         }
-        if (c.eip == 0x11f40cu)
+        if ((c.eip == 0x125f0eu || c.eip == 0x12652eu || c.eip == 0x126d14u ||
+             c.eip == 0x126e8fu || c.eip == 0x1681d9u || c.eip == 0x168204u) &&
+            (c.rd32(0x4e4300u) & 0x200u) == 0u)
         {
-            // Original Xbox bug fix: 0x11f280 stores finish_tick (0x5234b8) as an integer 60 Hz frame
-            // count and ranks finished cars with strict `<`, leaving same-frame finishes tied (e.g.
-            // 1st, 1st, 3rd). Snapshot each car's exact continuous track progress (0x57320 formula)
-            // on the tick it crosses the line and break same-tick ties by true photo-finish distance.
+            // Original Xbox bug fix: Race_timer_update (0x11f280) stores finish_tick (0x5234b8) as an
+            // integer 60 Hz frame count and ranks finished cars with strict `<`, leaving same-frame
+            // finishes tied (e.g. 1st, 1st, 3rd). Hook all 6 return PCs of 0x11f280 (since its `ret`
+            // at 0x11f40c falls through inside the translated page and never hits the dispatcher),
+            // snapshot each finisher's continuous track progress (0x57080) on its crossing tick, and
+            // force a strict permutation in 0x523478 with dead heats awarded to the player.
             static std::array<int32_t, 16> pf_tick{};
-            static std::array<float, 16> pf_progress{};
+            static std::array<double, 16> pf_progress{};
             static std::array<uint32_t, 16> pf_running_rank{};
             static bool pf_initialized = false;
             static bool pf_tie_logged = false;
@@ -3183,17 +3187,19 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             const uint32_t num_cars = c.rd32(0x523274u);
             if (num_cars > 0u && num_cars <= 16u)
             {
+                const uint32_t num_players = c.rd32(0x523270u);
                 const bool tracked = c.rd32(0x5236f8u + 0x64u) >= num_cars;
-                float dist_scale = 0.f;
+                float dist_scale = 0.01f;
                 std::memcpy(&dist_scale, c.host(0x29ade4u), sizeof(dist_scale));
+                if (!std::isfinite(dist_scale) || dist_scale <= 0.f) dist_scale = 0.01f;
                 bool any_finished = false;
-                for (uint32_t i = 0u; i < num_cars; ++i)
+                for (uint32_t i = 0u; i < 16u; ++i)
                 {
-                    const int32_t ft = int32_t(c.rd32(0x5234b8u + 4u * i));
-                    if (ft < 0)
+                    const int32_t ft = (i < num_cars) ? int32_t(c.rd32(0x5234b8u + 4u * i)) : -1;
+                    if (ft <= 0)
                     {
                         pf_tick[i] = -1;
-                        pf_progress[i] = 0.f;
+                        pf_progress[i] = 0.0;
                         pf_running_rank[i] = i;
                     }
                     else
@@ -3206,14 +3212,15 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                             {
                                 const uint32_t rec = 0x523760u + 0x20u * i;
                                 const int32_t total_nodes = int32_t(c.rd32(rec + 0x08u));
-                                float dist_next = 0.f;
-                                std::memcpy(&dist_next, c.host(rec + 0x18u), sizeof(dist_next));
-                                pf_progress[i] = float(total_nodes) - dist_next * dist_scale;
+                                float local_z = 0.f;
+                                std::memcpy(&local_z, c.host(rec + 0x18u), sizeof(local_z));
+                                if (!std::isfinite(local_z)) local_z = 0.f;
+                                pf_progress[i] = double(total_nodes) - double(local_z) * double(dist_scale);
                                 pf_running_rank[i] = c.rd32(rec + 0x00u);
                             }
                             else
                             {
-                                pf_progress[i] = 0.f;
+                                pf_progress[i] = 0.0;
                                 pf_running_rank[i] = i;
                             }
                         }
@@ -3225,55 +3232,84 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                 }
                 else
                 {
-                    bool has_tie = false;
-                    for (uint32_t i = 0u; i < num_cars && !has_tie; ++i)
+                    uint32_t finished_count = 0u;
+                    bool needs_resolve = false;
+                    uint32_t seen_ranks_mask = 0u;
+                    for (uint32_t i = 0u; i < num_cars; ++i)
                     {
-                        if (pf_tick[i] <= 0) continue;
+                        if (pf_tick[i] > 0) ++finished_count;
+                        const uint32_t r = c.rd32(0x523478u + 4u * i);
+                        if (r >= num_cars || (seen_ranks_mask & (1u << r)) != 0u)
+                            needs_resolve = true;
+                        else
+                            seen_ranks_mask |= (1u << r);
+                    }
+                    for (uint32_t i = 0u; i < num_cars && !needs_resolve; ++i)
+                    {
+                        if (pf_tick[i] <= 0)
+                        {
+                            if (c.rd32(0x523478u + 4u * i) < finished_count)
+                                needs_resolve = true;
+                            continue;
+                        }
                         for (uint32_t j = i + 1u; j < num_cars; ++j)
                         {
                             if (pf_tick[j] == pf_tick[i])
                             {
-                                has_tie = true;
+                                needs_resolve = true;
                                 break;
                             }
                         }
                     }
-                    if (has_tie)
+                    if (needs_resolve)
                     {
-                        for (uint32_t i = 0u; i < num_cars; ++i)
+                        // Small transitive dead-heat advantage (0.25 m past the line) for human player(s)
+                        // on same-tick finishes so simultaneous front-tire crossings go to the player
+                        // while clear AI photo-finish leads remain accurate.
+                        const double dead_heat_bonus = 0.25 * double(dist_scale);
+                        std::array<uint32_t, 16> order{};
+                        for (uint32_t i = 0u; i < num_cars; ++i) order[i] = i;
+                        auto unfinished_rank = [&](uint32_t slot) -> uint32_t
                         {
-                            if (pf_tick[i] < 0) continue;
-                            uint32_t rank = 0u;
-                            for (uint32_t j = 0u; j < num_cars; ++j)
+                            if (tracked) return c.rd32(0x523760u + 0x20u * slot);
+                            return c.rd32(0x523478u + 4u * slot);
+                        };
+                        std::sort(order.begin(), order.begin() + num_cars, [&](uint32_t a, uint32_t b)
+                        {
+                            const bool fin_a = pf_tick[a] > 0;
+                            const bool fin_b = pf_tick[b] > 0;
+                            if (fin_a != fin_b) return fin_a;
+                            if (fin_a)
                             {
-                                if (j == i || pf_tick[j] <= 0) continue;
-                                bool ahead = false;
-                                if (pf_tick[j] < pf_tick[i])
-                                {
-                                    ahead = true;
-                                }
-                                else if (pf_tick[j] == pf_tick[i])
-                                {
-                                    if (pf_progress[j] != pf_progress[i])
-                                        ahead = pf_progress[j] > pf_progress[i];
-                                    else if (pf_running_rank[j] != pf_running_rank[i])
-                                        ahead = pf_running_rank[j] < pf_running_rank[i];
-                                    else
-                                        ahead = j < i;
-                                }
-                                if (ahead) ++rank;
+                                if (pf_tick[a] != pf_tick[b]) return pf_tick[a] < pf_tick[b];
+                                const bool hum_a = a < num_players;
+                                const bool hum_b = b < num_players;
+                                const double score_a = pf_progress[a] + (hum_a ? dead_heat_bonus : 0.0);
+                                const double score_b = pf_progress[b] + (hum_b ? dead_heat_bonus : 0.0);
+                                if (score_a != score_b) return score_a > score_b;
+                                if (hum_a != hum_b) return hum_a;
+                                if (pf_running_rank[a] != pf_running_rank[b]) return pf_running_rank[a] < pf_running_rank[b];
+                                return a < b;
                             }
-                            c.wr32(0x523478u + 4u * i, rank);
+                            const uint32_t ra = unfinished_rank(a);
+                            const uint32_t rb = unfinished_rank(b);
+                            if (ra != rb) return ra < rb;
+                            return a < b;
+                        });
+                        for (uint32_t rank = 0u; rank < num_cars; ++rank)
+                        {
+                            c.wr32(0x523478u + 4u * order[rank], rank);
                         }
                         if (!pf_tie_logged)
                         {
                             pf_tie_logged = true;
                             log << "Photo-finish tie-breaker resolved same-tick finish ranks:";
-                            for (uint32_t i = 0u; i < num_cars; ++i)
+                            for (uint32_t rank = 0u; rank < num_cars; ++rank)
                             {
-                                if (pf_tick[i] >= 0)
-                                    log << " car" << i << "=P" << (c.rd32(0x523478u + 4u * i) + 1u)
-                                        << "(t=" << pf_tick[i] << ",prog=" << pf_progress[i] << ")";
+                                const uint32_t car = order[rank];
+                                if (pf_tick[car] > 0)
+                                    log << " P" << (rank + 1u) << "=car" << car
+                                        << "(t=" << pf_tick[car] << ",prog=" << pf_progress[car] << ")";
                             }
                             log << ".\n" << std::flush;
                         }
@@ -3430,7 +3466,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         0x3fd90u, 0x40180u, 0x40600u, 0x408c0u, 0x411f0u, 0x416bau, 0x4bab0u, 0x4bb98u, 0x4bbcdu,
         0x4bf80u, 0x4c7c0u, 0x4dd80u, 0x50420u, 0x50650u, 0x5c910u, 0x5afd0u, 0x677e0u, 0x69b64u, 0x6a3edu, 0x6f180u, 0x6fe80u, 0x71b40u, 0x85ef0u, 0x86e43u, 0x880b8u, 0x895ddu, 0x8b5d1u, 0x8b631u, 0x8b6c6u, 0x8cd60u, 0x8d120u, 0x8d4c5u, 0x8d6ebu, 0x8e6fau, 0x91dc0u, 0x97ca0u, 0x97fc0u, 0x9852bu, 0x98552u,
         0xa46c0u, 0xa9c60u, 0xaad90u, 0xaae71u, 0xaaed4u, 0xaff31u, 0xb10f0u, 0xb2f00u, 0xb3322u, 0xb336cu, 0xb33a8u, 0xb354du, 0xb4980u, 0xb5a10u, 0xb5db0u, 0xb6260u, 0xb6e20u, 0xbcfe0u, 0xc0fc0u, 0xc40f0u, 0xc62d8u,
-        0x10d578u, 0x112ee0u, 0x1149d0u, 0x114c90u, 0x114cf9u, 0x1151b0u, 0x116ba0u, 0x117e66u, 0x1192a1u, 0x1195bfu, 0x11f40cu, 0x1252b0u, 0x127760u, 0x128004u, 0x1284f0u, 0x128e40u, 0x129c30u, 0x133dacu, 0x133dd6u, 0x133e23u, 0x133e35u, 0x133e40u, 0x133e4bu, 0x135230u, 0x1354a0u, 0x136eabu, 0x137e18u, 0x149bb0u, 0x1563a0u, 0x16c600u, 0x16fa00u, 0x172b50u, 0x1794f0u, 0x17c9c2u, 0x180d40u, 0x181040u, 0x183cf0u, 0x183ee0u, 0x189beeu, 0x18baf2u
+        0x10d578u, 0x112ee0u, 0x1149d0u, 0x114c90u, 0x114cf9u, 0x1151b0u, 0x116ba0u, 0x117e66u, 0x1192a1u, 0x1195bfu, 0x1252b0u, 0x125f0eu, 0x12652eu, 0x126d14u, 0x126e8fu, 0x127760u, 0x128004u, 0x1284f0u, 0x128e40u, 0x129c30u, 0x133dacu, 0x133dd6u, 0x133e23u, 0x133e35u, 0x133e40u, 0x133e4bu, 0x135230u, 0x1354a0u, 0x136eabu, 0x137e18u, 0x149bb0u, 0x1563a0u, 0x1681d9u, 0x168204u, 0x16c600u, 0x16fa00u, 0x172b50u, 0x1794f0u, 0x17c9c2u, 0x180d40u, 0x181040u, 0x183cf0u, 0x183ee0u, 0x189beeu, 0x18baf2u
     }) fast_dispatch.add_tag(pc, 1);
     if (trace_title || race_cheat || fixed_quick_grid || profile_race || check_local || check_options ||
         check_mirror || check_career_storage || check_career_reload || check_legacy_import || check_local_owned ||
