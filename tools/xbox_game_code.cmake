@@ -1,4 +1,24 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# The AIX header check at 0x19c3a0 compares three words of "(c)CRI".
+# Capstone 4 decodes 66 F3 A7 as REPE CMPSD, rejecting valid menu music.
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -B -c [[
+import capstone
+import sys
+
+decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+instruction = next(decoder.disasm(bytes.fromhex("66 f3 a7"), 0))
+sys.exit(instruction.mnemonic != "repe cmpsw")
+]]
+    RESULT_VARIABLE _aix_decode_status
+)
+if(NOT _aix_decode_status EQUAL 0)
+    message(FATAL_ERROR
+        "The x86 translator needs Capstone with correct REPE CMPSW decoding for menu music. "
+        "Run \"${Python3_EXECUTABLE}\" -m pip install capstone==5.0.7 and reconfigure.")
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/x86/translate.py")
     set(_default_x86_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/x86")
 else()

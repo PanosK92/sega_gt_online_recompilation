@@ -144,7 +144,7 @@ You need your own legally owned **European Sega GT Online Xbox ISO** (to extract
 
 ### 1. Extract `original/default.xbe`
 ```bash
-pip install capstone
+python -m pip install capstone==5.0.7
 python tools/extract_xbe.py /path/to/sega_gt_online_eu.iso
 ```
 
@@ -157,7 +157,9 @@ Prerequisites: Visual Studio C++ toolchain, CMake, `dxc.exe` (DirectX Shader Com
 Output binary: `.local\build-native\Release\sega_gt_online.exe` (DLSS, FSR, and XeSS SDKs are fetched automatically during CMake configure).
 
 ### 3. Linux (Ubuntu / Debian)
-Prerequisites: `build-essential`, `cmake`, `ninja-build`, `pkg-config`, `python3-capstone`, `libfreetype-dev`, `zlib1g-dev`, X11/Wayland/Vulkan/audio dev packages (see `.github/workflows/release.yml`), and `glslangValidator` (16.x) on `PATH`.
+Prerequisites: `build-essential`, `cmake`, `ninja-build`, `pkg-config`, `libfreetype-dev`, `zlib1g-dev`, X11/Wayland/Vulkan/audio dev packages (see `.github/workflows/release.yml`), and `glslangValidator` (16.x) on `PATH`.
+
+Use the Capstone version from step 1 in the Python environment CMake selects. Ubuntu 24.04's `python3-capstone` 4.0.2 misdecodes the AIX header check and produces a build with silent menus.
 ```bash
 bash tools/build-sdl-linux.sh
 cmake -S . -B .local/build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
