@@ -2573,7 +2573,11 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                    float(opaque_texture || material.vertex_alpha), material.fragment_modes[unsigned(gaussian_ramp) * 2 + unsigned(point_smoothing)]};
     fragment[1] = rgba(stage.factor0);
     fragment[5] = {(fog_color & 255) / 255.f, ((fog_color >> 8) & 255) / 255.f, ((fog_color >> 16) & 255) / 255.f, float(count_visibility)};
-    const bool draw_legacy_projector = use_projector && (mirror_active || !(use_modern_headlights() && !check_purchase && cpu.rd32(0x51fc60) >= 3u));
+    // Courses with authored spotlights (0x447eac, e.g. White Steps) use a volume
+    // texture for the long road beam. The modern pass lights nearby geometry.
+    const bool road_beam = stage_lighting.from_course_table && stage_lighting.has_headlights;
+    const bool draw_legacy_projector = use_projector && (mirror_active || road_beam ||
+        !(use_modern_headlights() && !check_purchase && cpu.rd32(0x51fc60) >= 3u));
     fragment[8] = material.fragment_blend[unsigned(draw_legacy_projector)];
     fragment[9] = {1, 1, 1, float(extended_scene_active() && color_format == rgba_target_format && (fixed || preview || points || projected_texture || unit.texture))};
     if (!direct_table)

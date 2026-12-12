@@ -56,3 +56,18 @@ The coloured metallic base remains in the paint shader. Only the clearcoat
 is replaced by scalar-weighted ray or screen reflections. Studio highlights
 and the environment share one Fresnel weight. The reflection pass uses a
 stable spatial sampling pattern because it has no temporal resolve.
+
+## Race lighting checks
+
+On Standing Knights Speedway Reverse, run a 16-car Quick Battle through
+the yellow gantry. The reflection shader reads the first cube matrix from
+the main draw entry (byte offsets 320, 336 and 352) and the remaining rows
+from the following entry. Swapping the global entry dropped those three
+loads in DXIL. Daytime car reflections keep the captured brightness so
+passing signs do not receive the studio light boost.
+
+On White Steps, check the beam on the road beyond the starting line.
+The course light bank at `0x447eac` contains two type 2 spots for course 16.
+Keep the game's volume projector for the long beam alongside the nearby
+lighting from the enhanced pass. The lamp switch set by `0x11f6d0` also
+applies to courses without those spots, including course 26.

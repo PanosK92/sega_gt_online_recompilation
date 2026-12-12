@@ -68,30 +68,30 @@ static DrawTableEntry dt2;
 #endif
 
 #ifdef XBOX_DT_BOUND
+#ifndef XBOX_REFLECTION_TABLE
 #define sizeScale dt.sizeScale
 #define bias dt.bias
 #define composite dt.composite
-#define viewportOffset dt.viewportOffset
-#define fixedTransform dt.fixedTransform
-#ifndef XBOX_REFLECTION_TABLE
+#define arrayEnabled dt.arrayEnabled
+#define rasterOrigin bias.zw
 #define model dt.model
 #define inverseModel dt.inverseModel
 #define material dt.material
 #endif
+#define viewportOffset dt.viewportOffset
+#define fixedTransform dt.fixedTransform
 #define texmat dt.texmat0
 #define fog dt.fog
 #define currentColor dt.currentColor
 #define currentSecondary dt.currentSecondary
 #define currentUV dt.currentUV
 #define currentTap dt.currentTap
-#define arrayEnabled dt.arrayEnabled
 #define uvTransform dt.uvTransform
 #define lightingOptions dt.lightingOptions
 #define sceneAmbient dt.sceneAmbient
 #define eyePosition dt.eyePosition
 #define specularPower dt.specularPower
 #define pbr dt.pbr
-#define rasterOrigin bias.zw
 #define prevUVRow0 dt.prevUVRow0
 #define prevUVRow1 dt.prevUVRow1
 #define prevWRow dt.prevWRow
@@ -544,6 +544,9 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     bool isNightCourse = false;
 #endif
 #ifdef XBOX_STAGE_IBL_BOUND
+    // Daytime car cubes capture nearby signs as well as sky. Expanding
+    // bright texels as light sources flashes the whole field under gantries.
+    bool daylightCar = isCourseStage && !isNightCourse && !isScenery;
     float sunStrS1 = sqrt(max(stageIblData.sunStrength, 0.0));
     float courseEnvScale = isCourseStage
         ? (isNightCourse ? 0.65 : lerp(1.35, 2.00, sunStrS1 * sqrt(sunStrS1)))
@@ -554,6 +557,11 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float hiEnvScale = isCourseStage
         ? (isNightCourse ? 0.60 : lerp(1.35, 2.40, stageIblData.sunStrength))
         : 2.65;
+    if (daylightCar)
+    {
+        courseEnvScale = 1.0;
+        envHotBoost = 0.0;
+    }
 #else
     float courseEnvScale = 1.45;
     float envHotBoost = 3.80;

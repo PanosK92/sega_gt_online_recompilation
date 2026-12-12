@@ -504,19 +504,18 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
         float3 nPx = smoothShadingNormal(eyePos, eyeNormal, vPx);
         if (gHasHdNormal)
             nPx = applyHdNormalMap(nPx, eyePos, vPx, gHdUv, gHdNormalXY, 1.0);
-        DrawTableEntry dt0 = dt;
-        dt = dt2;
-        uint4 ro = arrayEnabled;
+        // Keep both entries live. Swapping dt with dt2 makes DXC drop the
+        // first matrix loads and sample one cube direction across every car.
+        uint4 ro = dt2.arrayEnabled;
         float3 dirPx = reflect(ro.z != 0u ? float3(0, 0, 1) : -vPx, nPx);
         float4 reflPx = float4(dirPx, 1.0);
-        env1 = float3(dot(reflPx, dt0.texmat1[0]), dot(reflPx, dt0.texmat1[1]), dot(reflPx, dt0.texmat1[2]));
-        env2 = float3(dot(reflPx, bias), dot(reflPx, composite[0]), dot(reflPx, composite[1]));
+        env1 = float3(dot(reflPx, dt.texmat1[0]), dot(reflPx, dt.texmat1[1]), dot(reflPx, dt.texmat1[2]));
+        env2 = float3(dot(reflPx, dt2.bias), dot(reflPx, dt2.composite[0]), dot(reflPx, dt2.composite[1]));
         if (ro.w == 3u || ro.w >= 6u)
         {
-            env1.z = dot(reflPx, sizeScale);
-            env2.z = dot(reflPx, composite[2]);
+            env1.z = dot(reflPx, dt2.sizeScale);
+            env2.z = dot(reflPx, dt2.composite[2]);
         }
-        dt = dt0;
     }
 #endif
 #ifdef XBOX_REFLECTION_MASK
