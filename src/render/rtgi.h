@@ -66,8 +66,8 @@ struct RtgiFrameParams
     std::array<float, 4> view_proj_row1{};   // world -> clip row 1
     std::array<float, 4> view_proj_row2{};   // world -> clip row 2
     std::array<float, 4> view_proj_row3{};   // world -> clip row 3
-    std::array<float, 4> cam_right{};        // xyz = curr right, w = oldFocalJitterX
-    std::array<float, 4> cam_up{};           // xyz = curr up, w = oldFocalJitterY
+    std::array<float, 4> cam_right{};        // xyz = curr right, w = jitterX
+    std::array<float, 4> cam_up{};           // xyz = curr up, w = jitterY
     std::array<float, 4> cam_forward{};      // xyz = curr fwd, w = velZScale
     std::array<float, 4> old_cam_right{};    // xyz = prev right, w = jitterX
     std::array<float, 4> old_cam_up{};       // xyz = prev up, w = jitterY

@@ -1184,7 +1184,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             float3 curDiff = max(linColor - specIbl, 0.0);
             float3 curSpec = min(specIbl, linColor);
             float3 groundedDiff = curDiff * lerp(float3(1.0, 1.0, 1.0), rtAmbMod, ssgiFarFade * shadowWeight);
-            linColor = groundedDiff + curSpec * lerp(1.0, lerp(0.26, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.85);
+            // Sky visibility describes diffuse light. The reflection pass replaces
+            // the original specular term, so darkening it here subtracts it twice.
+            linColor = groundedDiff + curSpec;
         }
         if (hasSsgi)
         {
@@ -1462,8 +1464,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.10));
         float3 curDiff = max(finalLin - specIbl, 0.0);
         float3 curSpec = min(specIbl, finalLin);
-        finalLin = curDiff * lerp(1.0, rtSkyGround, ssgiFarFade * shadowWeight) +
-                   curSpec * lerp(1.0, lerp(0.26, 1.0, rtSkyVisVal), ssgiFarFade * shadowWeight * 0.85);
+        finalLin = curDiff * lerp(1.0, rtSkyGround, ssgiFarFade * shadowWeight) + curSpec;
     }
     if (hasSsgi)
     {

@@ -182,7 +182,7 @@ void lightSurface(DrawVertex v, inout float4 primary, inout float4 secondary)
             float distance = length(direction);
             if (distance > light.position.w) continue;
             if (distance > 0) direction /= distance;
-            attenuation = 1 / (light.attenuation.x + distance * (light.attenuation.y + distance * light.attenuation.z));
+            attenuation = rcp(max(1e-5, light.attenuation.x + distance * (light.attenuation.y + distance * light.attenuation.z)));
             if (light.direction.w == 3)
             {
                 float cone = dot(direction, light.direction.xyz) + light.halfVector.w;
@@ -192,7 +192,7 @@ void lightSurface(DrawVertex v, inout float4 primary, inout float4 secondary)
                     float3 falloff = light.halfVector.xyz;
                     float numerator = cone + falloff.x;
                     float denominator = cone * falloff.y + falloff.z;
-                    if (numerator <= 0 || denominator < 0) continue;
+                    if (numerator <= 0 || denominator <= 0) continue;
                     if (denominator > 0) attenuation *= saturate(numerator / denominator);
                 }
             }
@@ -353,7 +353,7 @@ void lightSurfaceEye(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSec
             float distance = length(direction);
             if (distance > light.position.w) continue;
             if (distance > 0) direction /= distance;
-            attenuation = 1 / (light.attenuation.x + distance * (light.attenuation.y + distance * light.attenuation.z));
+            attenuation = rcp(max(1e-5, light.attenuation.x + distance * (light.attenuation.y + distance * light.attenuation.z)));
             if (light.direction.w == 3)
             {
                 float cone = dot(direction, light.direction.xyz) + light.halfVector.w;
@@ -363,7 +363,7 @@ void lightSurfaceEye(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSec
                     float3 falloff = light.halfVector.xyz;
                     float numerator = cone + falloff.x;
                     float denominator = cone * falloff.y + falloff.z;
-                    if (numerator <= 0 || denominator < 0) continue;
+                    if (numerator <= 0 || denominator <= 0) continue;
                     if (denominator > 0) attenuation *= saturate(numerator / denominator);
                 }
             }
@@ -448,13 +448,6 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         float texMetalMask = smoothstep(0.025, 0.18, texLuma);
         metallic *= texMetalMask;
         rough = lerp(max(rough, 0.72), rough, texMetalMask);
-    }
-    else if (hasEnv && !isScenery && !isGlass && !isWater && clearCoat <= 0.05 && metallic < 0.15 && rough > 0.35)
-    {
-        float texLuma = hasTex ? dot(texLin, float3(0.2126, 0.7152, 0.0722)) : 1.0;
-        float texMetalMask = hasTex ? smoothstep(0.03, 0.22, texLuma) : 1.0;
-        metallic = max(metallic, 0.72 * texMetalMask * saturate(envMask));
-        rough = lerp(rough, min(rough, 0.20), texMetalMask);
     }
 
     {
@@ -568,6 +561,16 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float hiEnvScale = 1.50;
 #endif
 
+    // The garage cube contains the brightly lit exterior and floor. It is
+    // shared by glass, plastic and trim as well as paint. Expanding those
+    // broad surfaces like emitters makes even a plastic bumper look metallic.
+    if (!isCourseStage && !isScenery)
+    {
+        courseEnvScale = 1.0;
+        envHotBoost = 0.0;
+        hiEnvScale = 1.0;
+    }
+
     float3 envBaseLin = hasEnv ? decodeSRGBFast(envCube) : 0;
     float3 baseAmbGuess = decodeSRGBFast(totalAmbSrgb);
     float envLuma = hasEnv ? dot(envBaseLin, float3(0.2126, 0.7152, 0.0722))
@@ -578,7 +581,8 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float3 envLin = hasEnv ? envBaseLin * (1.0 + envHotBoost * envHot * envHot) : 0;
 
     // Split-sum environment DFG + Kulla-Conty multi-scattering energy compensation.
-    float baseFlakeRough = coatedPaint && !authoredPaint ? max(rough, lerp(0.18, 0.42, metallic)) : rough;
+    // The flakes form a broad coloured lobe beneath the sharp clearcoat.
+    float baseFlakeRough = coatedPaint ? max(rough, lerp(0.18, 0.42, metallic)) : rough;
     float2 baseDfg = envBrdfAB(NoV, baseFlakeRough);
     float3 msComp = multiScatterEnergy(baseF0, baseDfg);
     float3 baseBrdf = (baseF0 * baseDfg.x + baseDfg.y) * msComp;
@@ -602,7 +606,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
             float distance = length(L);
             if (distance > light.position.w) continue;
             if (distance > 0) L /= distance;
-            attenuation = 1 / (light.attenuation.x + distance * (light.attenuation.y + distance * light.attenuation.z));
+            attenuation = rcp(max(1e-5, light.attenuation.x + distance * (light.attenuation.y + distance * light.attenuation.z)));
             if (light.direction.w == 3)
             {
                 float cone = dot(L, light.direction.xyz) + light.halfVector.w;
@@ -612,7 +616,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
                     float3 falloff = light.halfVector.xyz;
                     float numerator = cone + falloff.x;
                     float denominator = cone * falloff.y + falloff.z;
-                    if (numerator <= 0 || denominator < 0) continue;
+                    if (numerator <= 0 || denominator <= 0) continue;
                     if (denominator > 0) attenuation *= saturate(numerator / denominator);
                 }
             }
@@ -636,7 +640,13 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
             float3 authSpecLin = decodeSRGBFast(light.specular.rgb);
             float authSpecMax = max(authSpecLin.r, max(authSpecLin.g, authSpecLin.b));
             float3 specLight;
-            if (rawDiffMax < 0.005 && authSpecMax < 0.005 && clearCoat < 0.01 && !hasEnv)
+            if (!isCourseStage && !isScenery)
+            {
+                // The Xbox light bank already supplies the room fixtures. A
+                // cubemap sample is not a second light aimed at this surface.
+                specLight = authSpecMax > 0.005 ? authSpecLin : rawDiffLin;
+            }
+            else if (rawDiffMax < 0.005 && authSpecMax < 0.005 && clearCoat < 0.01 && !hasEnv)
             {
                 specLight = 0;
             }
@@ -669,8 +679,8 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
 
             // Physically energy-conserving Lambert diffuse + multi-scattered GGX specular + dual-lobe clearcoat.
             // Xbox light.diffuse is premultiplied by 1/PI (unit white diffuse => 1.0 at NoL=1), so E = PI * lightDiff.
-            float directSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? (isScenery ? 1.50 : 1.78) : (!isCourseStage && !positional && i == 0u ? 1.25 : 1.0);
-            float specSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? 2.45 : (!isCourseStage && !positional && i == 0u ? 1.45 : 1.0);
+            float directSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? (isScenery ? 1.50 : 1.78) : (!isCourseStage && isScenery && !positional && i == 0u ? 1.25 : 1.0);
+            float specSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? 2.45 : (!isCourseStage && isScenery && !positional && i == 0u ? 1.45 : 1.0);
             directDiffuse += attenuation * lightDiffLin * (1.0 - diffMetal) * (1.0 - F) * coatTrans * NoL * directSunPunch;
             float3 lobe = microfacet(NoV, NoL, NoH, baseFlakeRough) * F * msComp * coatTrans;
             if (coatF > 0.0)
@@ -817,7 +827,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
             // into rotation-invariant sky/horizon/ground hemisphere IBL (never rotating/wet artifacts).
             float prefilterMix = smoothstep(0.08, 0.38, rough);
             float3 baseEnv = lerp(envLin * courseEnvScale, prefilteredBase, prefilterMix);
-            float glassBoost = isGlass ? (isNightCourse ? 1.20 : 1.55) : 1.0;
+            float glassBoost = isGlass && isCourseStage ? (isNightCourse ? 1.20 : 1.55) : 1.0;
             float glassMask = isGlass ? max(envMask, 0.55) : lerp(envMask, 1.0, prefilterMix * 0.5);
             float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * glassMask * glassBoost * specAo;
             float3 coatRefl = envLin * courseEnvScale * coatBrdf * coatSpecAo;

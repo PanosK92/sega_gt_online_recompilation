@@ -147,8 +147,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float diffVis = lerp(rtao, 1.0, sunProtect * (1.0 - tightOcc * 0.75));
         float3 curSpec = min(specIbl, groundedLin);
         float3 curDiff = max(groundedLin - curSpec, 0.0);
-        groundedLin = curDiff * lerp(1.0, diffVis, farFade) +
-                      curSpec * lerp(1.0, lerp(0.32, 1.0, pow(rtSkyVisVal, 1.15)), farFade * 0.80);
+        groundedLin = curDiff * lerp(1.0, diffVis, farFade) + curSpec;
     }
 
     float3 finalLin = groundedLin;

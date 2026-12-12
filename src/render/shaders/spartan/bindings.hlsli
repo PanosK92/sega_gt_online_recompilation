@@ -23,7 +23,7 @@ Texture2D<float4> tex2 : register(t9);
 RWTexture2D<float4> tex_uav : register(u3);
 SamplerState sampler_bilinear_clamp : register(s0);
 
-static const float2 jitter_delta = float2(camRight.w, camUp.w) - float2(oldCamRight.w, oldCamUp.w);
+static const float2 jitter_delta = float2(oldCamRight.w, oldCamUp.w) - float2(camRight.w, camUp.w);
 
 // Temporal history is point-loaded RGBA16F. Use positive, normal half values
 // for 64 ages with 448 visibility levels each, reserving zero for invalid texels.

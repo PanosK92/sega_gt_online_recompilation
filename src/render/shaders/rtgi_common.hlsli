@@ -46,8 +46,8 @@ cbuffer RtgiConstants : register(b0, space0)
     float4 viewProjRow1;    // world -> clip row 1
     float4 viewProjRow2;    // world -> clip row 2
     float4 viewProjRow3;    // world -> clip row 3
-    float4 camRight;        // xyz = current camera world right, w = oldFocalJitterX
-    float4 camUp;           // xyz = current camera world up, w = oldFocalJitterY
+    float4 camRight;        // xyz = current camera world right, w = jitterX
+    float4 camUp;           // xyz = current camera world up, w = jitterY
     float4 camForward;      // xyz = current camera world forward, w = velZScale
     float4 oldCamRight;     // xyz = previous camera world right, w = jitterX
     float4 oldCamUp;        // xyz = previous camera world up, w = jitterY

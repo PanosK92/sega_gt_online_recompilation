@@ -182,6 +182,12 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float3 clampedFallback = min(fallbackRefl, sceneLin);
         // Replace the sampled environment using the same material weight.
         float3 rtRadiance = hitLin * ssrWeight;
+        // The authored light cards are absent from the ray-tracing geometry.
+        // Retain those highlights when a ray finds a darker surface behind
+        // them. Use incident radiance so this also works on dark paint.
+        float3 incident = fallbackRefl / max(ssrWeight, 1e-4);
+        float highlight = smoothstep(0.35, 1.0, dot(incident, float3(0.2126, 0.7152, 0.0722)));
+        rtRadiance = lerp(rtRadiance, max(rtRadiance, clampedFallback), highlight);
         float3 finalLin = max(sceneLin + confidence * (rtRadiance - clampedFallback), 0.0);
         return float4(encodeSRGB(finalLin), color.a);
     }

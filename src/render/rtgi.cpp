@@ -1245,11 +1245,6 @@ struct RtgiSystem::Impl
         previous_x = params.view_proj_row0;
         previous_y = params.view_proj_row1;
         previous_w = params.view_proj_row3;
-        for (unsigned i = 0; i < 4; ++i)
-        {
-            previous_x[i] += params.old_cam_right[3] * previous_w[i];
-            previous_y[i] += params.old_cam_up[3] * previous_w[i];
-        }
         hash_needs_clear = false;
         history_valid = true;
         history_slot ^= 1u;

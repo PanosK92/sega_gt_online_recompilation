@@ -261,7 +261,9 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     }
 
     // phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion
-    float  center_open = center_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f;
+    // Distance is already averaged over rays and history. A binary test near
+    // the trace limit makes a single hit switch the whole cell to occluded.
+    float center_open = smoothstep(0.5f, 1.0f, center_dist / rt_gi_max_trace_dist);
     float3 local_d     = float3(dot(dir, basis_t), dot(dir, basis_b), max(dot(dir, probe.normal), 0.0f));
     float  len_ld      = length(local_d);
     local_d            = len_ld > 1e-4f ? (local_d / len_ld) : float3(0.0f, 0.0f, 1.0f);

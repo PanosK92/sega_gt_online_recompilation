@@ -1420,16 +1420,23 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 rp.view_proj_row1 = {vp[1], vp[5], vp[9],  vp[13]};
                 rp.view_proj_row2 = {vp[2], vp[6], vp[10], vp[14]};
                 rp.view_proj_row3 = {vp[3], vp[7], vp[11], vp[15]};
+                // Match the viewport and jitter used to reconstruct the world position.
+                // Both the reflection hit and next frame's reprojection use this matrix.
+                for (unsigned i = 0; i < 4; ++i)
+                {
+                    rp.view_proj_row0[i] += (vp_ndc_x + jx_ndc) * rp.view_proj_row3[i];
+                    rp.view_proj_row1[i] += (vp_ndc_y + jy_ndc) * rp.view_proj_row3[i];
+                }
             }
             const auto cr = axis(current_camera, 0), cu = axis(current_camera, 1), cf = axis(current_camera, 2);
             const auto pr = axis(prev_cam, 0), pu = axis(prev_cam, 1), pf = axis(prev_cam, 2);
             const float vel_z_scale = has_scene_velocity ? 1.f : std::abs(prev_cam.projection[11]);
             const bool cam_static = camera_continuous && !camera_moved;
-            rp.cam_right = {cr[0], cr[1], cr[2], old_jx_ndc};
-            rp.cam_up = {cu[0], cu[1], cu[2], old_jy_ndc};
+            rp.cam_right = {cr[0], cr[1], cr[2], jx_ndc};
+            rp.cam_up = {cu[0], cu[1], cu[2], jy_ndc};
             rp.cam_forward = {cf[0], cf[1], cf[2], vel_z_scale};
-            rp.old_cam_right = {pr[0], pr[1], pr[2], jx_ndc};
-            rp.old_cam_up = {pu[0], pu[1], pu[2], jy_ndc};
+            rp.old_cam_right = {pr[0], pr[1], pr[2], old_jx_ndc};
+            rp.old_cam_up = {pu[0], pu[1], pu[2], old_jy_ndc};
             rp.old_cam_forward = {pf[0], pf[1], pf[2], cam_static ? 1.f : 0.f};
             if (race_depth && frame_mirror_view.w > 0 && frame_mirror_view.h > 0)
             {

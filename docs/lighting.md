@@ -34,6 +34,14 @@ Its [license](../src/render/shaders/spartan/license.md) is also bundled as
   rays lack Spartan's full textured hit materials. Reflections retain the
   game's own shader and read the same world-space radiance cache.
 
+The camera projection used by reflection hits and probe history includes
+both the Xbox viewport offset and the current temporal jitter. Motion vectors
+exclude jitter, so reprojection adds the previous minus current jitter once.
+Sky visibility uses a smooth transition near the trace limit because the
+probe stores an average hit distance. It attenuates diffuse lighting only.
+The reflection pass preserves bright environment highlights when ray hits
+lack the corresponding light source.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions
@@ -56,6 +64,14 @@ The coloured metallic base remains in the paint shader. Only the clearcoat
 is replaced by scalar-weighted ray or screen reflections. Studio highlights
 and the environment share one Fresnel weight. The reflection pass uses a
 stable spatial sampling pattern because it has no temporal resolve.
+
+## Garage lighting check
+
+Compare the hood and bumper of the career hub CR-X (model 151, paint 2).
+The bumper uses a separate draw. A reflection texture alone should never
+turn a rough dielectric into metal. Parked cars use the captured room
+brightness without a lamp boost. The paint flake highlights should stay
+broader than the clearcoat highlights.
 
 ## Race lighting checks
 
