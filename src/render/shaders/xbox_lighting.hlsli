@@ -424,8 +424,9 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float rough = pbr.x;
     float metallic = pbr.y;
     float clearCoat = hasEnv ? pbr.z * lerp(0.65, 1.0, envMask) : pbr.z * envMask;
-    float coatRough = min(pbr.w, 0.075);
-    if (gHasHdOrm)
+    bool authoredPaint = (lightingOptions.x & 32768u) != 0u;
+    float coatRough = pbr.w;
+    if (gHasHdOrm && !authoredPaint)
     {
         rough = clamp(gHdOrm.g, 0.045, 0.96);
         metallic = saturate(gHdOrm.b);
@@ -441,7 +442,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         clearCoat = metalMask * 0.30;
         coatRough = 0.08;
     }
-    else if (hasTex && metallic > 0.01)
+    else if (!authoredPaint && hasTex && metallic > 0.01)
     {
         float texLuma = dot(texLin, float3(0.2126, 0.7152, 0.0722));
         float texMetalMask = smoothstep(0.025, 0.18, texLuma);
@@ -462,7 +463,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         rough = sqrt(sqrt(saturate(r2 * r2 + aaKernel)));
         if (clearCoat > 0.001)
         {
-            float crC = clamp(coatRough, 0.04, 0.7);
+            float crC = clamp(coatRough, 0.02, 0.7);
             float cr2 = crC * crC;
             coatRough = sqrt(sqrt(saturate(cr2 * cr2 + aaKernel)));
         }
@@ -569,7 +570,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float3 envLin = hasEnv ? envBaseLin * (1.0 + envHotBoost * envHot * envHot) : 0;
 
     // Split-sum environment DFG + Kulla-Conty multi-scattering energy compensation.
-    float baseFlakeRough = coatedPaint ? max(rough, lerp(0.18, 0.42, metallic)) : rough;
+    float baseFlakeRough = coatedPaint && !authoredPaint ? max(rough, lerp(0.18, 0.42, metallic)) : rough;
     float2 baseDfg = envBrdfAB(NoV, baseFlakeRough);
     float3 msComp = multiScatterEnergy(baseF0, baseDfg);
     float3 baseBrdf = (baseF0 * baseDfg.x + baseDfg.y) * msComp;
@@ -661,7 +662,7 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
             // Physically energy-conserving Lambert diffuse + multi-scattered GGX specular + dual-lobe clearcoat.
             // Xbox light.diffuse is premultiplied by 1/PI (unit white diffuse => 1.0 at NoL=1), so E = PI * lightDiff.
             float directSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? (isScenery ? 1.50 : 1.78) : (!isCourseStage && !positional && i == 0u ? 1.25 : 1.0);
-            float specSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? (coatedPaint ? 3.45 : 2.45) : (!isCourseStage && !positional && i == 0u ? (coatedPaint ? 2.10 : 1.45) : 1.0);
+            float specSunPunch = (isCourseStage && !isNightCourse && !positional && i == 0u) ? 2.45 : (!isCourseStage && !positional && i == 0u ? 1.45 : 1.0);
             directDiffuse += attenuation * lightDiffLin * (1.0 - diffMetal) * (1.0 - F) * coatTrans * NoL * directSunPunch;
             float3 lobe = microfacet(NoV, NoL, NoH, baseFlakeRough) * F * msComp * coatTrans;
             if (coatF > 0.0)
@@ -753,10 +754,8 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float3 prefilteredBase = 0;
     float3 prefilteredCoat = 0;
 #if defined(XBOX_STAGE_IBL_BOUND) && defined(XBOX_STAGE_ENV_CUBE_BOUND)
-    // Only sample stageEnvCube via eyeDirToWorldCube in fixed non-course rooms (Showroom/Garage).
-    // On race courses, active_stage_env_cube is oriented by Xbox's per-car texmat1, so rough/fallback
-    // IBL uses rotation-invariant live sky/horizon/ground hemisphere IBL (zero rotating artifacts).
-    if (useStageIbl && !isCourseStage && stageIblData.hasEnvCube > 0.5)
+    // Both rooms and courses now provide a world-space prefiltered environment.
+    if (useStageIbl && stageIblData.prefilterMaxMip > 0.0)
     {
         prefilteredBase = samplePrefilteredEnv(stageEnvCube, stageEnvSampler, stageIblData, R, baseFlakeRough);
         prefilteredCoat = clearCoat > 0.001 ? samplePrefilteredEnv(stageEnvCube, stageEnvSampler, stageIblData, R, coatRough) : prefilteredBase;
@@ -789,29 +788,19 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         float3 hiLin = decodeSRGBFast(hiCube);
         if (coatedPaint)
         {
-            float3 coatEnv = isCourseStage
-                ? lerp(envLin * courseEnvScale, max(envLin * courseEnvScale, prefilteredCoat * 1.25), 0.35)
-                : max(envLin * courseEnvScale, prefilteredCoat * 1.45);
-            float3 coatRefl = coatEnv * coatBrdf * coatSpecAo * (isCourseStage ? 1.85 : 2.45);
-            // Metallic-flake basecoat under clearcoat blends smoothly into prefilteredBase
-            // (rotation-invariant hemisphere IBL on courses, fixed room cubemap in showroom).
-            float3 baseEnv = lerp(envLin * courseEnvScale, prefilteredBase, smoothstep(0.08, 0.30, baseFlakeRough));
-            float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * envMask * specAo * (isCourseStage ? 1.20 : 1.50);
-            float3 hiRefl = hiLin * (coatBrdf + clearCoat * (isCourseStage ? 0.28 : 0.65)) * hiEnvScale * coatSpecAo;
-            envRefl = baseRefl + coatRefl + hiRefl;
-            // Include BOTH clearcoat Fresnel and glossy metallic basecoat reflection in DXR RT
-            // reflection replacement so cars reflect crisp 3D surroundings instead of blurry 2003 cubemaps.
-            float flakeRtShare = metallic * (1.0 - smoothstep(0.18, 0.52, baseFlakeRough)) * 0.70;
-            ssrFallbackRefl = coatRefl + hiRefl + baseRefl * flakeRtShare;
-            float3 coatRtW = (coatBrdf * 1.85 + clearCoat * 0.085) * coatSpecAo;
-            float3 flakeRtW = baseBrdf * coatTrans_v * flakeRtShare * specAo;
-            ssrWeightRgb = saturate(coatRtW + flakeRtW);
-            if (!isCourseStage)
-            {
-                float coatDiffKeep = 1.0 - saturate(coatBrdf) * 0.24;
-                ambientDiffuse *= coatDiffKeep;
-                directDiffuse *= coatDiffKeep;
-            }
+            // The room cube and highlight map describe the same studio lights.
+            // Apply the coat Fresnel once, keeping coloured flakes in the base lobe.
+            float3 coatEnv = isCourseStage ? envLin * courseEnvScale : envBaseLin;
+            float3 coatLight = max(lerp(coatEnv, prefilteredCoat, smoothstep(0.08, 0.30, coatRough)),
+                                   hiLin * hiEnvScale);
+            float3 baseEnv = lerp(coatEnv, prefilteredBase, smoothstep(0.08, 0.30, baseFlakeRough));
+            float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * envMask * specAo;
+            float coatWeight = coatBrdf * coatSpecAo;
+            float3 coatRefl = coatLight * coatWeight;
+            envRefl = baseRefl + coatRefl;
+            // The scalar reflection target cannot preserve the tint of the base lobe.
+            ssrFallbackRefl = coatRefl;
+            ssrWeightRgb = coatWeight.xxx;
         }
         else
         {
@@ -878,7 +867,9 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     bool isAsphalt = (lightingOptions.x & 1024u) != 0u;
     bool suppressScreenRefl = (lightingOptions.x & 8192u) != 0u;
     bool smoothSurface = isGlass || isWater;
-    bool polishedFloor = !smoothSurface && pbr.z > 0.05;
+    // Clear-coat strength is also present on plastics and painted signs.
+    bool polishedFloor = suppressScreenRefl;
+    bool foliage = (lightingOptions.x & 16384u) != 0u;
     float hdAo = gHasHdOrm ? saturate(gHdOrm.r) : 1.0;
     float rough = clamp(gHasHdOrm ? gHdOrm.g : pbr.x, 0.045, 0.96);
     float metallic = gHasHdOrm ? saturate(gHdOrm.b) : pbr.y;
@@ -913,7 +904,7 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     bool isGreenFoliage = texLin.g > texLin.r * 1.08 && texLin.g > texLin.b * 1.12;
     bool isVividRed = texLin.r > texLin.g * 1.65 && texSat > 0.45;
     bool isVividYellowLine = texLin.r > texLin.b * 2.85 && texLin.g > texLin.b * 2.05 && texSat > 0.62;
-    float horizRoad = (!smoothSurface && !polishedFloor && !suppressScreenRefl && !isGreenFoliage && !isVividRed && !isVividYellowLine)
+    float horizRoad = (!smoothSurface && !polishedFloor && !foliage && !isGreenFoliage && !isVividRed && !isVividYellowLine)
         ? (smoothstep(0.84, 0.96, dot(N_base, worldUp))
            * (1.0 - smoothstep(0.56, 0.76, texSat))
            * smoothstep(0.02, 0.07, texLumaLin)
@@ -1071,9 +1062,12 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
 #ifdef XBOX_STAGE_IBL_BOUND
     if (useStageIbl)
     {
-        // Use rotation-invariant live sky/horizon/ground hemisphere IBL for unlit track geometry
-        // (avoids sampling the car's texmat1-oriented cubemap on roads/walls where it would rotate).
-        envSky = evalStageHemisphereIbl(stageIblData, R);
+#ifdef XBOX_STAGE_ENV_CUBE_BOUND
+        if (stageIblData.prefilterMaxMip > 0.0)
+            envSky = samplePrefilteredEnv(stageEnvCube, stageEnvSampler, stageIblData, R, rough);
+        else
+#endif
+            envSky = evalStageHemisphereIbl(stageIblData, R);
     }
     else if (!hasStageIbl)
 #endif
@@ -1090,7 +1084,7 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     }
     else if (polishedFloor)
     {
-        envVis = saturate(pbr.z);
+        envVis = hdAo;
     }
     else
     {
@@ -1129,7 +1123,20 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     if (hasStageIbl)
         isCourseUnlit = stageIblIsCourse(stageIblData);
 #endif
-    if (!isNightStage && !smoothSurface && isCourseUnlit && sunActive > 0.05 && texLumaLin > 0.008)
+    // Cutout tree cards have arbitrary facing. Retain their authored diffuse
+    // shading and use two-sided sky irradiance instead of a one-sided sun lobe.
+    if (foliage)
+    {
+        specAdd = 0;
+        if (useStageIbl)
+        {
+#ifdef XBOX_STAGE_IBL_BOUND
+            float3 sky = (shN + evalStageIrradianceSH(stageIblData, -N)) * 0.5;
+            diffuseTerm = max(legacyDiff, albedo * sky * diffuseKeep * hdAo);
+#endif
+        }
+    }
+    else if (!isNightStage && !smoothSurface && isCourseUnlit && sunActive > 0.05 && texLumaLin > 0.008)
     {
         // Scene-referred physical PBR daylight/sunset lighting (~5:1 warm sun vs cool sky shadow):
         // - Compress 2003 over-bright baked wall albedos into realistic physical dielectric range

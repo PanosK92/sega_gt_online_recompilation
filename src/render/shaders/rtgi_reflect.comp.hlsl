@@ -1,8 +1,8 @@
-// Pass 5: DXR 1.1 Hardware Ray-Traced Specular Reflections (RTR) for car paint, glass,
+// DXR 1.1 Hardware Ray-Traced Specular Reflections (RTR) for car paint, glass,
 // chrome trim, wheels, and glossy showroom/garage floors.
 // Runs at full AO resolution with fast early-out on matte surfaces (~85% of pixels skipped).
 // Uses smooth per-pixel interpolated normals from ssrSurface (bound at t5) and the shared
-// DXR 1.1 TLAS + SHaRC multi-bounce radiance cache + hybrid screen-space HD radiance.
+// DXR 1.1 TLAS + Spartan multi-bounce radiance cache + hybrid screen-space HD radiance.
 #include "rtgi_common.hlsli"
 
 RaytracingAccelerationStructure gSceneTlas : register(t0, space0);
@@ -13,12 +13,6 @@ Texture2D<float4> gAoGeometry : register(t4, space0);
 Texture2D<float4> gSsrSurface : register(t5, space0); // Smooth octNormal.rg, ssrWeight.b, signedRoughness.a
 Texture2D<float4> gVelocity : register(t6, space0);
 Texture2D<float4> gPbrSpec : register(t7, space0);
-StructuredBuffer<RtReservoir> gReservoirPrev : register(t8, space0);
-Texture2D<float4> gHalfGiInput : register(t9, space0);
-
-RWStructuredBuffer<RtReservoir> gReservoirOut : register(u0, space0);
-RWStructuredBuffer<RtHashCell> gRadianceHash : register(u1, space0);
-RWTexture2D<float4> gHalfGiOut : register(u2, space0);
 RWTexture2D<float4> gRtReflOut : register(u3, space0);
 
 SamplerState gLinearClamp : register(s0, space0);
@@ -59,7 +53,7 @@ float3 rtgiSampleGgxHalf(float3 worldN, float roughness, float2 u)
     return rtgiSafeNormalize(t * (sinTheta * cos(phi)) + bt * (sinTheta * sin(phi)) + worldN * cosTheta, worldN);
 }
 
-float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoost, float camDist, uint currentFrame, float3 camPos)
+float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoost, float3 camPos)
 {
     float3 directIrr = 0.0;
 
@@ -127,8 +121,9 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
         }
     }
 
-    // 4. Multi-bounce indirect light from SHaRC cache + live sky fill.
-    float3 cachedIndirect = rtgiQueryRadianceCache(gRadianceHash, hitPos, hitN, camDist, currentFrame);
+    // 4. Multi-bounce indirect light from Spartan cache + live sky fill.
+    float confidence;
+    float3 cachedIndirect = radiance_cache_lookup_bounced_smooth(hitPos, hitN, confidence) * confidence;
     float skyFillWeight = (skyHorizon.w > 0.5) ? 0.20 : 0.58;
     float3 ambientSky = rtgiSampleSky(hitN) * skyFillWeight;
     float3 worldOut = albedo * ((directIrr * 1.35 + ambientSky) * RTGI_INV_PI + cachedIndirect * 1.10) + albedo * emissiveBoost * 1.25;
@@ -230,7 +225,8 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 R = reflect(-V, worldN);
     if (rawRough > 0.16)
     {
-        float2 u = rtgiQuasiRand2(px, frameFlags.x, 7u);
+        // This pass has only a spatial resolve. Keep its sampling pattern stable.
+        float2 u = rtgiQuasiRand2(px, 0u, 7u);
         float3 H = rtgiSampleGgxHalf(worldN, rawRough * 0.18, u);
         float3 ggxR = reflect(-V, H);
         if (dot(ggxR, worldN) > 0.02) R = rtgiSafeNormalize(ggxR, R);
@@ -277,7 +273,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         float3 albedo = saturate(packed.rgb * meta.albedoTint.rgb);
         float emissive = packed.a * 1.8 + meta.albedoTint.a;
 
-        float3 reflRad = rtgiShadeReflHit(hitPos, hitN, albedo, emissive, camDist, frameFlags.x, camPos);
+        float3 reflRad = rtgiShadeReflHit(hitPos, hitN, albedo, emissive, camPos);
         // Smooth range fade into live sky/horizon cubemap at max trace distance.
         float distFade = 1.0 - smoothstep(ray.TMax * 0.78, ray.TMax, hitT);
         gRtReflOut[px] = float4(reflRad, distFade);

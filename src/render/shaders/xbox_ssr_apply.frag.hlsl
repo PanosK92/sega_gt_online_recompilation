@@ -180,14 +180,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         }
         float3 sceneLin = decodeSRGB(max(color.rgb, 0.0));
         float3 clampedFallback = min(fallbackRefl, sceneLin);
-        float3 rtRadiance = hitLin * ssrWeight * (parked ? 1.35 : 1.25);
-        if (parked)
-        {
-            // Indoor showroom/garage TLAS walls lack high-energy studio softbox lights; preserve the
-            // bright studio cubemap highlights while layering crisp 3D RT reflections of the room & floor.
-            rtRadiance = max(rtRadiance, clampedFallback * 0.90);
-            confidence *= 0.90;
-        }
+        // Replace the sampled environment using the same material weight.
+        float3 rtRadiance = hitLin * ssrWeight;
         float3 finalLin = max(sceneLin + confidence * (rtRadiance - clampedFallback), 0.0);
         return float4(encodeSRGB(finalLin), color.a);
     }

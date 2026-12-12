@@ -551,13 +551,9 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
 
     // Build linear FP16 HDR mip 0 source cubemap + 6-mip GGX prefiltered specular cubemap.
     const bool is_course = stage_lighting.from_course_table;
-    const float sun_s1 = std::sqrt((std::max)(stage_lighting.sun_strength, 0.0f));
-    const float env_scale = is_course
-        ? (stage_lighting.is_night ? 0.52f : (0.68f + 0.32f * sun_s1 * std::sqrt(sun_s1)))
-        : 1.02f;
-    const float env_hot = is_course
-        ? (stage_lighting.is_night ? 0.28f : (0.35f + 0.45f * stage_lighting.sun_strength))
-        : 1.75f;
+    // On track the Xbox cube uses each car's texture matrix. Only the
+    // world-space dome reconstructed from live sky samples is stable for all meshes.
+    const bool room_cube = has_env_cube && !is_course;
     {
         SDL_GPUStorageTextureReadWriteBinding src_faces[6]{};
         for (Uint32 f = 0; f < 6u; ++f)
@@ -569,13 +565,13 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
             throw std::runtime_error(SDL_GetError());
         }
         SDL_BindGPUComputePipeline(pass, ibl_prefilter_pipeline);
-        const SDL_GPUTextureSamplerBinding src_in{has_env_cube ? active_stage_env_cube : dummy_ibl_cube, stage_env_sampler};
+        const SDL_GPUTextureSamplerBinding src_in{room_cube ? active_stage_env_cube : dummy_ibl_cube, stage_env_sampler};
         SDL_BindGPUComputeSamplers(pass, 0, &src_in, 1);
         SDL_BindGPUComputeStorageBuffers(pass, 0, &stage_ibl_buffer, 1);
         const std::array<float, 4> pf_params[]{
-            {float(prefilter_cube_size), 0.0f, 0.0f, has_env_cube ? 1.0f : 0.0f},
-            {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2], env_hot},
-            {env_scale, stage_lighting.is_night ? 1.0f : 0.0f, stage_lighting.sun_strength, 0.0f}};
+            {float(prefilter_cube_size), 0.0f, 0.0f, room_cube ? 1.0f : 0.0f},
+            {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2], 1.75f},
+            {1.02f, stage_lighting.is_night ? 1.0f : 0.0f, stage_lighting.sun_strength, 0.0f}};
         SDL_PushGPUComputeUniformData(cmd, 0, pf_params, sizeof(pf_params));
         const Uint32 groups = (prefilter_cube_size + 7u) / 8u;
         SDL_DispatchGPUCompute(pass, groups, groups, 6u);
@@ -600,8 +596,8 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
         SDL_BindGPUComputeStorageBuffers(pass, 0, &stage_ibl_buffer, 1);
         const std::array<float, 4> pf_params[]{
             {float(mip_size), rough, 1.0f, 1.0f},
-            {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2], env_hot},
-            {env_scale, stage_lighting.is_night ? 1.0f : 0.0f, stage_lighting.sun_strength, 0.0f}};
+            {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2], 1.75f},
+            {1.02f, stage_lighting.is_night ? 1.0f : 0.0f, stage_lighting.sun_strength, 0.0f}};
         SDL_PushGPUComputeUniformData(cmd, 0, pf_params, sizeof(pf_params));
         const Uint32 groups = (mip_size + 7u) / 8u;
         SDL_DispatchGPUCompute(pass, groups, groups, 6u);
@@ -700,6 +696,7 @@ void XboxGraphics::sample_scene_camera(Cpu& cpu, bool race)
         active_stage_env_cube = nullptr;
         stage_ibl_last_scene = stage_lighting.scene_id;
         stage_ibl_last_course = stage_lighting.course_id;
+        prefiltered_env_ready = false;
         stage_ibl_reset_pending = true;
         stage_ibl_cube_seeded = false;
         stage_ibl_last_update_ns = 0;

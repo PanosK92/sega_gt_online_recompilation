@@ -1215,18 +1215,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
 
             float linLum = dot(linColor, float3(0.2126, 0.7152, 0.0722));
             float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
-            // Shadowed regions (cast sun shadows, pit overhangs, shaded car flanks) reveal rich
-            // multi-bounce colored indirect GI from sunlit asphalt, curbs, grass, and painted cars.
-            float shadowBoost = 1.0;
-            if (rtgiActive)
-            {
-                float castShad = hasShadow ? saturate(1.0 - dot(diffShadow, float3(0.333, 0.333, 0.334))) : 0.0;
-                float skyOcc = hasRtSkyVis ? saturate(1.0 - rtSkyVisVal) : 0.0;
-                shadowBoost = lerp(1.0, 2.45, max(castShad, skyOcc * 0.90));
-            }
-            // RTGI outputs incident irradiance E_inc (W/m^2); Lambertian reflected exitance is (albedo / PI) * E_inc.
-            float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * aoParams.y * diffuseShare * shoulder * shadowBoost);
+            // Spartan already integrates the cosine hemisphere as E / pi.
+            float3 diffuseBounce = estAlbedo * indirectIrr * (aoParams.y * diffuseShare * shoulder);
             linColor = max(linColor + max(diffuseBounce, 0.0), linColor);
         }
     }
@@ -1502,8 +1492,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
 
             float linLum = dot(finalLin, float3(0.2126, 0.7152, 0.0722));
             float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.32 : 0.42));
-            float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-            float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * ssgiParams.x * diffuseShare * shoulder);
+            float3 diffuseBounce = estAlbedo * indirectIrr * (ssgiParams.x * diffuseShare * shoulder);
             finalLin = max(finalLin + max(diffuseBounce, 0), finalLin);
     }
 

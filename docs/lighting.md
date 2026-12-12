@@ -1,0 +1,58 @@
+# Lighting and Spartan RTGI
+
+Choose **Graphics > Spartan RTGI** on Windows with Direct3D 12 and DXR 1.1.
+The existing `graphics.path_traced_gi` setting controls it. PBR and IBL are
+separate options. Keep PBR on for the specular and surface buffers used by
+ray-traced reflections. Screen Space Lighting and SSR remain alternative
+settings. If DXR initialization fails, the renderer uses the screen-space
+diffuse pass. The original graphics toggle bypasses the enhancements.
+
+## Diffuse transport
+
+The shader source is adapted from Spartan Engine revision
+`0893b07ae7cb8cfd59c79a7427fcaa6ac87a4c8e` in
+[`src/render/shaders/spartan`](../src/render/shaders/spartan/).
+Its [license](../src/render/shaders/spartan/license.md) is also bundled as
+`licenses/spartan/rtgi.md`.
+
+- `rtgi.cpp` places probes on 16-pixel tiles with 8-pixel subdivisions at
+  discontinuities. Each probe traces 64 rays in races and 128 in parked views.
+  Reprojection reads the previous unblurred atlas and previous probe records.
+- Three spatial passes filter radiance before conversion to nine spherical
+  harmonic coefficients. Integration combines nearby probes, cache and sky
+  fallback, and short-range visibility. Full-resolution here means the game's
+  AO buffer, capped at 2x the guest dimensions.
+- Irradiance and sky visibility share reprojection and rejection tests.
+  Point-loaded FP16 history alpha packs the sample age and visibility before
+  the three spatial passes. The three edge-aware filters
+  use strides 1, 2 and 4. The final alpha is 1 plus filtered sky visibility,
+  with zero reserved for invalid pixels. The RGB result already includes the
+  Lambertian division by pi. All three composite paths use unit RTGI gain.
+- `bindings.hlsli` converts Xbox AO depth, view normals, motion and jitter.
+  `surface.hlsli` uses the game's world-space acceleration structures,
+  per-triangle material averages, stage sky, lights and headlights. Secondary
+  rays lack Spartan's full textured hit materials. Reflections retain the
+  game's own shader and read the same world-space radiance cache.
+
+## Material routing
+
+A Buffalo Hill title replay showed 416 opaque textured scenery submissions
+using white emission with zero diffuse, ambient and specular material RGB.
+That Xbox convention displays baked color. The enhanced path keeps texture
+mixing and alpha, relights the surface, and removes its false emission from
+ray hits. In the follow-up frame, 394 used generic scenery shading and 22
+used the asphalt variant. Cutout foliage keeps its diffuse texture with a
+two-sided sky response. Blended effects, sky, HUD, projected draws and
+mirror passes retain their specialized paths.
+
+The live and interpolated draw tables carry the same flags. Paint uses its
+resolved finish before geometric specular antialiasing. Clear coat alone
+does not identify a showroom floor. Rooms use their fixed environment cube.
+Course specular IBL uses the world-space sky dome filtered by roughness,
+leaving per-car texture transforms local to the reflection draws.
+
+
+The coloured metallic base remains in the paint shader. Only the clearcoat
+is replaced by scalar-weighted ray or screen reflections. Studio highlights
+and the environment share one Fresnel weight. The reflection pass uses a
+stable spatial sampling pattern because it has no temporal resolve.

@@ -176,9 +176,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         // letting bounce light cleanly warm and lift shadowed undersides, walls, and curbs.
         float linLum = dot(groundedLin, float3(0.2126, 0.7152, 0.0722));
         float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
-        float shadowBoost = rtgiActive ? lerp(1.0, 2.45, saturate(1.0 - rtSkyVisVal) * 0.90) : 1.0;
-        float brdfScale = rtgiActive ? 0.31830988618 : 1.0;
-        float3 diffuseBounce = estAlbedo * indirectIrr * (brdfScale * grid.w * diffuseShare * shoulder * shadowBoost);
+        float3 diffuseBounce = estAlbedo * indirectIrr * (grid.w * diffuseShare * shoulder);
         finalLin = max(groundedLin + max(diffuseBounce, 0), groundedLin);
     }
     color.rgb = encodeSRGBFastHdr(max(finalLin, 0));

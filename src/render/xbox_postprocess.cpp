@@ -763,7 +763,8 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         }
     }
     const bool rtgi_active = raw_indirect && use_rtgi && rtgi && rtgi->supported();
-    const bool indirect = rtgi_active || (use_ssgi && raw_indirect);
+    // The launcher disables SSGI when RTGI is selected. Use it on devices without DXR.
+    const bool indirect = raw_indirect;
 
     const bool pbr_refl_targets_ready = use_pbr && depth_image != scene_depths.end() &&
         pbr_spec_target && pbr_spec_source == source && pbr_spec_depth == depth_image->second.texture &&
@@ -1539,7 +1540,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                                        rp,
                                        dyn_mesh);
             rtgi_refl_output = rtgi->reflection_output();
-            mark_pass("03b_rtgi_path_trace");
+            mark_pass("03b_rtgi_probes");
         }
         if (ao && !cortao_output && (filter == &contact_apply || filter == &ao_apply))
         {
@@ -2148,7 +2149,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                     {r_axis[1], u_axis[1], f_axis[1], sun_share},
                     sun,
                     mirror_rect,
-                    {(fuse_ao_ssgi && gi_ready) ? (rtgi_output ? (parked ? 1.85f : 3.85f) : 1.20f) : 0.f, rtgi_output ? 1.f : 0.f, 0.f, 0.f}};
+                    {(fuse_ao_ssgi && gi_ready) ? (rtgi_output ? 1.0f : 1.20f) : 0.f, rtgi_output ? 1.f : 0.f, 0.f, 0.f}};
                 SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
             }
             else
@@ -2158,7 +2159,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 const std::array<float, 4> constants[]{
                     depth_image->second.projection,
                     focal,
-                    {float(ao_w), float(ao_h), float(w) / float(ao_w), gi_ready ? (rtgi_output ? (parked ? 1.85f : 3.85f) : 1.20f) : 0.f},
+                    {float(ao_w), float(ao_h), float(w) / float(ao_w), gi_ready ? (rtgi_output ? 1.0f : 1.20f) : 0.f},
                     {r_axis[1], u_axis[1], f_axis[1], sun_share},
                     sun,
                     mirror_rect};
@@ -2304,7 +2305,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 frame_shadows.point_atten,
                 frame_shadows.point_proj,
                 {fuse_contact_ao ? ao_intensity : 0.f,
-                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? (parked ? 1.85f : 3.85f) : 1.20f) : 0.f,
+                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? 1.0f : 1.20f) : 0.f,
                  ao_bent_normals ? 1.f : 0.f, ao_sun_share},
                 {r_axis[1], u_axis[1], f_axis[1], ao_sun_share},
                 {ao_sun[0] * sx, ao_sun[1] * sy, ao_sun[2] * sz, rtgi_output ? 1.f : 0.f}};

@@ -67,6 +67,7 @@ files += [
     ("assets/cortao-bent-normal-lut.bin", root / "third_party/cortao/bent_normal_lut_16_rays.bin"),
     ("licenses/cortao/LICENSE", root / "third_party/cortao/LICENSE"),
     ("licenses/spartan/LICENSE.md", root / "third_party/spartan/LICENSE.md"),
+    ("licenses/spartan/rtgi.md", root / "src/render/shaders/spartan/license.md"),
 ]
 files += [
     ("licenses/bend/" + p.name, p)

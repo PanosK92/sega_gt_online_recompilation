@@ -3,6 +3,19 @@
 
 namespace sgt::host
 {
+// Many course meshes bypass Xbox lighting with a white emissive texture
+// multiplier. This is baked surface color, not a light source.
+inline bool baked_course_texture(const float* material)
+{
+    for (unsigned channel = 0; channel < 3; ++channel)
+    {
+        if (material[channel] != 0.f || material[4 + channel] != 0.f ||
+            material[8 + channel] != 0.f || material[12 + channel] != 1.f)
+            return false;
+    }
+    return true;
+}
+
 struct InferredMaterial
 {
     PbrMaterial material;

@@ -1,5 +1,3 @@
-// Shared structures, math, RNG, Spatial Hash Radiance Cache (SHaRC), and ReSTIR GI
-// reservoir utilities for Sega GT Online Hybrid Path-Traced Global Illumination.
 #ifndef SGT_RTGI_COMMON_HLSLI
 #define SGT_RTGI_COMMON_HLSLI
 
@@ -8,10 +6,6 @@
 static const float RTGI_PI = 3.14159265359;
 static const float RTGI_INV_PI = 0.31830988618;
 static const float RTGI_TWO_PI = 6.28318530718;
-static const uint RTGI_HASH_CAPACITY = 65536u;
-static const uint RTGI_HASH_MASK = 65535u;
-static const float RTGI_HASH_SCALE = 1024.0; // Fixed-point scale for atomic radiance accumulation.
-
 struct RtTriangleAttr
 {
     float3 normal;       // Local-space (dynamic) or world-space (static track) unit geometric normal
@@ -24,30 +18,6 @@ struct RtInstanceMeta
     uint flags;          // bit 0: world-space static track, bit 1: car, bit 2: player car, bit 3: emissive
     float2 pad0;
     float4 albedoTint;   // rgb = linear tint multiplier, a = extra emissive boost
-};
-
-// ReSTIR GI Reservoir (48 bytes per half-res pixel).
-struct RtReservoir
-{
-    float3 hitPos;       // World-space bounce hit point (or sky direction * 1000 if miss)
-    float wSum;          // Running RIS weight sum / finalized unbiased weight W
-    float3 hitNormal;    // World-space normal at hit point (0 if sky miss)
-    float M;             // Effective sample count (capped for responsiveness)
-    float3 radiance;     // Linear outgoing radiance arriving from hit point
-    float skyVis;        // Filtered world-space sky visibility [0..1]
-};
-
-// World-space Spatial Hash Radiance Cache cell (32 bytes).
-struct RtHashCell
-{
-    uint keyHi;          // Spatial key hash (0 = empty)
-    uint rAccum;         // Fixed-point linear R * RTGI_HASH_SCALE
-    uint gAccum;         // Fixed-point linear G * RTGI_HASH_SCALE
-    uint bAccum;         // Fixed-point linear B * RTGI_HASH_SCALE
-    uint sampleCount;    // Accumulated sample count (capped)
-    uint lastFrame;      // Frame index of most recent write
-    uint pad0;
-    uint pad1;
 };
 
 struct RtLocalLight
@@ -82,8 +52,8 @@ cbuffer RtgiConstants : register(b0, space0)
     float4 oldCamRight;     // xyz = previous camera world right, w = jitterX
     float4 oldCamUp;        // xyz = previous camera world up, w = jitterY
     float4 oldCamForward;   // xyz = previous camera world forward, w = cameraStatic (0/1)
-    float4 sizes;           // x = fullW, y = fullH, z = halfW, w = halfH
-    float4 invSizes;        // x = 1/fullW, y = 1/fullH, z = 1/halfW, w = 1/halfH
+    float4 sizes;           // x = fullW, y = fullH, zw reserved
+    float4 invSizes;        // x = 1/fullW, y = 1/fullH, zw reserved
     float4 mirrorRect;      // normalized UV rect (x0, y0, x1, y1) of rear-view mirror
     float4 sunDirStrength;  // xyz = world dir TOWARD sun, w = sunStrength (0..1)
     float4 sunColorShadow;  // xyz = linear sun radiance, w = directShare
@@ -94,6 +64,7 @@ cbuffer RtgiConstants : register(b0, space0)
     uint4 frameFlags;       // x = frameIndex, y = historyValid, z = pbrSpecValid, w = localLightCount | (headlightCount << 8)
     RtLocalLight localLights[4];
     RtHeadlight headlights[6];
+    float4 previousClipX, previousClipY, previousClipW;
 };
 
 float3 rtgiSafeNormalize(float3 v, float3 fallback)
@@ -116,25 +87,6 @@ float4 rtgiUnpackRgba8(uint p)
         float((p >> 24u) & 255u) * (1.0 / 255.0));
 }
 
-// Fast PCG hash RNG for per-pixel stochastic path tracing & ReSTIR resampling.
-uint rtgiPcg(uint v)
-{
-    uint state = v * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-uint rtgiSeed(uint2 pixel, uint frame, uint salt)
-{
-    return rtgiPcg(pixel.x + rtgiPcg(pixel.y + rtgiPcg(frame * 17u + salt * 131u)));
-}
-
-float rtgiRand(inout uint state)
-{
-    state = rtgiPcg(state);
-    return float(state & 0x00FFFFFFu) * (1.0 / 16777216.0);
-}
-
 // Quasi-random R2 + IGN sequence for low-discrepancy hemisphere sampling.
 float2 rtgiQuasiRand2(uint2 pixel, uint frame, uint sampleIdx)
 {
@@ -152,20 +104,6 @@ void rtgiBuildBasis(float3 n, out float3 t, out float3 bt)
     float b = n.x * n.y * a;
     t = float3(1.0 + signZ * n.x * n.x * a, signZ * b, -signZ * n.x);
     bt = float3(b, signZ + n.y * n.y * a, -n.y);
-}
-
-// Cosine-weighted hemisphere sample around world normal n. PDF = cos(theta) / PI.
-float3 rtgiSampleCosineHemisphere(float3 n, float2 u, out float pdf)
-{
-    float r = sqrt(saturate(u.x));
-    float phi = RTGI_TWO_PI * u.y;
-    float x = r * cos(phi);
-    float y = r * sin(phi);
-    float z = sqrt(max(0.0, 1.0 - u.x));
-    float3 t, bt;
-    rtgiBuildBasis(n, t, bt);
-    pdf = max(z * RTGI_INV_PI, 1e-4);
-    return rtgiSafeNormalize(t * x + bt * y + n * z, n);
 }
 
 // Reconstruct positive-Z view position from full-res pixel coordinate and ao_geometry.w.
@@ -193,11 +131,6 @@ float3 rtgiWorldNormalFromOld(float3 oldViewNormal)
     return rtgiSafeNormalize(oldCamRight.xyz * oldViewNormal.x + oldCamUp.xyz * oldViewNormal.y + oldCamForward.xyz * oldViewNormal.z, float3(0, 1, 0));
 }
 
-float3 rtgiWorldNormalFromCurr(float3 viewNormal)
-{
-    return rtgiSafeNormalize(camRight.xyz * viewNormal.x + camUp.xyz * viewNormal.y + camForward.xyz * viewNormal.z, float3(0, 1, 0));
-}
-
 // Evaluate live sky hemisphere radiance from XboxStageLighting / StageIbl.
 float3 rtgiSampleSky(float3 worldDir)
 {
@@ -214,126 +147,13 @@ float3 rtgiSampleSky(float3 worldDir)
     return max(sky, 0.0);
 }
 
-// Spatial Hash Radiance Cache (SHaRC) key calculation: adaptive voxel size based on distance.
-uint2 rtgiSpatialHashKeys(float3 worldPos, float3 worldNormal, float camDist)
+
+float3 get_camera_position()
 {
-    float cellSize = clamp(0.45 + camDist * 0.035, 0.45, 4.0);
-    int3 cell = int3(floor(worldPos / cellSize));
-    int3 nq = int3(round(worldNormal * 2.0));
-    uint h1 = uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ uint(cell.z) * 83492791u;
-    h1 ^= (uint(nq.x + 3) << 1u) ^ (uint(nq.y + 3) << 5u) ^ (uint(nq.z + 3) << 9u);
-    uint slot = rtgiPcg(h1) & RTGI_HASH_MASK;
-    uint keyHi = rtgiPcg(h1 ^ 0x9E3779B9u) | 1u;
-    return uint2(slot, keyHi);
+    return float3(invViewRow0.w, invViewRow1.w, invViewRow2.w);
 }
 
-float3 rtgiQueryRadianceCache(RWStructuredBuffer<RtHashCell> cache, float3 worldPos, float3 worldNormal, float camDist, uint currentFrame)
-{
-    uint2 keys = rtgiSpatialHashKeys(worldPos, worldNormal, camDist);
-    uint slot = keys.x;
-    uint keyHi = keys.y;
-    [unroll] for (uint probe = 0u; probe < 4u; ++probe)
-    {
-        uint idx = (slot + probe) & RTGI_HASH_MASK;
-        RtHashCell c = cache[idx];
-        if (c.keyHi == keyHi && c.sampleCount > 0u)
-        {
-            uint age = currentFrame - c.lastFrame;
-            if (age <= 24u)
-            {
-                float inv = 1.0 / (float(c.sampleCount) * RTGI_HASH_SCALE);
-                return float3(float(c.rAccum), float(c.gAccum), float(c.bAccum)) * inv;
-            }
-            return 0.0;
-        }
-        if (c.keyHi == 0u) return 0.0;
-    }
-    return 0.0;
-}
-
-void rtgiUpdateRadianceCache(RWStructuredBuffer<RtHashCell> cache, float3 worldPos, float3 worldNormal, float camDist, float3 radiance, uint currentFrame)
-{
-    // Clamp extreme specular/emissive spikes before storing in multi-bounce cache.
-    float peak = max(radiance.r, max(radiance.g, radiance.b));
-    if (peak > 4.0) radiance *= 4.0 / peak;
-    radiance = max(radiance, 0.0);
-
-    uint2 keys = rtgiSpatialHashKeys(worldPos, worldNormal, camDist);
-    uint slot = keys.x;
-    uint keyHi = keys.y;
-
-    uint qR = uint(round(radiance.r * RTGI_HASH_SCALE));
-    uint qG = uint(round(radiance.g * RTGI_HASH_SCALE));
-    uint qB = uint(round(radiance.b * RTGI_HASH_SCALE));
-
-    [unroll] for (uint probe = 0u; probe < 4u; ++probe)
-    {
-        uint idx = (slot + probe) & RTGI_HASH_MASK;
-        uint existing = cache[idx].keyHi;
-        if (existing == keyHi)
-        {
-            uint count = cache[idx].sampleCount;
-            uint age = currentFrame - cache[idx].lastFrame;
-            if (age > 16u || count >= 64u)
-            {
-                // Atomically halve running totals to keep exponential moving average responsive without data races.
-                uint orig = 0u;
-                InterlockedCompareExchange(cache[idx].sampleCount, count, max(count >> 1u, 1u), orig);
-                if (orig == count)
-                {
-                    uint curR = cache[idx].rAccum;
-                    uint curG = cache[idx].gAccum;
-                    uint curB = cache[idx].bAccum;
-                    InterlockedAdd(cache[idx].rAccum, 0u - (curR >> 1u));
-                    InterlockedAdd(cache[idx].gAccum, 0u - (curG >> 1u));
-                    InterlockedAdd(cache[idx].bAccum, 0u - (curB >> 1u));
-                }
-            }
-            InterlockedAdd(cache[idx].rAccum, qR);
-            InterlockedAdd(cache[idx].gAccum, qG);
-            InterlockedAdd(cache[idx].bAccum, qB);
-            InterlockedAdd(cache[idx].sampleCount, 1u);
-            cache[idx].lastFrame = currentFrame;
-            return;
-        }
-        if (existing == 0u || (currentFrame - cache[idx].lastFrame) > 20u)
-        {
-            uint prevKey = 0u;
-            InterlockedCompareExchange(cache[idx].keyHi, existing, keyHi, prevKey);
-            if (prevKey == existing)
-            {
-                cache[idx].rAccum = qR;
-                cache[idx].gAccum = qG;
-                cache[idx].bAccum = qB;
-                cache[idx].sampleCount = 1u;
-                cache[idx].lastFrame = currentFrame;
-                return;
-            }
-        }
-    }
-}
-
-// Target PDF p_hat for ReSTIR GI: cosine-weighted luminance of incoming bounce radiance.
-float rtgiTargetPdf(float3 radiance, float3 shadingNormal, float3 sampleDir)
-{
-    float NoL = saturate(dot(shadingNormal, sampleDir));
-    return max(rtgiLuma(radiance) * NoL, 1e-4);
-}
-
-// Surface-area Jacobian determinant from neighbor pixel q to current pixel p for ReSTIR GI reuse.
-float rtgiJacobian(float3 hitPos, float3 hitNormal, float3 currPos, float3 prevPos)
-{
-    float3 vCurr = currPos - hitPos;
-    float3 vPrev = prevPos - hitPos;
-    float d2Curr = max(dot(vCurr, vCurr), 1e-4);
-    float d2Prev = max(dot(vPrev, vPrev), 1e-4);
-    float3 dirCurr = vCurr * rsqrt(d2Curr);
-    float3 dirPrev = vPrev * rsqrt(d2Prev);
-    float cosCurr = abs(dot(hitNormal, dirCurr));
-    float cosPrev = abs(dot(hitNormal, dirPrev));
-    if (cosCurr < 0.05 || cosPrev < 0.05) return 0.0;
-    float j = (cosCurr * d2Prev) / max(cosPrev * d2Curr, 1e-4);
-    return clamp(j, 0.1, 4.0);
-}
-
-#endif // SGT_RTGI_COMMON_HLSLI
+static const float FLT_MAX_16U = 65504.0f;
+#define luminance rtgiLuma
+#include "spartan/common_radiance_cache.hlsl"
+#endif

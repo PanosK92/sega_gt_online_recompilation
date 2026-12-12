@@ -1,0 +1,350 @@
+/*
+Copyright(c) 2015-2026 Panos Karabelas
+Licensed under the Spartan Engine License. See license.md in the repository root.
+https://github.com/PanosK92/SpartanEngine/blob/master/license.md
+Commercial use requires written permission and negotiated payment terms.
+*/
+#include "bindings.hlsli"
+
+// tex                 = rt_gi_raw (current frame integrated indirect irradiance)
+// tex2                = rt_gi_history_prev (previous frame temporally accumulated irradiance, a = encoded age and visibility)
+// tex_uav             = rt_gi_history_curr
+
+static const float k_max_history_frames = 64.0f;
+
+float2 rt_gi_velocity_uv(uint2 pixel)
+{
+    float2 velocity_ndc = get_velocity_uv(pixel);
+    return (jitter_delta - velocity_ndc) * float2(0.5f, -0.5f);
+}
+
+// previous frame uv and ndc depth for world-static geometry (camera motion only, exact without jitter bias)
+float3 rt_gi_camera_previous(float3 pos)
+{
+    float4 clip = previous_clip(pos);
+    if (clip.w <= 1e-4f)
+        return float3(-1.0f, -1.0f, 0.0f);
+    float3 ndc = clip.xyz / clip.w;
+    return float3(ndc.xy * float2(0.5f, -0.5f) + 0.5f, ndc.z);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 thread_id : SV_DispatchThreadID)
+{
+    float2 resolution;
+    tex_uav.GetDimensions(resolution.x, resolution.y);
+    uint2 active_res = uint2(resolution);
+    if (any(thread_id.xy >= active_res))
+        return;
+
+    float depth = read_depth(thread_id.xy);
+    if (depth <= 0.0f)
+    {
+        tex_uav[thread_id.xy] = 0.0f;
+        return;
+    }
+
+    bool history_valid = frameFlags.y != 0u;
+
+    float4 current_raw = tex[thread_id.xy];
+
+    float2 uv            = (float2(thread_id.xy) + 0.5f) / resolution;
+    float2 screen_uv     = uv;
+    float3 pos           = get_position(depth, screen_uv);
+    float  cam_dist      = length(pos - get_camera_position());
+    float3 guide_n = read_normal(thread_id.xy);
+    float3 view_dir      = normalize(get_camera_position() - pos);
+    if (dot(guide_n, view_dir) < 0.0f)
+    {
+        guide_n = -guide_n;
+    }
+    float n_dot_v = saturate(dot(guide_n, view_dir));
+
+    // deterministic 8-tap geometry-guided 3x3 spatial gather (no odd/even frame oscillation):
+    // yields ~36 effective stratified visibility rays per pixel on frame 1 so moving shadows can clear fast without boiling
+    float3 smooth_sum = current_raw.rgb;
+    float visibility_sum = current_raw.a;
+    float  smooth_w   = 1.0f;
+    float3 m1         = current_raw.rgb;
+    float3 m2         = current_raw.rgb * current_raw.rgb;
+    float  stat_count = 1.0f;
+
+    float plane_tol     = max(0.02f, cam_dist * 0.012f);
+    float inv_plane_tol = rcp(plane_tol);
+
+    static const int2 k_gather_8[8] =
+    {
+        int2( 0, -1), int2(-1,  0), int2( 1,  0), int2( 0,  1),
+        int2(-2, -2), int2( 2, -2), int2(-2,  2), int2( 2,  2)
+    };
+
+    [unroll]
+    for (uint ti = 0u; ti < 8u; ti++)
+    {
+        int2  np = clamp(int2(thread_id.xy) + k_gather_8[ti], int2(0, 0), int2(active_res) - 1);
+        float nd = read_depth(np);
+        if (nd <= 0.0f)
+            continue;
+
+        float3 nn = read_normal(uint2(np));
+        if (dot(nn, view_dir) < 0.0f)
+        {
+            nn = -nn;
+        }
+        float ndot = dot(guide_n, nn);
+        if (ndot <= 0.78f)
+            continue;
+
+        float2 nuv       = (float2(np) + 0.5f) / resolution;
+        float3 npos      = get_position(nd, nuv);
+        float  plane_err = max(abs(dot(npos - pos, guide_n)), abs(dot(npos - pos, nn)));
+        float  w_plane   = exp2(-plane_err * inv_plane_tol);
+        float  n2        = ndot * ndot;
+        float  n4        = n2 * n2;
+        float  w_normal  = n4 * n4 * n2;
+        float  w_spatial = (ti < 4u) ? 0.90f : 0.65f;
+        float  w         = w_plane * w_normal * w_spatial;
+
+        if (w > 0.04f)
+        {
+            float4 tap = tex[uint2(np)];
+            visibility_sum += tap.a * w;
+            float3 c = tap.rgb;
+            smooth_sum += c * w;
+            smooth_w   += w;
+            m1         += c;
+            m2         += c * c;
+            stat_count += 1.0f;
+        }
+    }
+
+    float3 cur_smoothed = smooth_sum / max(smooth_w, 1e-4f);
+    float3 mean         = m1 / max(stat_count, 1.0f);
+    float3 variance     = max(m2 / max(stat_count, 1.0f) - mean * mean, 0.0f);
+    float3 sigma        = sqrt(variance);
+
+    // hybrid static-matrix + dynamic-velocity reprojection (exact for world-static geometry, tracks moving objects)
+    float3 prev_cam        = rt_gi_camera_previous(pos);
+    float2 vel_matrix      = prev_cam.xy - screen_uv;
+    float2 vel_buffer      = rt_gi_velocity_uv(thread_id.xy);
+    float  vel_disagree_px = length((vel_buffer - vel_matrix) * float2(active_res));
+    float  dyn_blend       = smoothstep(0.6f, 1.8f, vel_disagree_px);
+    float2 velocity        = lerp(vel_matrix, vel_buffer, dyn_blend);
+    float2 prev_screen_uv  = screen_uv + velocity;
+    float2 jitter_delta_uv = (jitter_delta) * float2(0.5f, -0.5f);
+    float  vel_px          = length((velocity - jitter_delta_uv) * float2(active_res));
+
+    // 2x2 bilinear bilateral history fetch
+    float3 hist_color = 0.0f;
+    float2 hist_stats = 0.0f;
+    float  hist_wsum  = 0.0f;
+
+    float  uv_margin       = vel_px < 0.25f ? 0.005f : 0.0f;
+    bool   in_prev_bounds  = all(prev_screen_uv >= -uv_margin) && all(prev_screen_uv <= 1.0f + uv_margin);
+    float2 clamped_prev_uv = saturate(prev_screen_uv);
+
+    // stationary exact-pixel lock prevents sub-pixel TAA jitter bilinear swimming across frames
+    bool stationary_lock = history_valid && vel_px < 0.15f && dyn_blend < 0.05f;
+    if (stationary_lock)
+    {
+        float pd = previous_depth(thread_id.xy);
+        float4 hs = tex2.Load(int3(thread_id.xy, 0));
+        if (pd > 0.0f && !any(isnan(hs)) && !any(isinf(hs)) && hs.a > 0.0f)
+        {
+            float pz         = linearize_depth(pd);
+            float expected_z = linearize_depth(prev_cam.z);
+            float rel_err    = abs(expected_z - pz) / max(expected_z, 0.1f);
+            float3 prev_n = previous_normal(thread_id.xy);
+            if (dot(prev_n, view_dir) < 0.0f)
+            {
+                prev_n = -prev_n;
+            }
+            if (rel_err <= 0.08f && dot(guide_n, prev_n) >= 0.80f)
+            {
+                hist_color = hs.rgb;
+                hist_stats = decode_history(hs.a);
+                hist_wsum  = 1.0f;
+            }
+        }
+    }
+
+    if (hist_wsum <= 1e-4f && history_valid && in_prev_bounds)
+    {
+        float2 prev_active_res = resolution;
+        float2 prev_fpx        = clamped_prev_uv * prev_active_res - 0.5f;
+        int2   prev_base       = int2(floor(prev_fpx));
+        float2 frac_px         = saturate(prev_fpx - float2(prev_base));
+
+        float object_prev_z = previous_z(thread_id.xy);
+        float expected_z    = (dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
+            ? object_prev_z
+            : linearize_depth(prev_cam.z);
+
+        // generous grazing tolerance so flat floors at oblique angles never drop history during camera motion
+        float grazing_tol = 0.06f + (1.0f - n_dot_v) * 0.14f + saturate(vel_px / 48.0f) * 0.04f;
+
+        [unroll]
+        for (int by = 0; by <= 1; by++)
+        {
+            [unroll]
+            for (int bx = 0; bx <= 1; bx++)
+            {
+                int2 tap_px = clamp(prev_base + int2(bx, by), int2(0, 0), int2(prev_active_res) - 1);
+
+                float pd = previous_depth(tap_px);
+                if (pd <= 0.0f)
+                    continue;
+
+                float pz      = linearize_depth(pd);
+                float rel_err = abs(expected_z - pz) / max(expected_z, 0.1f);
+                if (rel_err > grazing_tol)
+                    continue;
+
+                float3 prev_n = previous_normal(uint2(tap_px));
+                if (dot(prev_n, view_dir) < 0.0f)
+                {
+                    prev_n = -prev_n;
+                }
+                float ndot_prev = dot(guide_n, prev_n);
+                if (ndot_prev < 0.65f)
+                    continue;
+
+                float4 hs = tex2.Load(int3(tap_px, 0));
+                if (any(isnan(hs)) || any(isinf(hs)) || hs.a <= 0.0f)
+                    continue;
+
+                float w_bi  = (bx == 0 ? (1.0f - frac_px.x) : frac_px.x) * (by == 0 ? (1.0f - frac_px.y) : frac_px.y);
+                float w_z   = 1.0f - smoothstep(grazing_tol * 0.35f, grazing_tol, rel_err);
+                float w_n   = smoothstep(0.65f, 0.92f, ndot_prev);
+                float w_tap = w_bi * max(w_z * w_n, 1e-3f);
+
+                hist_color += hs.rgb * w_tap;
+                hist_stats += decode_history(hs.a) * w_tap;
+                hist_wsum  += w_tap;
+            }
+        }
+
+        // stationary thin-geometry TAA jitter rescue: on 2-4 px spokes or silhouette edges, Halton jitter can shift
+        // a surface across adjacent integer pixels; rescue history from the immediate 3x3 previous neighborhood before resetting
+        if (hist_wsum <= 1e-4f && vel_px < 0.35f && dyn_blend < 0.10f)
+        {
+            [unroll]
+            for (int sy = -1; sy <= 1; sy++)
+            {
+                [unroll]
+                for (int sx = -1; sx <= 1; sx++)
+                {
+                    if (sx == 0 && sy == 0)
+                        continue;
+                    int2  tap_px = clamp(int2(thread_id.xy) + int2(sx, sy), int2(0, 0), int2(prev_active_res) - 1);
+                    float pd     = previous_depth(tap_px);
+                    if (pd <= 0.0f)
+                        continue;
+                    float pz      = linearize_depth(pd);
+                    float rel_err = abs(expected_z - pz) / max(expected_z, 0.1f);
+                    if (rel_err > grazing_tol)
+                        continue;
+                    float3 prev_n = previous_normal(uint2(tap_px));
+                    if (dot(prev_n, view_dir) < 0.0f)
+                    {
+                        prev_n = -prev_n;
+                    }
+                    float ndot_prev = dot(guide_n, prev_n);
+                    if (ndot_prev < 0.72f)
+                        continue;
+                    float4 hs = tex2.Load(int3(tap_px, 0));
+                    if (any(isnan(hs)) || any(isinf(hs)) || hs.a <= 0.0f)
+                        continue;
+                    float w_tap = (1.0f - smoothstep(grazing_tol * 0.35f, grazing_tol, rel_err)) * smoothstep(0.72f, 0.95f, ndot_prev);
+                    if (w_tap > 1e-3f)
+                    {
+                        hist_color += hs.rgb * w_tap;
+                        hist_stats += decode_history(hs.a) * w_tap;
+                        hist_wsum  += w_tap;
+                    }
+                }
+            }
+        }
+    }
+
+    float3 result;
+    float  history_len;
+    float visibility = visibility_sum / smooth_w;
+    if (hist_wsum > 1e-4f)
+    {
+        float3 prev_rgb = hist_color / hist_wsum;
+        float  prev_age = hist_stats.x / hist_wsum;
+
+        // detect genuine lighting transitions (e.g. moving car shadow sweeping across static asphalt) without
+        // letting indoor contact-AO or single-probe emitter variance constantly flush history on stationary surfaces
+        float paper_white  = 1.0f;
+        float prev_luma    = luminance(prev_rgb);
+        float cur_luma     = luminance(cur_smoothed);
+        float rel_change   = abs(prev_luma - cur_luma) / max(max(prev_luma, cur_luma), paper_white * 0.08f);
+        float motion_t     = saturate((vel_px - 2.0f) / 12.0f);
+        float is_static_px = (1.0f - motion_t) * (1.0f - dyn_blend);
+        float react_lo     = lerp(0.14f, 0.55f, is_static_px);
+        float react_hi     = lerp(0.40f, 1.05f, is_static_px);
+        float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
+
+        // prefilter fresh disocclusions, moving objects, fast-scrolling surfaces, and active shadow transitions
+        float  prefilter_w  = max(saturate(1.0f - (prev_age - 1.0f) / 6.0f), max(max(dyn_blend * 0.80f, shadow_react * 0.85f), motion_t * 0.65f));
+        float3 cur_sample   = lerp(current_raw.rgb, cur_smoothed, prefilter_w);
+        float3 tight_bound  = max(sigma * 1.6f, mean * 0.18f + paper_white * 0.025f);
+        float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + paper_white * 0.045f);
+        float3 dyn_bound    = lerp(loose_bound, tight_bound, shadow_react);
+        float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
+        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
+
+        float static_max_age = lerp(k_max_history_frames, 6.0f, motion_t);
+        float static_alpha   = lerp(0.018f, 0.28f, motion_t);
+        float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.15f, is_static_px));
+        float max_age        = lerp(static_max_age, 2.5f, responsive);
+        history_len          = min(prev_age + 1.0f, max_age);
+        float alpha          = max(rcp(history_len), lerp(static_alpha, 0.65f, responsive));
+
+        result = lerp(clamped_prev, cur_sample, alpha);
+        visibility = lerp(hist_stats.y / hist_wsum, visibility, max(alpha, 0.05f));
+    }
+    else
+    {
+        // freshly disoccluded pixel: wide bilateral clean so frame 1 is immediately smooth without bleeding across geometry
+        float3 disocc_sum  = smooth_sum;
+        float  disocc_wsum = smooth_w;
+        static const int2 k_disocc_taps[8] =
+        {
+            int2(-8, -8), int2( 0, -8), int2( 8, -8),
+            int2(-8,  0),               int2( 8,  0),
+            int2(-8,  8), int2( 0,  8), int2( 8,  8)
+        };
+        [unroll]
+        for (uint di = 0u; di < 8u; di++)
+        {
+            int2  np = clamp(int2(thread_id.xy) + k_disocc_taps[di], int2(0, 0), int2(active_res) - 1);
+            float nd = read_depth(np);
+            if (nd <= 0.0f)
+                continue;
+            float3 nn = read_normal(uint2(np));
+            if (dot(nn, view_dir) < 0.0f)
+            {
+                nn = -nn;
+            }
+            float ndot = dot(guide_n, nn);
+            if (ndot <= 0.78f)
+                continue;
+            float2 nuv       = (float2(np) + 0.5f) / resolution;
+            float3 npos      = get_position(nd, nuv);
+            float  plane_err = max(abs(dot(npos - pos, guide_n)), abs(dot(npos - pos, nn)));
+            float  w         = exp2(-plane_err * rcp(plane_tol)) * pow(saturate(ndot), 10.0f) * 0.45f;
+            if (w > 0.04f)
+            {
+                disocc_sum  += tex[uint2(np)].rgb * w;
+                disocc_wsum += w;
+            }
+        }
+        result      = disocc_sum / max(disocc_wsum, 1e-4f);
+        history_len = 1.0f;
+    }
+
+    tex_uav[thread_id.xy] = validate_output(float4(max(result, 0.0f), encode_history(history_len, visibility)));
+}

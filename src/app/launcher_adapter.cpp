@@ -160,15 +160,15 @@ const Presentation presentation[]{
     {"graphics", "hd_textures", graphics_section, L"HD PBR textures (WIP)", "High-resolution albedo, normal, roughness, metalness and AO maps"},
     {"graphics", "shadows", graphics_section, L"Shadows (WIP)", "Cascaded, player car, headlight & screen-space shadows"},
     {"graphics", "screen_space_lighting", graphics_section, L"Screen Space Lighting (WIP)", "Ambient occlusion and indirect diffuse light bounce"},
-    {"graphics", "path_traced_gi", graphics_section, L"Path-Traced GI (WIP)", "Hardware-accelerated DXR 1.1 multi-bounce global illumination and reflections (ReSTIR GI)"},
+    {"graphics", "path_traced_gi", graphics_section, L"Spartan RTGI", "Adaptive screen probes, multi-bounce lighting and ray-traced reflections. Requires Direct3D 12 and DXR 1.1."},
     {"graphics", "ssr", graphics_section, L"Reflections (WIP)", "Screen-space reflections on cars and glossy surfaces"},
     {"graphics", "volumetric_lighting", graphics_section, L"Volumetric lighting (WIP)", "Sun shafts during races"},
     {"graphics", "gran_turismo_7_tonemapping", graphics_section, L"Tone mapping (WIP)", "GT7 highlight curve and auto exposure"},
     {"graphics", "bloom", graphics_section, L"Bloom (WIP)", "Soft glow on lights and highlights"},
     {"graphics", "motion_blur", graphics_section, L"Motion blur (WIP)", "Camera, car and wheel motion blur"},
     {"graphics", "depth_of_field", graphics_section, L"Depth of field (WIP)", "Optical circular bokeh depth of field focused on your car"},
-    {"graphics", "fidelityfx_cas", graphics_section, L"Sharpening (WIP)", "Contrast-adaptive sharpening (CAS)"},
-    {"graphics", "anisotropic_filtering", graphics_section, L"Texture filtering (WIP)", "16x anisotropic 3D and smooth UI"},
+    {"graphics", "fidelityfx_cas", graphics_section, L"Sharpening", "FidelityFX Contrast Adaptive Sharpening (CAS) for 3D scenes"},
+    {"graphics", "anisotropic_filtering", graphics_section, L"Texture filtering", "16x anisotropic filtering in gameplay and bilinear filtering in menus"},
     {"game", "camera_fov", camera_section, L"Field of view", "Vertical FOV in degrees for driving views (56\xC2\xB0 original)"},
     {"game", "camera_speed_fov", camera_section, L"Dynamic speed FOV", "Extra FOV smoothly added at high speed"},
     {"game", "camera_chase_distance", camera_section, L"Chase distance", "Move chase camera closer or further from the car"},
@@ -631,7 +631,7 @@ std::vector<Field> restore()
         if (f.unavailable)
             f.value = f.initial;
     }
-    // Path-Traced GI is mutually exclusive with SSR and Screen Space Lighting (GTAO + SSGI).
+    // Spartan RTGI is mutually exclusive with SSR and Screen Space Lighting (GTAO + SSGI).
     bool rtgi_enabled = false;
     for (const auto& f : fields)
     {
@@ -1103,7 +1103,7 @@ int verify_launcher()
     if (!rtgi_mutex.graphics.path_traced_gi || rtgi_mutex.graphics.ssr ||
         rtgi_mutex.graphics.screen_space_lighting || rtgi_mutex.graphics.gtao || rtgi_mutex.graphics.ssgi ||
         !rtgi_mutex.graphics.dynamic_reflections)
-        throw std::runtime_error("Path-Traced GI did not disable mutually exclusive SSR and Screen Space Lighting");
+        throw std::runtime_error("Spartan RTGI did not disable mutually exclusive SSR and Screen Space Lighting");
     imported.close();
     std::ifstream baseline(saved_path, std::ios::binary);
     const std::string valid_text{std::istreambuf_iterator<char>(baseline), std::istreambuf_iterator<char>()};

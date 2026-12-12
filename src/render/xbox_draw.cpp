@@ -358,6 +358,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         }
     }
     bool emissive_only_material = false;
+    bool baked_scenery = false;
     std::array<float, 3> material_emissive_rgb{0.f, 0.f, 0.f};
     if (original_material && fixed && lighting && (color_material & 0x0fu) == 0u)
     {
@@ -370,6 +371,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             const bool no_spec = d3d_mat[8] == 0.f && d3d_mat[9] == 0.f && d3d_mat[10] == 0.f;
             const bool has_emis = d3d_mat[12] != 0.f || d3d_mat[13] != 0.f || d3d_mat[14] != 0.f;
             emissive_only_material = no_diff && no_amb && no_spec && has_emis;
+            baked_scenery = course_scene && !indexed_car && original_textured_material && fog_enabled &&
+                !blend.enable_blend && sgt::host::baked_course_texture(d3d_mat);
         }
     }
     const bool effect_afs_material = original_textured_material && (original_tex_key >> 20) == 0x2fu;
@@ -1394,6 +1397,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 if (!mirror_active && !preview && !projected_texture)
                 {
                     pbr_lit_flags = 32u;
+                    if (indexed_car && p.surface == sgt::host::PbrSurface::Paint) pbr_lit_flags |= 32768u;
                     if (p.surface == sgt::host::PbrSurface::WheelAtlas) pbr_lit_flags |= 64u;
                     if (!showroom_floor_pass && p.surface == sgt::host::PbrSurface::Glass) pbr_lit_flags |= 256u;
                     if (!showroom_floor_pass && p.surface == sgt::host::PbrSurface::Water) pbr_lit_flags |= 512u;
@@ -1428,10 +1432,14 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             unlit_sun_radiance = {stage_lighting.scenery_diffuse[0], stage_lighting.scenery_diffuse[1], stage_lighting.scenery_diffuse[2], stage_lighting.scenery_strength};
         }
     }
-    else if (use_pbr && fixed && !lighting && fog_enabled && original_material && !indexed_car && texture_table && !material.diffuse &&
-             !count_visibility && !mirror_active && !preview && !projected_texture && !paint &&
-             is_course_scene(cpu.rd32(0x51fc60)) && cpu.rd32(indexed_material + 0x8c) &&
-             (cpu.rd32(indexed_material + 0x94) & 0xc000) != 0x4000)
+    // The original white-emission path still supplies the combiner color and alpha.
+    // Apply the same stage lighting as vertex-colored scenery after texture mixing.
+    const bool opaque_room = showroom_scene && !showroom_floor_pass && depth_target && !blend.enable_blend &&
+        draw_depth.enable_depth_write && !draw_raster.enable_depth_bias;
+    if (use_pbr && fixed && (!lighting || baked_scenery) && original_textured_material && !indexed_car &&
+        texture_table && !material.diffuse && !count_visibility && !mirror_active && !preview &&
+        !projected_texture && !paint && !effect_afs_material && !hud_overlay_pass &&
+        ((course_scene && fog_enabled) || opaque_room))
     {
         const uint32_t tex_key = cpu.rd32(indexed_material + 0x90);
         const auto& um = unlit_material(tex_key, blend.enable_blend);
@@ -1439,9 +1447,9 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         const bool is_glass = s == sgt::host::PbrSurface::Glass;
         const bool is_water = s == sgt::host::PbrSurface::Water;
         const bool is_asphalt = s == sgt::host::PbrSurface::Asphalt;
-        const bool excluded_soft = s == sgt::host::PbrSurface::Vegetation || s == sgt::host::PbrSurface::Fabric;
-        const bool classified_surface = um.inferred.confidence > 0 && s != sgt::host::PbrSurface::Unknown && !excluded_soft;
-        const bool opaque_world_fallback = !classified_surface && !excluded_soft && !blend.enable_blend && draw_depth.enable_depth_write;
+        const bool foliage = s == sgt::host::PbrSurface::Vegetation;
+        const bool classified_surface = um.inferred.confidence > 0 && s != sgt::host::PbrSurface::Unknown;
+        const bool opaque_world_fallback = !classified_surface && !blend.enable_blend && draw_depth.enable_depth_write;
         if ((classified_surface || opaque_world_fallback) &&
             (!blend.enable_blend || is_glass || is_water) &&
             draw_depth.enable_depth_test &&
@@ -1450,6 +1458,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             const auto& p = um.inferred.material;
             unlit_pbr = true;
             unlit_pbr_flags = 128u | (is_glass ? 256u : 0u) | (is_water ? 512u : 0u) | (is_asphalt ? 1024u : 0u) |
+                (foliage ? 16384u : 0u) |
                 ((blend.enable_blend && blend.src_color_blendfactor == SDL_GPU_BLENDFACTOR_SRC_ALPHA) ? 4096u : 0u);
             unlit_pbr_params = classified_surface
                 ? std::array<float, 4>{p.roughness, p.metallic, p.clear_coat, p.clear_coat_roughness}
@@ -1687,6 +1696,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         active_stage_env_cube = nullptr;
                         stage_ibl_last_scene = stage_lighting.scene_id;
                         stage_ibl_last_course = stage_lighting.course_id;
+                        prefiltered_env_ready = false;
                         stage_ibl_reset_pending = true;
                         stage_ibl_cube_seeded = false;
                         stage_ibl_last_update_ns = 0;
@@ -3704,7 +3714,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     entry.eye_position = constants.eye;
                     entry.specular_power = constants.power;
                 }
-                entry.pbr = constants.pbr;
+                entry.pbr = unlit_pbr ? unlit_pbr_params : constants.pbr;
             }
             else if (unlit_pbr && table)
             {
@@ -3756,7 +3766,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             }
             else if (use_per_pixel_lighting && fixed && lighting && !count_visibility && !check_geometry && (refl_table || table))
                 entry.lighting_options[0] |= 8u;
-            else if (unlit_pbr && table)
+            if (unlit_pbr && table)
                 entry.lighting_options[0] |= unlit_pbr_flags;
             entry.alpha_test = fragment[0];
             entry.dot_factor = fragment[1];
@@ -4152,7 +4162,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     entry.eye_position = constants.eye;
                     entry.specular_power = constants.power;
                 }
-                entry.pbr = constants.pbr;
+                entry.pbr = unlit_pbr ? unlit_pbr_params : constants.pbr;
             }
             else if (unlit_pbr && rec_table)
             {
@@ -4204,7 +4214,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             }
             else if (use_per_pixel_lighting && fixed && lighting && !count_visibility && !check_geometry && (rec_refl_table || rec_table))
                 entry.lighting_options[0] |= 8u;
-            else if (unlit_pbr && rec_table)
+            if (unlit_pbr && rec_table)
                 entry.lighting_options[0] |= unlit_pbr_flags;
             entry.alpha_test = fragment[0];
             entry.dot_factor = fragment[1];
@@ -4411,7 +4421,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         }
     }
     if (use_shadows && fixed && !hud_overlay_pass && depth_target && draw_depth.enable_depth_write && !mirror_active && !count_visibility &&
-        !points && !projected_texture && !preview && !showroom_floor_pass && !translucent_particle && !emissive_only_material &&
+        !points && !projected_texture && !preview && !showroom_floor_pass && !translucent_particle && (!emissive_only_material || (use_pbr && baked_scenery)) &&
         ((!surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480) || active_split_vp != nullptr) &&
         (!blend.enable_blend || alpha_test))
     {
@@ -4697,7 +4707,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         }
                     }
                 }
-                if (!has_mat && emissive_only_material) em_boost = 0.65f;
+                if (baked_scenery) em_boost = 0.f;
+                else if (!has_mat && emissive_only_material) em_boost = 0.65f;
                 else if (!lighting && !indexed_car && !is_course_scene(scene_id))
                 {
                     const float unlit_luma = alb_r * 0.2126f + alb_g * 0.7152f + alb_b * 0.0722f;

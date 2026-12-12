@@ -89,8 +89,7 @@ struct RtgiFrameParams
     std::array<RtgiHeadlight, 6> headlights{};
 };
 
-// Hardware-accelerated DXR 1.1 Inline RayQuery Path-Traced Global Illumination
-// with World-Space Spatial Hash Radiance Cache (SHaRC) and ReSTIR GI resampling.
+// Spartan screen-probe GI and world-space radiance cache on DXR 1.1.
 class RtgiSystem
 {
 public:
@@ -108,9 +107,9 @@ public:
     // Upload or update the static course triangle mesh (rebuilt only when revision changes).
     void set_static_course(const RtStaticCourseMesh* mesh);
 
-    // Execute full Path-Traced GI + ReSTIR GI + bilateral resolve into an ao_w x ao_h RGBA16F texture,
+    // Resolve diffuse irradiance / pi and sky visibility into an ao_w x ao_h RGBA16F texture,
     // and (when ssr_surface is provided) DXR 1.1 Hardware Ray-Traced Specular Reflections.
-    // Returns nullptr if RTGI cannot run this frame (caller falls back to CORTAO SSGI).
+    // Returns nullptr if RTGI cannot run this frame (unsupported devices use SSGI).
     SDL_GPUTexture* render(SDL_GPUCommandBuffer* command,
                            SDL_GPUTexture* scene_color,
                            SDL_GPUTexture* ao_geometry,

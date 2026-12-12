@@ -340,7 +340,8 @@ void XboxGraphics::build_course_shadow_cache(Cpu& cpu)
             const float er = cpu.rdf32(mat + 0x64u);
             const float eg = cpu.rdf32(mat + 0x68u);
             const float eb = cpu.rdf32(mat + 0x6cu);
-            if (std::isfinite(er) && std::isfinite(eg) && std::isfinite(eb))
+            const auto* material = reinterpret_cast<const float*>(cpu.host(mat + 0x34u));
+            if (!sgt::host::baked_course_texture(material) && std::isfinite(er) && std::isfinite(eg) && std::isfinite(eb))
                 em = std::clamp((std::max)({er, eg, eb}) * 0.5f, 0.0f, 1.0f);
         }
         std::array<float, 3> tex_rgb{0.38f, 0.38f, 0.38f};
