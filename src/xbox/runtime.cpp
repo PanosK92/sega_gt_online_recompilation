@@ -2328,6 +2328,11 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     uint32_t lap_override_parent = 0;
     uint32_t lap_override_base_laps = 0;
     bool lap_override_eligible = false;
+    // Return PCs distinguish independently culled layers sharing the same model.
+    constexpr std::array effect_returns{
+        0x45c2du, 0x45c82u, 0x45ce9u, 0x45d3eu, 0x45deau, 0x45e52u, // lamps
+        0x4044eu, 0x404a3u, 0x404c5u, 0x40501u, 0x4058bu, 0x4181eu // original shadows
+    };
     const auto observe_title_dispatch = [&]()
     {
         if (!entered_game && c.eip == 0x16c600)
@@ -2786,6 +2791,22 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                     c.r[0] = 1;
                     c.eip = c.pop32();
                     return;
+                }
+            }
+        }
+        if (!interrupted && graphics)
+        {
+            graphics->finish_car_effect(c);
+            if (c.eip == 0x2c6f0 || c.eip == 0x175a70 || c.eip == 0x40600)
+            {
+                const auto caller = c.rd32(c.r[4]);
+                if (std::find(effect_returns.begin(), effect_returns.end(), caller) != effect_returns.end())
+                {
+                    // ESI holds the lamp or shadow controller. The wheel loop instead
+                    // advances EBX through per-corner matrices. 0x40600 takes a car slot.
+                    const auto source = caller == 0x4058b ? c.r[3] :
+                                        caller == 0x4181e ? c.rd32(c.r[4] + 4) : c.r[6];
+                    graphics->begin_car_effect(c, caller, source);
                 }
             }
         }
@@ -3461,6 +3482,12 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         return cpu.pop32();
     });
     if (graphics) fast_dispatch.add_tag(0x2078f0, 2);
+    if (graphics)
+    {
+        fast_dispatch.add_tag(0x2c6f0, 1);
+        fast_dispatch.add_tag(0x175a70, 1);
+        for (auto pc : effect_returns) fast_dispatch.add_tag(pc, 1);
+    }
     for (uint32_t pc : {
         0x1461au, 0x15655u, 0x17657u, 0x2260bu, 0x22658u, 0x2cf90u, 0x2ee50u, 0x2ef40u, 0x2fa90u, 0x2fe10u, 0x2fe40u, 0x2fea4u, 0x32910u, 0x33710u, 0x34140u, 0x343eau, 0x35f00u, 0x37510u, 0x376c0u, 0x39f8fu, 0x3be60u, 0x3efd0u, 0x3f0c0u,
         0x3fd90u, 0x40180u, 0x40600u, 0x408c0u, 0x411f0u, 0x416bau, 0x4bab0u, 0x4bb98u, 0x4bbcdu,

@@ -75,6 +75,17 @@ broader than the clearcoat highlights.
 
 ## Race lighting checks
 
+For issue #41, compare consecutive original and interpolated replay frames
+as a single headlamp disappears or another car leaves view. The surviving
+glow should stay on its lens and the original projected shadow should stay
+with its car. Check the latter with enhanced shadows off.
+
+The lamp calls to `0x2c6f0` use separate transforms on the same ESI object.
+The `0x40180` shadow calls to `0x175a70` retain the controller in ESI until
+the wheel loop, where EBX advances by one matrix per wheel. `0x41810`
+passes the vehicle slot to `0x40600`. Motion history identifies each source
+and call site before alpha sorting because draw order changes with visibility.
+
 Run a one-lap CPU race with the Miata on Buffalo Hill (course 19).
 At the first right turn, around 10.5 seconds, the runoff on the left
 should be continuous and both rear lenses should retain their colour

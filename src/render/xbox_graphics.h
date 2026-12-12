@@ -356,7 +356,10 @@ class XboxGraphics
         bool active = false;
         uint32_t material = 0;
         XboxCarMesh mesh{};
+        uint64_t effect = 0;
     };
+    uint64_t active_effect = 0, deferred_effect = 0;
+    uint32_t effect_stack = 0, effect_thread = 0;
     XboxCarMesh active_car_mesh;
     uint32_t active_car_stack = 0, active_car_thread = 0;
     std::array<DeferredCarMesh, 1500> deferred_car_meshes{};
@@ -1534,32 +1537,55 @@ public:
     {
         active_car_mesh = mesh;
     }
+    void begin_car_effect(const Cpu& cpu, uint32_t caller, uint32_t source)
+    {
+        active_effect = (uint64_t(caller) << 32) | source;
+        effect_stack = cpu.r[4];
+        effect_thread = cpu.fs_base;
+    }
+    void finish_car_effect(const Cpu& cpu)
+    {
+        if (active_effect && cpu.eip == (active_effect >> 32) &&
+            cpu.fs_base == effect_thread && cpu.r[4] > effect_stack)
+            active_effect = 0;
+    }
+    uint64_t car_effect_key(const Cpu& cpu) const
+    {
+        if (active_effect && cpu.fs_base == effect_thread && cpu.r[4] <= effect_stack)
+            return active_effect;
+        if (deferred_effect && cpu.fs_base == deferred_motion_thread && cpu.r[4] <= deferred_motion_stack)
+            return deferred_effect;
+        return 0;
+    }
     void record_deferred_car_mesh(const Cpu& cpu, uint32_t slot, uint32_t material)
     {
         if (slot == 0) deferred_car_meshes = {};
         if (slot >= deferred_car_meshes.size()) return;
         const bool in_car = active_car_stack && cpu.fs_base == active_car_thread && cpu.r[4] < active_car_stack;
-        deferred_car_meshes[slot] = in_car ? DeferredCarMesh{true, material, active_car_mesh} : DeferredCarMesh{};
+        auto& entry = deferred_car_meshes[slot];
+        if (const auto effect = car_effect_key(cpu))
+            entry = {false, material, {}, effect};
+        else
+            entry = in_car ? DeferredCarMesh{true, material, active_car_mesh} : DeferredCarMesh{};
     }
     void begin_deferred_car_material(const Cpu& cpu, uint32_t slot, uint32_t material)
     {
-        deferred_motion_stack = 0;
-        deferred_motion_thread = 0;
-        deferred_motion_material = 0;
-        deferred_motion_mesh = {};
+        end_deferred_car_material();
         if (slot >= deferred_car_meshes.size()) return;
         auto& entry = deferred_car_meshes[slot];
-        if (entry.active && entry.material == material)
+        if ((entry.active || entry.effect) && entry.material == material)
         {
             deferred_motion_stack = cpu.r[4];
             deferred_motion_thread = cpu.fs_base;
-            deferred_motion_material = material;
+            deferred_effect = entry.effect;
+            deferred_motion_material = entry.active ? material : 0;
             deferred_motion_mesh = entry.mesh;
         }
         entry = {};
     }
     void end_deferred_car_material()
     {
+        deferred_effect = 0;
         deferred_motion_stack = 0;
         deferred_motion_thread = 0;
         deferred_motion_material = 0;

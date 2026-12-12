@@ -1805,13 +1805,14 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         current_viewport_offset = viewport_offset;
         current_size_scale = {constants.size_scale[0], constants.size_scale[1]};
         current_raster_origin = {constants.origin[0], constants.origin[1]};
-        const bool is_car = indexed_motion_car && original_material && indexed_motion_mesh.owner < 16;
+        const auto effect = car_effect_key(cpu);
+        const bool is_car = !effect && indexed_motion_car && original_material && indexed_motion_mesh.owner < 16;
         interp_is_car = is_car;
         const bool has_mv = current_camera.valid &&
             (model_view[0][15] != 0.f || model_view[0][0] != 0.f || model_view[0][5] != 0.f || model_view[0][10] != 0.f);
         const bool need_extra = interp_recording_active() || (is_car && indexed_motion_mesh.rotating_wheel());
         bool is_identity_world = false;
-        if (!is_car && !interp_recording_active() && has_mv && fog_enabled && draw_depth.enable_depth_write)
+        if (!effect && !is_car && !interp_recording_active() && has_mv && fog_enabled && draw_depth.enable_depth_write)
         {
             is_identity_world = true;
             for (size_t k = 0; k < 16; ++k)
@@ -1889,7 +1890,13 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 }
             }
             DrawMotionKey base_key{};
-            if (is_car)
+            if (effect)
+            {
+                // A missing lamp or shadow must not shift the next emitter's history.
+                base_key.a = (1ull << 62) | effect;
+                base_key.b = (uint64_t(original_material ? indexed_material : 0u) << 32) | uint32_t(input_count);
+            }
+            else if (is_car)
             {
                 base_key.a = (1ull << 63) |
                     (uint64_t(indexed_motion_mesh.owner & 0xffu) << 55) |
