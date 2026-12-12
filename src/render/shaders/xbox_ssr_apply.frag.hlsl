@@ -75,7 +75,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     uint flags = uint(viewSignFlags.w + 0.5);
     bool hasSsrSurface = (flags & 1u) != 0u;
     bool hasBaseline = (flags & 2u) != 0u;
-    bool hdrOutput = (flags & 4u) != 0u;
     bool parked = (flags & 8u) != 0u;
     bool hasRtRefl = (flags & 16u) != 0u;
 
@@ -172,12 +171,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         if (confidence <= 0.002) return color;
 
         float3 hitLin = max(rtSum / max(alphaSum, 1e-4), 0.0);
-        if (!hdrOutput)
-        {
-            float hitLuma = dot(hitLin, float3(0.2126, 0.7152, 0.0722));
-            float hot = smoothstep(0.60, 1.0, hitLuma);
-            hitLin *= 1.0 + 0.55 * hot * hot;
-        }
         float3 sceneLin = decodeSRGB(max(color.rgb, 0.0));
         float3 clampedFallback = min(fallbackRefl, sceneLin);
         // Replace the sampled environment using the same material weight.
@@ -356,15 +349,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             }
         }
         hitLin = sumLin / sumW;
-    }
-
-    // In SDR scenes, match the dynamic-range highlight boost that pbrShadeLit gives
-    // to bright cubemap spots so reflected lights and walls carry matching energy.
-    if (!hdrOutput && usePbrPath)
-    {
-        float hitLuma = dot(hitLin, float3(0.2126, 0.7152, 0.0722));
-        float hot = smoothstep(0.60, 1.0, hitLuma);
-        hitLin *= 1.0 + 0.65 * hot * hot;
     }
 
     float3 sceneLin = decodeSRGB(max(color.rgb, 0.0));

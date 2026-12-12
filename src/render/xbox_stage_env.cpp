@@ -569,9 +569,7 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
         SDL_BindGPUComputeSamplers(pass, 0, &src_in, 1);
         SDL_BindGPUComputeStorageBuffers(pass, 0, &stage_ibl_buffer, 1);
         const std::array<float, 4> pf_params[]{
-            {float(prefilter_cube_size), 0.0f, 0.0f, room_cube ? 1.0f : 0.0f},
-            {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2], 1.75f},
-            {1.02f, stage_lighting.is_night ? 1.0f : 0.0f, stage_lighting.sun_strength, 0.0f}};
+            {float(prefilter_cube_size), 0.0f, 0.0f, room_cube ? 1.0f : 0.0f}};
         SDL_PushGPUComputeUniformData(cmd, 0, pf_params, sizeof(pf_params));
         const Uint32 groups = (prefilter_cube_size + 7u) / 8u;
         SDL_DispatchGPUCompute(pass, groups, groups, 6u);
@@ -595,9 +593,7 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
         SDL_BindGPUComputeSamplers(pass, 0, &src_in, 1);
         SDL_BindGPUComputeStorageBuffers(pass, 0, &stage_ibl_buffer, 1);
         const std::array<float, 4> pf_params[]{
-            {float(mip_size), rough, 1.0f, 1.0f},
-            {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2], 1.75f},
-            {1.02f, stage_lighting.is_night ? 1.0f : 0.0f, stage_lighting.sun_strength, 0.0f}};
+            {float(mip_size), rough, 1.0f, 1.0f}};
         SDL_PushGPUComputeUniformData(cmd, 0, pf_params, sizeof(pf_params));
         const Uint32 groups = (mip_size + 7u) / 8u;
         SDL_DispatchGPUCompute(pass, groups, groups, 6u);

@@ -16,7 +16,7 @@ RWTexture2D<float4> outTex : register(u0, space1);
 cbuffer Settings : register(b0, space2)
 {
     float4 settings;   // x: hdr, y: maxNits, z: paperWhiteNits, w: extendedSrgb
-    float4 fuseFlags;  // x: applyExposure, y: applyBloom, z: darkStage, w: displayHeadroom
+    float4 fuseFlags;  // x: applyExposure, y: applyBloom, z: unused, w: displayHeadroom
     float4 dimensions; // x: width, y: height, z: 1/width, w: 1/height
 };
 
@@ -37,26 +37,6 @@ float3 eval_gt7_linear(int2 px, int2 maxCoord, float expScale, out float outAlph
     }
 
     linearColor = max(linearColor, 0.0);
-    float luma = dot(linearColor, float3(0.2126, 0.7152, 0.0722));
-    if (luma > 1e-5)
-    {
-        float darkStage = saturate(fuseFlags.z);
-        float toeMask = (1.0 - smoothstep(0.0, 0.14, luma)) * smoothstep(0.0004, 0.0035, luma);
-        float shadowLift = 1.0 + lerp(0.0, 0.68, darkStage) * toeMask;
-        float dayContrast = lerp(1.06, 1.0, darkStage);
-        float dayCurve = (darkStage >= 0.999) ? 1.0 : clamp(exp2((dayContrast - 1.0) * log2(max(luma, 0.008) / 0.18)), 0.94, 1.14);
-        float gradeScale = shadowLift * dayCurve;
-        linearColor *= gradeScale;
-        luma *= gradeScale;
-
-        float peak = max(linearColor.r, max(linearColor.g, linearColor.b));
-        float trough = min(linearColor.r, min(linearColor.g, linearColor.b));
-        float sat = (peak - trough) / max(peak, 1e-4);
-        float lumaWeight = smoothstep(0.008, 0.060, luma) * (1.0 - 0.35 * smoothstep(0.55, 1.50, luma));
-        float chromaBoost = 1.0 + lerp(0.32, 0.08, sat) * lumaWeight;
-        linearColor = max(luma + (linearColor - luma) * chromaBoost, 0.0);
-    }
-
     float inputWhite = settings.x != 0.0 ? settings.z / 100.0 : 2.5;
     float3 mapped = gran_turismo_7(linearColor * inputWhite, settings.y, settings.x != 0.0);
     return settings.x != 0.0

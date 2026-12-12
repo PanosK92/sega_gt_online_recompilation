@@ -75,6 +75,19 @@ broader than the clearcoat highlights.
 
 ## Race lighting checks
 
+Run a one-lap CPU race with the Miata on Buffalo Hill (course 19).
+At the first right turn, around 10.5 seconds, the runoff on the left
+should be continuous and both rear lenses should retain their colour
+in shadow. Check the brighter brake texture into the next turn.
+Opaque textured car glass uses the reflector colour for sky fill.
+Translucent windows keep their separate reflection response.
+
+The Xbox reads RGB independently of alpha on the runoff. When resizing
+PBR albedo, filter the channels separately. Check both `cs19_h_enseki2_m`
+variants and `cs19_tiremark1_m` in the packed DDS. Use
+`python tools/pack_hd_textures.py --curated --force` to rebuild an older
+curated pack, as a shader rebuild alone won't update those textures.
+
 On Standing Knights Speedway Reverse, run a 16-car Quick Battle through
 the yellow gantry. The reflection shader reads the first cube matrix from
 the main draw entry (byte offsets 320, 336 and 352) and the remaining rows

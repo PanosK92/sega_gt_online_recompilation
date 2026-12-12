@@ -65,7 +65,7 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
         if (NoL > 0.01)
         {
             if (!rtgiReflShadowRay(hitPos + hitN * 0.06, L, 220.0))
-                directIrr += sunColorShadow.rgb * (NoL * 1.75);
+                directIrr += sunColorShadow.rgb * NoL;
         }
     }
 
@@ -94,7 +94,7 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
                     spotFactor = smoothstep(0.35, 0.85, cosAng);
                 }
                 if (spotFactor > 0.01)
-                    directIrr += lt.colorType.rgb * (NoL * atten * smoothFade * spotFactor * 2.0);
+                    directIrr += lt.colorType.rgb * (NoL * atten * smoothFade * spotFactor);
             }
         }
     }
@@ -116,17 +116,16 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
                 float NoL = saturate(dot(hitN, -dir));
                 float coneFall = smoothstep(0.55, 0.94, cone);
                 float distFall = 1.0 / (1.0 + dist * 0.14 + distSq * 0.012);
-                directIrr += float3(1.15, 1.02, 0.82) * (hl.fwdIntensity.w * coneFall * distFall * NoL * 2.4);
+                directIrr += float3(1.15, 1.02, 0.82) * (hl.fwdIntensity.w * coneFall * distFall * NoL);
             }
         }
     }
 
     // 4. Multi-bounce indirect light from Spartan cache + live sky fill.
     float confidence;
-    float3 cachedIndirect = radiance_cache_lookup_bounced_smooth(hitPos, hitN, confidence) * confidence;
-    float skyFillWeight = (skyHorizon.w > 0.5) ? 0.20 : 0.58;
-    float3 ambientSky = rtgiSampleSky(hitN) * skyFillWeight;
-    float3 worldOut = albedo * ((directIrr * 1.35 + ambientSky) * RTGI_INV_PI + cachedIndirect * 1.10) + albedo * emissiveBoost * 1.25;
+    float3 cachedIndirect = radiance_cache_lookup_bounced_smooth(hitPos, hitN, confidence);
+    float3 indirect = lerp(rtgiSampleSky(hitN), cachedIndirect, saturate(confidence));
+    float3 worldOut = albedo * (directIrr * RTGI_INV_PI + indirect + emissiveBoost);
 
     // 5. Hybrid On-Screen HD Radiance: if the reflection hit lies on-screen and matches depth,
     // blend up to 92% crisp rendered scene color (logos, 2K textures, brake lights, car liveries!).
@@ -271,7 +270,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
         float4 packed = rtgiUnpackRgba8(attr.packedAlbedo);
         float3 albedo = saturate(packed.rgb * meta.albedoTint.rgb);
-        float emissive = packed.a * 1.8 + meta.albedoTint.a;
+        float emissive = packed.a + meta.albedoTint.a;
 
         float3 reflRad = rtgiShadeReflHit(hitPos, hitN, albedo, emissive, camPos);
         // Smooth range fade into live sky/horizon cubemap at max trace distance.

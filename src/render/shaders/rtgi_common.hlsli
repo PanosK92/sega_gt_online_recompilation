@@ -138,12 +138,6 @@ float3 rtgiSampleSky(float3 worldDir)
     float3 sky = (up >= 0.0)
         ? lerp(skyHorizon.rgb, skyZenith.rgb, pow(saturate(up), 0.55))
         : lerp(skyHorizon.rgb, skyGround.rgb, saturate(-up * 2.5));
-    if (sunDirStrength.w > 0.05)
-    {
-        float sunAlign = saturate(dot(worldDir, sunDirStrength.xyz));
-        float sunLobe = pow(sunAlign, 5.0) * 0.62 * sunDirStrength.w;
-        sky = lerp(sky, max(sky, skySunSide.rgb * 1.25), sunLobe);
-    }
     return max(sky, 0.0);
 }
 

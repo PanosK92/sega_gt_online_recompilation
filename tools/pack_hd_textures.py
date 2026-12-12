@@ -195,11 +195,16 @@ def compute_target_dims(w: int, h: int, max_dim: int) -> tuple[int, int]:
     return tw, th
 
 
-def pack_albedo_image(im: Image.Image, dst_dds: Path, max_dim: int = 0) -> tuple[int, int, int]:
+def pack_albedo_image(im: Image.Image, dst_dds: Path, max_dim: int = 0, *, separate_alpha: bool = False) -> tuple[int, int, int]:
     im = im.convert("RGBA")
     tw, th = compute_target_dims(im.width, im.height, max_dim)
     if (tw, th) != im.size:
-        im = im.resize((tw, th), Image.Resampling.LANCZOS)
+        # Xbox materials can read RGB even where alpha is zero (Buffalo Hill runoff).
+        # Pillow premultiplies RGBA when resizing, which erases that colour.
+        if separate_alpha:
+            im = Image.merge("RGBA", [band.resize((tw, th), Image.Resampling.LANCZOS) for band in im.split()])
+        else:
+            im = im.resize((tw, th), Image.Resampling.LANCZOS)
     arr = np.asarray(im, dtype=np.float32) / 255.0
     h, w, _ = arr.shape
     lin = np.empty_like(arr)
@@ -222,7 +227,8 @@ def pack_albedo_image(im: Image.Image, dst_dds: Path, max_dim: int = 0) -> tuple
 
 
 def pack_albedo(src_png: Path, dst_dds: Path, max_dim: int = 0) -> tuple[int, int, int]:
-    return pack_albedo_image(Image.open(src_png), dst_dds, max_dim=max_dim)
+    with Image.open(src_png) as im:
+        return pack_albedo_image(im, dst_dds, max_dim=max_dim, separate_alpha=True)
 
 
 # Stitched 640x480 upright title screen backgrounds -> 4 Xbox tiles (each flipped vertically back to Xbox UV layout).

@@ -4,10 +4,8 @@
 // ============================================================================
 // GPU Split-Sum GGX Environment Prefilter (`xbox_ibl_prefilter.comp.hlsl`)
 // ============================================================================
-// Mode 0: Linearizes the live 360-degree Xbox env cubemap into FP16 HDR mip 0
-//         with physically bounded sun/lamp highlight expansion, OR synthesizes
-//         a seamless HDR sky/horizon/sun/ground dome from `stageIbl` when no
-//         live cubemap is active (e.g. solo bumper cam or showroom transitions).
+// Mode 0: Decode the room cubemap or reconstruct the course sky from stage samples.
+// The directional light is evaluated separately in the surface BRDF.
 // Mode 1: Copies mip 0 (roughness <= 0.001) or runs 64-sample Hammersley + GGX
 //         NDF importance-sampled convolution (Karis 2013 split-sum IBL) into
 //         mips 1..5 of `prefiltered_env_cube`.
@@ -27,8 +25,6 @@ RWTexture2D<float4> outFace5 : register(u5, space1);
 cbuffer PrefilterParams : register(b0, space2)
 {
     float4 params0; // x = mipSize, y = roughness, z = mode (0=buildSrc, 1=ggxPrefilter), w = hasLiveCube
-    float4 params1; // xyz = sunWorldDir, w = envHotBoost
-    float4 params2; // x = envScale, y = isNight, z = sunStrength, w = unused
 };
 
 static const float PI = 3.14159265359;
@@ -102,21 +98,14 @@ void main(uint3 dtid : SV_DispatchThreadID)
         if (params0.w > 0.5)
         {
             float3 sdr = saturate(srcCube.SampleLevel(linearSampler, N, 0).rgb);
-            float3 lin = decodeSRGB(sdr);
-            float luma = dot(lin, float3(0.2126, 0.7152, 0.0722));
-            float hot = smoothstep(0.62, 1.0, luma);
-            rad = lin * (1.0 + params1.w * hot * hot) * params2.x;
+            rad = decodeSRGB(sdr);
         }
         else
         {
             StageIblData d = loadStageIbl(stageIbl);
             float3 lower = lerp(d.skyGround, d.skyHorizon, smoothstep(-0.35, 0.08, N.y));
             float3 sky = lerp(lower, d.skyZenith, smoothstep(0.05, 0.65, N.y));
-            float3 sunW = dot(params1.xyz, params1.xyz) > 0.25 ? normalize(params1.xyz) : float3(0.0, 1.0, 0.0);
-            float sunAlign = saturate(dot(N, sunW));
-            float halo = pow(sunAlign, 12.0) * smoothstep(-0.05, 0.15, N.y) * lerp(0.15, 0.85, params2.z);
-            float disk = smoothstep(0.9965, 0.9994, sunAlign) * smoothstep(0.0, 0.08, N.y) * params2.z * (params2.y > 0.5 ? 0.35 : 3.5);
-            rad = lerp(sky, max(sky, d.skySunDir), halo) + max(d.sunSpecularLin, d.skySunDir) * disk;
+            rad = sky;
         }
         rad = min(max(rad, 0.0), 8.0);
         writeCubeFace(dtid.z, dtid.xy, float4(rad, 1.0));

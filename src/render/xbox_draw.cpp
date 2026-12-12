@@ -4641,7 +4641,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     c = std::clamp(c, 0.0f, 1.0f);
                     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
                 };
-                float alb_r = 0.45f, alb_g = 0.45f, alb_b = 0.45f, em_boost = 0.0f;
+                float alb_r = 0.45f, alb_g = 0.45f, alb_b = 0.45f, emission = 0.0f;
                 bool has_mat = false;
                 if (indexed_material >= 0x10000u && indexed_material < 0xf0000000u)
                 {
@@ -4687,7 +4687,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         const float eg = cpu.rdf32(indexed_material + 0x68u);
                         const float eb = cpu.rdf32(indexed_material + 0x6cu);
                         if (std::isfinite(er) && std::isfinite(eg) && std::isfinite(eb))
-                            em_boost = std::clamp((std::max)({er, eg, eb}) * 0.5f, 0.0f, 1.0f);
+                            emission = srgb_lin((std::max)({er, eg, eb}));
                     }
                 }
                 const bool slot0_is_2d = !material.diffuse && !material.projector_only &&
@@ -4711,19 +4711,12 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         }
                     }
                 }
-                if (baked_scenery) em_boost = 0.f;
-                else if (!has_mat && emissive_only_material) em_boost = 0.65f;
-                else if (!lighting && !indexed_car && !is_course_scene(scene_id))
-                {
-                    const float unlit_luma = alb_r * 0.2126f + alb_g * 0.7152f + alb_b * 0.0722f;
-                    if (unlit_luma > 0.40f)
-                        em_boost = (std::max)(em_boost, std::clamp((unlit_luma - 0.40f) * 1.5f, 0.0f, 0.90f));
-                }
+                if (baked_scenery) emission = 0.f;
                 const uint32_t packed_albedo =
-                    uint32_t(std::clamp(alb_r, 0.02f, 0.95f) * 255.0f + 0.5f) |
-                    (uint32_t(std::clamp(alb_g, 0.02f, 0.95f) * 255.0f + 0.5f) << 8u) |
-                    (uint32_t(std::clamp(alb_b, 0.02f, 0.95f) * 255.0f + 0.5f) << 16u) |
-                    (uint32_t(std::clamp(em_boost, 0.0f, 1.0f) * 255.0f + 0.5f) << 24u);
+                    uint32_t(std::clamp(alb_r, 0.0f, 1.0f) * 255.0f + 0.5f) |
+                    (uint32_t(std::clamp(alb_g, 0.0f, 1.0f) * 255.0f + 0.5f) << 8u) |
+                    (uint32_t(std::clamp(alb_b, 0.0f, 1.0f) * 255.0f + 0.5f) << 16u) |
+                    (uint32_t(std::clamp(emission, 0.0f, 1.0f) * 255.0f + 0.5f) << 24u);
 
                 auto append_indexed_mesh = [&](const std::array<float, 3>* pos_ptr, size_t pos_count,
                                                const uint32_t* idx_ptr, size_t idx_count)

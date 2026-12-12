@@ -29,7 +29,7 @@ RaySurface ray_surface_trace(RayDesc ray)
     if (!hit.front_face) hit.normal = -hit.normal;
     float4 packed = rtgiUnpackRgba8(attr.packedAlbedo);
     hit.albedo = saturate(packed.rgb * meta.albedoTint.rgb);
-    hit.emission = hit.albedo * (packed.a * 1.5f + meta.albedoTint.a);
+    hit.emission = hit.albedo * (packed.a + meta.albedoTint.a);
     return hit;
 }
 
@@ -118,7 +118,7 @@ float3 direct_light(float3 hitPos, float3 hitN)
                 float NoL = saturate(dot(hitN, -dir));
                 float coneFall = smoothstep(0.55, 0.94, cone);
                 float distFall = 1.0 / (1.0 + dist * 0.14 + distSq * 0.012);
-                directIrr += float3(1.15, 1.02, 0.82) * (hl.fwdIntensity.w * coneFall * distFall * NoL * 2.2);
+                directIrr += float3(1.15, 1.02, 0.82) * (hl.fwdIntensity.w * coneFall * distFall * NoL);
             }
         }
     }

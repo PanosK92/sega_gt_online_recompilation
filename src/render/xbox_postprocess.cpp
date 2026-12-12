@@ -619,9 +619,8 @@ SDL_GPUTexture* XboxGraphics::apply_fidelityfx_ssr(SDL_GPUTexture* input, SDL_GP
         return {cam.view[col] * sign, cam.view[col + 4] * sign, cam.view[col + 8] * sign, 0.f};
     };
     sgt::host::ReflectionCamera ssr_cam{};
-    const bool night_course_ssr = stage_lighting.valid && stage_lighting.from_course_table && stage_lighting.is_night;
-    // Mode 2 = extended sRGB HDR (or night SDR without highlight boost); Mode 3 = extended sRGB SDR (matches expandSdrEnv highlight energy).
-    ssr_cam.projection = {focal[0], focal[1], kNearZ, (hdr_output || night_course_ssr) ? 2.f : 3.f};
+    // Extended sRGB scene input for both display modes.
+    ssr_cam.projection = {focal[0], focal[1], kNearZ, 2.f};
     ssr_cam.eye = {current_inv_view[12], current_inv_view[13], current_inv_view[14], 1.f};
     ssr_cam.right = axis(current_camera, 0);
     ssr_cam.up = axis(current_camera, 1);
@@ -1292,32 +1291,10 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         }
     }
     struct Pass { SceneFilter* filter; bool enabled; const char* name; std::array<float, 4> params; unsigned w, h; unsigned samplers = 1; unsigned storage = 0; };
-    // Calibrate auto-exposure bounds per stage: allow pulling down overly bright daytime
-    // tracks to eliminate the washed-out Xbox look while preserving night/dusk mood and studio depth.
-    const bool is_dark_stage = stage_lighting.valid && (stage_lighting.is_night || stage_lighting.has_headlights);
-    // Continuous 0..1 shadow-protection weight: 0.0 on bright daytime/sunset courses,
-    // up to 0.70 on shadowed dusk/overcast courses (low Bank 0 scenery daylight),
-    // 1.0 on night/headlight stages, and 0.35 for studio/showroom interiors.
-    const float dark_stage_weight = !stage_lighting.valid ? 0.25f
-        : is_dark_stage ? 1.0f
-        : stage_lighting.from_course_table
-            ? std::clamp((0.55f - stage_lighting.scenery_strength) / 0.45f, 0.0f, 0.70f)
-            : 0.35f;
-    const float exposure_target_key = !stage_lighting.valid ? 0.120f
-        : is_dark_stage ? 0.112f
-        : stage_lighting.from_course_table
-            ? (0.118f - 0.016f * std::clamp(stage_lighting.sun_strength, 0.0f, 1.0f))
-            : 0.112f;
-    const float exposure_min = stage_lighting.valid
-        ? (is_dark_stage
-            ? 0.65f
-            : (stage_lighting.from_course_table ? 0.65f : 0.72f))
-        : 0.65f;
-    const float exposure_max = stage_lighting.valid
-        ? (is_dark_stage
-            ? 1.65f
-            : (stage_lighting.from_course_table ? 1.06f : 1.00f))
-        : 1.08f;
+    // Use the same meter for all scenes. Adaptation follows measured luminance.
+    constexpr float exposure_target_key = 0.120f;
+    constexpr float exposure_min = 0.65f;
+    constexpr float exposure_max = 1.65f;
     const bool fuse_contact_ao = contact && ao && !check_geometry;
     const bool fuse_contact_ssgi = contact && indirect && !check_geometry;
     const bool fuse_ao_ssgi = !fuse_contact_ao && ao && indirect && !check_geometry;
@@ -1445,34 +1422,27 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             }
             if (stage_lighting.valid)
             {
-                // Physically balanced daylight sun irradiance so off-screen sunlit asphalt, cars,
-                // and walls radiate rich warm bounce light cleanly without 1-spp fireflies.
-                const float sun_scale = stage_lighting.is_night ? 0.72f : (5.40f * (std::max)(stage_lighting.sun_strength, 0.55f));
+                // Xbox diffuse light includes the Lambertian 1/pi. The ray shaders
+                // apply it at the hit, so convert the light bank to irradiance here.
+                constexpr float pi = 3.14159265359f;
                 rp.sun_dir_strength = {stage_lighting.sun_world_dir[0], stage_lighting.sun_world_dir[1], stage_lighting.sun_world_dir[2],
                                        stage_lighting.sun_strength};
-                rp.sun_color_shadow = {stage_lighting.sun_diffuse_linear[0] * sun_scale,
-                                       stage_lighting.sun_diffuse_linear[1] * sun_scale,
-                                       stage_lighting.sun_diffuse_linear[2] * sun_scale,
+                rp.sun_color_shadow = {stage_lighting.sun_diffuse_linear[0] * pi,
+                                       stage_lighting.sun_diffuse_linear[1] * pi,
+                                       stage_lighting.sun_diffuse_linear[2] * pi,
                                        stage_lighting.direct_share};
                 const auto& sky = stage_lighting.fallback_sky_linear;
                 const auto& gnd = stage_lighting.fallback_ground_linear;
-                const float sky_gain = stage_lighting.is_night ? 0.50f : (parked ? 0.95f : 1.25f);
-                rp.sky_zenith = {sky[0] * sky_gain, sky[1] * sky_gain, sky[2] * sky_gain, 1.0f};
-                rp.sky_horizon = {(sky[0] * 0.72f + stage_lighting.sun_diffuse_linear[0] * 0.28f) * sky_gain,
-                                  (sky[1] * 0.72f + stage_lighting.sun_diffuse_linear[1] * 0.28f) * sky_gain,
-                                  (sky[2] * 0.72f + stage_lighting.sun_diffuse_linear[2] * 0.28f) * sky_gain,
-                                  stage_lighting.is_night ? 1.0f : 0.0f};
-                rp.sky_sun_side = {(sky[0] * 0.45f + stage_lighting.sun_diffuse_linear[0] * 0.55f) * sky_gain,
-                                   (sky[1] * 0.45f + stage_lighting.sun_diffuse_linear[1] * 0.55f) * sky_gain,
-                                   (sky[2] * 0.45f + stage_lighting.sun_diffuse_linear[2] * 0.55f) * sky_gain,
-                                   parked ? 1.0f : 0.0f};
-                rp.sky_ground = {gnd[0] * 0.95f, gnd[1] * 0.95f, gnd[2] * 0.95f, 1.0f};
+                rp.sky_zenith = {sky[0], sky[1], sky[2], 1.0f};
+                rp.sky_horizon = {sky[0], sky[1], sky[2], stage_lighting.is_night ? 1.0f : 0.0f};
+                rp.sky_sun_side = {sky[0], sky[1], sky[2], parked ? 1.0f : 0.0f};
+                rp.sky_ground = {gnd[0], gnd[1], gnd[2], 1.0f};
                 rp.local_light_count = (std::min)(stage_lighting.local_light_count, 4u);
                 for (uint32_t li = 0; li < rp.local_light_count; ++li)
                 {
                     const auto& sl = stage_lighting.local_lights[li];
                     rp.local_lights[li].pos_range = {sl.world_pos[0], sl.world_pos[1], sl.world_pos[2], sl.range};
-                    rp.local_lights[li].color_type = {sl.diffuse_linear[0] * (parked ? 1.65f : 2.60f), sl.diffuse_linear[1] * (parked ? 1.65f : 2.60f), sl.diffuse_linear[2] * (parked ? 1.65f : 2.60f), float(sl.type)};
+                    rp.local_lights[li].color_type = {sl.diffuse_linear[0] * pi, sl.diffuse_linear[1] * pi, sl.diffuse_linear[2] * pi, float(sl.type)};
                     rp.local_lights[li].dir_atten = {sl.world_dir[0], sl.world_dir[1], sl.world_dir[2], sl.attenuation[0]};
                     rp.local_lights[li].atten_extra = {sl.attenuation[1], sl.attenuation[2], sl.weight, 0.0f};
                 }
@@ -1774,7 +1744,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             filter->height = h;
             const std::array<float, 4> fused_constants[]{
                 params,
-                {use_exposure ? 1.f : 0.f, use_bloom ? 1.f : 0.f, dark_stage_weight, display_headroom},
+                {use_exposure ? 1.f : 0.f, use_bloom ? 1.f : 0.f, 0.f, display_headroom},
                 {float(w), float(h), 1.f / float(w), 1.f / float(h)}};
             auto* cmd = draw_commands();
             const SDL_GPUStorageTextureReadWriteBinding out_binding{pass_output, 0, 0, false};
@@ -2667,7 +2637,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         {
             const std::array<float, 4> grade_constants[]{
                 params,
-                {use_exposure ? 1.f : 0.f, use_bloom ? 1.f : 0.f, dark_stage_weight, fuse_tonemap_cas_linear ? 1.f : 0.f}};
+                {use_exposure ? 1.f : 0.f, use_bloom ? 1.f : 0.f, 0.f, fuse_tonemap_cas_linear ? 1.f : 0.f}};
             SDL_PushGPUFragmentUniformData(cmd, 0, grade_constants, sizeof(grade_constants));
         }
         else SDL_PushGPUFragmentUniformData(cmd, 0, params.data(), sizeof(params));

@@ -536,8 +536,7 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
     {
 #ifdef XBOX_REFLECTION_MASK
         bool hasTexAlbedo = true;
-        float authoredStrength = saturate(max((dotFactor.a + dotFactor.b) * 2.0, 0.35));
-        float envMask = saturate(reflectionMask.Sample(maskSampler, maskUV.xy / maskUV.z).r) * authoredStrength;
+        float envMask = saturate(reflectionMask.Sample(maskSampler, maskUV.xy / maskUV.z).r * dotFactor.a + dotFactor.b);
 #else
         bool blendTexAfterLit = (reflVariant == 0u) && (reflectionBlend.z == 1 || reflectionBlend.z == 2 || reflectionBlend.z == 3);
         bool hasTexAlbedo;
@@ -546,13 +545,13 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
         {
             hasTexAlbedo = false;
             bool additiveVar = (alphaTest.w == 13) || (reflVariant == 2u && reflectionBlend.x == 0);
-            envMask = additiveVar ? 1.0 : saturate(max(dotFactor.a * 2.1, 0.45));
+            envMask = additiveVar ? 1.0 : saturate(dotFactor.a);
         }
         else if (reflVariant == 3u)
         {
             hasTexAlbedo = (reflectionBlend.z == 0 && alphaTest.w != 13);
             bool additiveVar = (alphaTest.w != 17 && reflectionBlend.x == 0);
-            envMask = additiveVar ? 1.0 : saturate(max(dotFactor.a * 2.0, 0.40));
+            envMask = additiveVar ? 1.0 : saturate(dotFactor.a);
         }
         else
         {
@@ -561,16 +560,7 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
                             alphaTest.w == 25 || alphaTest.w == 36 || reflectionBlend.z == 5 || reflectionBlend.z == 6);
             bool additiveCube = (alphaTest.w == 3 && (reflectionBlend.x == 0 || reflectionBlend.y == 0)) ||
                                 alphaTest.w == 14 || alphaTest.w == 25 || alphaTest.w == 36;
-            envMask = additiveCube
-                ? 1.0
-                : hasTexAlbedo ? saturate(max((dotFactor.a + dotFactor.b) * 1.9, 0.35))
-                               : saturate(max((dotFactor.a + dotFactor.b) * 2.1, 0.40));
-            // Combiners 6/10/14 multiply cubemap reflection by texel.rgb; mask non-glass dark cutouts.
-            if ((alphaTest.w == 6 || alphaTest.w == 10 || alphaTest.w == 14) && (lightingOptions.x & 256u) == 0u)
-            {
-                float texMaskLuma = dot(texel.rgb, float3(0.2126, 0.7152, 0.0722));
-                envMask *= lerp(0.15, 1.0, smoothstep(0.02, 0.20, texMaskLuma));
-            }
+            envMask = additiveCube ? 1.0 : saturate(dotFactor.a + dotFactor.b);
         }
 #endif
         float litAlpha = 1;
