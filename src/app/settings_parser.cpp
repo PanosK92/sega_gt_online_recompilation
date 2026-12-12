@@ -63,11 +63,9 @@ constexpr BoolGraphicsKey graphics_bool_keys[]{
     {"ibl", &GraphicsSettings::ibl},
     {"per_pixel_lighting", &GraphicsSettings::per_pixel_lighting},
     {"factory_paints", &GraphicsSettings::factory_paints},
-    {"screen_space_lighting", &GraphicsSettings::screen_space_lighting},
     {"gtao", &GraphicsSettings::gtao},
     {"shadows", &GraphicsSettings::shadows},
     {"ssr", &GraphicsSettings::ssr},
-    {"ssgi", &GraphicsSettings::ssgi},
     {"path_traced_gi", &GraphicsSettings::path_traced_gi},
     {"volumetric_lighting", &GraphicsSettings::volumetric_lighting},
     {"bloom", &GraphicsSettings::bloom},
@@ -101,6 +99,7 @@ constexpr const char* retired_occlusion_keys[]{
 };
 
 constexpr const char* retired_graphics_bool_keys[]{
+    "ssgi",
     "fxaa",
     "soft_shadows",
     "material_detail",
@@ -473,6 +472,13 @@ void parse_graphics_setting(ParseState& s, const std::string& section, const std
         (void)s.parse_bool(key, value);
         return;
     }
+    if (key == "screen_space_lighting")
+    {
+        s.require_unique(key, key);
+        const bool enabled = s.parse_bool(key, value);
+        if (!s.seen_flags.count("gtao")) s.result.graphics.gtao = enabled;
+        return;
+    }
     for (const auto& entry : graphics_bool_keys)
     {
         if (key != entry.key && !(key == "sun_shadows" && std::string_view(entry.key) == "shadows"))
@@ -515,6 +521,11 @@ void parse_graphics_setting(ParseState& s, const std::string& section, const std
         s.seen_multiplier = true;
         try
         {
+            if (value == "auto")
+            {
+                s.result.graphics.resolution_multiplier = 0;
+                return;
+            }
             s.result.graphics.resolution_multiplier = parse_resolution_multiplier(value);
             render_resolution(s.result.graphics.resolution_multiplier);
         }
@@ -549,12 +560,6 @@ void finalize_settings(ParseState& s, bool migrate)
     // Merged controls drive their grouped passes unless a legacy file sets a sub-key explicitly.
     gfx.fxaa = false;
     gfx.dynamic_reflections = true;
-    if (!s.seen_flags.count("screen_space_lighting") && (s.seen_flags.count("gtao") || s.seen_flags.count("ssgi")))
-        gfx.screen_space_lighting = gfx.gtao || gfx.ssgi;
-    if (!s.seen_flags.count("gtao"))
-        gfx.gtao = gfx.screen_space_lighting;
-    if (!s.seen_flags.count("ssgi"))
-        gfx.ssgi = gfx.screen_space_lighting;
     if (!s.seen_flags.count("track_lighting"))
         gfx.track_lighting = gfx.pbr;
     if (!s.seen_flags.count("ibl"))
@@ -563,13 +568,10 @@ void finalize_settings(ParseState& s, bool migrate)
         gfx.per_pixel_lighting = gfx.pbr;
     if (!s.seen_flags.count("headlight_illumination"))
         gfx.headlight_illumination = gfx.pbr;
+    if (gfx.backend == "vulkan")
+        gfx.path_traced_gi = false;
     if (gfx.path_traced_gi)
-    {
         gfx.ssr = false;
-        gfx.screen_space_lighting = false;
-        gfx.gtao = false;
-        gfx.ssgi = false;
-    }
     if (!s.seen_flags.count("auto_exposure"))
         gfx.auto_exposure = gfx.gran_turismo_7_tonemapping;
     if (!s.seen_flags.count("game.car_shop_turntable"))
@@ -595,9 +597,9 @@ void finalize_settings(ParseState& s, bool migrate)
 
 void log_parsed_settings(const std::filesystem::path& path, const GraphicsSettings& gfx)
 {
-    std::printf("Graphics settings: %s; requested backend=%s, window_mode=%s, resolution multiplier=%u, anisotropic filtering=%s.\n",
+    std::printf("Graphics settings: %s; requested backend=%s, window_mode=%s, resolution multiplier=%s, anisotropic filtering=%s.\n",
                 path.u8string().c_str(), gfx.backend.c_str(), gfx.window_mode.c_str(),
-                gfx.resolution_multiplier, gfx.anisotropic_filtering ? "16x" : "off");
+                gfx.resolution_multiplier ? std::to_string(gfx.resolution_multiplier).c_str() : "auto", gfx.anisotropic_filtering ? "16x" : "off");
     std::printf("Presentation: %s.\n",
                 gfx.ultrawide ? "21:9 ultrawide" : gfx.widescreen ? "16:9 widescreen" : "4:3 standard");
     std::printf("Lighting passes: pbr=%s, ibl=%s, per_pixel=%s, gtao=%s, screen_space_shadows=%s.\n",
@@ -640,7 +642,8 @@ void migrate_settings_file(const std::filesystem::path& path, const PcSettings& 
 
     if (values.count("game.iso") && !values.count("files.iso"))
         values["files.iso"] = values["game.iso"];
-    values["graphics.upscaler"] = result.graphics.upscaler == "auto" ? "fsr" : result.graphics.upscaler;
+    values["graphics.upscaler"] = result.graphics.upscaler;
+    values["graphics.gtao"] = result.graphics.gtao ? "true" : "false";
     values["graphics.upscaler_mode"] = result.graphics.upscaler_mode;
     values["graphics.shadows"] = result.graphics.shadows ? "true" : "false";
     values["game.aspect_ratio"] = result.graphics.ultrawide ? "2" : result.graphics.widescreen ? "1" : "0";

@@ -816,7 +816,7 @@ float3 pbrShadeUnlit(float3 eyePos, float3 eyeNormal, float3 baseRgb, float3 tex
     bool allowSsrUnlit = !suppressScreenRefl && (smoothSurface || polishedFloor || (!isAsphalt && rough < 0.42));
     float ssrWeightUnlit = allowSsrUnlit ? saturate(max(envBrdf.r, max(envBrdf.g, envBrdf.b)) * specAo * distFade) : 0.0;
     // Output smooth per-pixel normal with positive roughness whenever we have interpolated vertex normals
-    // or an HD normal map so ao_geometry / ao_apply / GTAO / SSGI / RTGI all use per-pixel normals.
+    // or an HD normal map so ao_geometry / ao_apply / GTAO / RTGI all use per-pixel normals.
     float signedRough = (hasVertexNormal || gHasHdNormal) ? max(rough, 0.04) : -max(rough, 0.04);
     gSsrSurfaceOut = float4(encodeOctNormal(N), ssrWeightUnlit, signedRough);
     return lerp(bakedLin, shadedLin, distFade);

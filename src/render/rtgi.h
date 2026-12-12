@@ -109,7 +109,7 @@ public:
 
     // Resolve diffuse irradiance / pi and sky visibility into an ao_w x ao_h RGBA16F texture,
     // and (when ssr_surface is provided) DXR 1.1 Hardware Ray-Traced Specular Reflections.
-    // Returns nullptr if RTGI cannot run this frame (unsupported devices use SSGI).
+    // Returns nullptr if RTGI cannot run this frame.
     SDL_GPUTexture* render(SDL_GPUCommandBuffer* command,
                            SDL_GPUTexture* scene_color,
                            SDL_GPUTexture* ao_geometry,

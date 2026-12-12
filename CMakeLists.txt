@@ -347,17 +347,14 @@ compile_shader(xbox_scene_depth      frag "${SHADER_SRC_DIR}/xbox_scene_depth.fr
 compile_shader(xbox_camera_velocity  frag "${SHADER_SRC_DIR}/xbox_camera_velocity.frag.hlsl" PROFILE ps_6_0)
 compile_shader(xbox_visible_reflection frag "${SHADER_SRC_DIR}/xbox_visible_reflection.frag.hlsl" PROFILE ps_6_0)
 
-# Post-processing, lighting, AO, SSGI, SSR, shafts, bloom, exposure, tone mapping, AA
+# Post-processing, lighting, AO, RTGI, SSR, shafts, bloom, exposure, tone mapping, AA
 compile_shader(xbox_temporal_prepare frag "${SHADER_SRC_DIR}/xbox_temporal_prepare.frag.hlsl" PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(xbox_temporal_output  frag "${SHADER_SRC_DIR}/xbox_temporal_output.frag.hlsl"  PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(xbox_fg_prepare       frag "${SHADER_SRC_DIR}/xbox_fg_prepare.frag.hlsl"       PROFILE ps_6_0)
 compile_shader(xbox_ao_geometry      frag "${SHADER_SRC_DIR}/xbox_ao_geometry.frag.hlsl"  PROFILE ps_6_0)
 compile_shader(xbox_ao_apply         frag "${SHADER_SRC_DIR}/xbox_ao_apply.frag.hlsl"     PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")
 compile_shader(xbox_contact_apply    frag "${SHADER_SRC_DIR}/xbox_ao_apply.frag.hlsl"     PROFILE ps_6_0 DEFINES XBOX_CONTACT_SHADOWS=1 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")
-compile_shader(xbox_ssgi_trace       frag "${SHADER_SRC_DIR}/xbox_ssgi_trace.frag.hlsl"   PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
-compile_shader(xbox_ssgi_resolve     frag "${SHADER_SRC_DIR}/xbox_ssgi_resolve.frag.hlsl" PROFILE ps_6_0)
-compile_shader(xbox_ssgi_temporal    frag "${SHADER_SRC_DIR}/xbox_ssgi_temporal.frag.hlsl" PROFILE ps_6_0)
-compile_shader(xbox_ssgi_apply       frag "${SHADER_SRC_DIR}/xbox_ssgi_apply.frag.hlsl"   PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
+compile_shader(xbox_rtgi_apply       frag "${SHADER_SRC_DIR}/xbox_rtgi_apply.frag.hlsl"   PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(xbox_headlights_apply frag "${SHADER_SRC_DIR}/xbox_headlights_apply.frag.hlsl" PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")
 compile_shader(xbox_ssr_apply        frag "${SHADER_SRC_DIR}/xbox_ssr_apply.frag.hlsl"    PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(ssr_composite         frag "${SHADER_SRC_DIR}/ssr_composite.frag.hlsl"     PROFILE ps_6_0)

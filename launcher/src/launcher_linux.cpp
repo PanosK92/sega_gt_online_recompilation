@@ -197,7 +197,7 @@ std::string serialize(const std::vector<Field>& fields)
     std::string out, section;
     for (const auto& f : fields)
     {
-        if (f.kind == Kind::action)
+        if (f.kind == Kind::action || f.transient)
             continue;
         if (f.section != section)
         {
@@ -243,7 +243,7 @@ void validate(const Config& config, const std::vector<Field>& fields)
         if (field.key.empty() || !keys.insert(field.section + "." + field.key).second ||
             field.category < 0 || field.category >= int(config.sections.size()) - 1)
             throw std::runtime_error("Invalid or duplicate launcher field");
-        if (field.kind == Kind::action && !config.action_command)
+        if (field.kind == Kind::action && !field.disclosure && !config.action_command)
             throw std::runtime_error("Launcher action has no command callback");
         if (field.kind == Kind::disc)
             ++discs;
@@ -810,6 +810,8 @@ int run(const Config& config)
 
         auto field_dimmed_impl = [&](auto&& self, const Field& f, int depth) -> bool
         {
+            if (f.transient || f.disclosure) return false;
+            if (f.hidden) return true;
             if (depth > 8)
                 return false;
             if (f.unavailable)
@@ -970,11 +972,15 @@ int run(const Config& config)
             for (int i = 0; i < int(fields.size()); ++i)
             {
                 const auto& f = fields[i];
-                if (f.kind == Kind::disc || f.preparation)
+                if (f.kind == Kind::disc || f.preparation || !visible_setting(fields, f, !q_low.empty()))
                     continue;
                 if (!q_low.empty())
                 {
-                    const auto hay = lower(f.label + L" " + f.summary + L" " + wide(f.help) + L" " + wide(f.key));
+                    auto hay = lower(f.label + L" " + f.summary + L" " + wide(f.help + " " + f.key + " " + f.group) +
+                                     L" " + config.sections[f.category].name);
+                    for (const auto& parent : fields)
+                        if (parent.disclosure && parent.key == f.group)
+                            hay += L" " + lower(parent.label);
                     if (hay.find(q_low) == std::wstring::npos)
                         continue;
                 }
@@ -1051,7 +1057,7 @@ int run(const Config& config)
                 }
                 else if (f.kind == Kind::action || f.kind == Kind::binding)
                 {
-                    hits.push_back({{x + w - 160.f, y + 22.f, 146.f, 32.f}, fi, -1, false});
+                    hits.push_back({f.disclosure ? card_rects[vi] : SDL_FRect{x + w - 160.f, y + 22.f, 146.f, 32.f}, fi, -1, false});
                 }
 
                 row_h = std::max(row_h, h);
@@ -1239,11 +1245,13 @@ int run(const Config& config)
                                             }
                                         }
                                     }
+                                    if (config.refresh) config.refresh(fields, &f);
                                     mark_dirty();
                                 }
                                 else if (f.kind == Kind::choice && hb.choice_index >= 0)
                                 {
                                     f.value = f.choices[hb.choice_index];
+                                    if (config.refresh) config.refresh(fields, &f);
                                     mark_dirty();
                                 }
                                 else if (f.kind == Kind::slider && hb.is_slider)
@@ -1256,6 +1264,10 @@ int run(const Config& config)
                                 {
                                     focused_field = hb.field_index;
                                     SDL_StartTextInput(window);
+                                }
+                                else if (f.disclosure)
+                                {
+                                    f.expanded = !f.expanded;
                                 }
                                 else if (f.kind == Kind::action && config.action_command)
                                 {
@@ -1476,7 +1488,7 @@ int run(const Config& config)
                     stroke_rect(renderer, bb, k_border, alpha);
                     const std::string lbl = (f.kind == Kind::binding && config.binding_text)
                                                 ? utf8(config.binding_text(f))
-                                                : "Open";
+                                                : f.disclosure ? (f.expanded ? "Hide" : "Show") : "Open";
                     text.draw_centered(lbl, bb, 12, k_ink, true, alpha);
                 }
             }

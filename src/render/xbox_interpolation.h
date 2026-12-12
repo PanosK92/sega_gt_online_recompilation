@@ -480,7 +480,7 @@ struct XboxInterpolationState
 
     std::unordered_map<SDL_GPUTexture*, XboxReplayTarget> mirror_targets;
 
-    // Sub-frame temporal continuity tracking for DLSS/FSR/XeSS/AO/SSGI/SSR/motion blur.
+    // Sub-frame temporal continuity tracking for DLSS/FSR/XeSS/AO/RTGI/SSR/motion blur.
     uint64_t render_frame_counter = 1;
     bool has_last_rendered_cam = false;
     std::array<float, 16> last_rendered_view{};

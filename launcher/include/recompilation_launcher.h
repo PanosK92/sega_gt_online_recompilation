@@ -56,6 +56,9 @@ struct Field
     std::wstring placeholder;
     HWND control = nullptr;
     D2D1_RECT_F rect{};
+    // Presentation state only. A disclosure is a local action, never a child process.
+    std::string group;
+    bool disclosure = false, expanded = false, transient = false, hidden = false;
     bool shown = false, stacked = false;
     float on = 0, hover = 0, summary_height = 0;
 };
@@ -99,7 +102,23 @@ struct Config
     std::function<std::wstring(const Field&, const std::string&)> segment_label;
     std::function<std::wstring(const Field&)> summary;
     std::function<std::wstring(const Field&)> slider_text;
+    // Update dependent values and visibility in place. Null means refresh without applying a preset.
+    std::function<void(std::vector<Field>&, const Field*)> refresh;
 };
+
+inline bool visible_setting(const std::vector<Field>& fields, const Field& f, bool searching)
+{
+    if (searching)
+        return !f.disclosure;
+    if (f.hidden)
+        return false;
+    if (f.group.empty())
+        return true;
+    for (const auto& parent : fields)
+        if (parent.disclosure && parent.key == f.group)
+            return parent.expanded && !parent.hidden;
+    return false;
+}
 
 void validate(const Config& config, const std::vector<Field>& fields);
 int run(const Config& config);

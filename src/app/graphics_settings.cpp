@@ -174,7 +174,6 @@ bool apply_effect_switches(SDL_Renderer* renderer, const GraphicsSettings& setti
            SDL_SetBooleanProperty(props, "sgt.factory_paints", settings.factory_paints) &&
            SDL_SetBooleanProperty(props, "sgt.gtao", settings.gtao) &&
            SDL_SetBooleanProperty(props, "sgt.ssr", settings.ssr) &&
-           SDL_SetBooleanProperty(props, "sgt.ssgi", settings.ssgi) &&
            SDL_SetBooleanProperty(props, "sgt.path_traced_gi", settings.path_traced_gi) &&
            SDL_SetBooleanProperty(props, "sgt.volumetric_lighting", settings.volumetric_lighting) &&
            SDL_SetBooleanProperty(props, "sgt.bloom", settings.bloom) &&
@@ -314,12 +313,12 @@ bool effect_switches_changed(const GraphicsSettings& a, const GraphicsSettings& 
     return std::tie(a.fxaa, a.anisotropic_filtering, a.gran_turismo_7_tonemapping, a.motion_blur,
                     a.depth_of_field, a.hd_textures, a.pbr, a.ibl, a.per_pixel_lighting, a.factory_paints, a.gtao, a.shadows, a.ssr,
                     a.track_lighting, a.headlight_illumination, a.dynamic_reflections,
-                    a.auto_exposure, a.fidelityfx_cas, a.ssgi, a.path_traced_gi, a.bloom,
+                    a.auto_exposure, a.fidelityfx_cas, a.path_traced_gi, a.bloom,
                     a.volumetric_lighting) !=
            std::tie(b.fxaa, b.anisotropic_filtering, b.gran_turismo_7_tonemapping, b.motion_blur,
                     b.depth_of_field, b.hd_textures, b.pbr, b.ibl, b.per_pixel_lighting, b.factory_paints, b.gtao, b.shadows, b.ssr,
                     b.track_lighting, b.headlight_illumination, b.dynamic_reflections,
-                    b.auto_exposure, b.fidelityfx_cas, b.ssgi, b.path_traced_gi, b.bloom,
+                    b.auto_exposure, b.fidelityfx_cas, b.path_traced_gi, b.bloom,
                     b.volumetric_lighting);
 }
 } // namespace
@@ -550,8 +549,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, "gpu");
     SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_PRESENT_VSYNC_NUMBER, vsync ? 1 : 0);
     SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
-    if (driver())
-        SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver());
+    SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver());
     if (SDL_getenv("SGT_GPU_DEBUG") != nullptr)
     {
         SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_VERBOSE);
@@ -574,7 +572,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
                 SDL_GetFloatProperty(window_props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1),
                 SDL_GetVersion());
 #ifdef _WIN32
-    const bool want_d3d12 = !driver() || std::strcmp(driver(), "direct3d12") == 0;
+    const bool want_d3d12 = std::strcmp(driver(), "direct3d12") == 0;
     if (want_d3d12)
         enable_d3d12_dred();
     if (frame_generation)
@@ -603,6 +601,15 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
         SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
         renderer = SDL_CreateRendererWithProperties(props);
     }
+#ifdef _WIN32
+    if (!renderer && backend == "auto")
+    {
+        std::printf("Direct3D 12 unavailable: %s. Trying Vulkan in SDR.\n", SDL_GetError());
+        SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+        SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
+        renderer = SDL_CreateRendererWithProperties(props);
+    }
+#endif
     SDL_DestroyProperties(props);
     if (!renderer)
         throw std::runtime_error("Cannot create renderer backend '" + backend + "' (settings.ini): " + SDL_GetError());
@@ -610,7 +617,6 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     const auto rprops = SDL_GetRendererProperties(renderer);
     const bool init_ok =
         SDL_SetNumberProperty(rprops, "sgt.race_frame_limit", race_frame_limit) &&
-        SDL_SetNumberProperty(rprops, "sgt.resolution_multiplier", resolution_multiplier) &&
         SDL_SetNumberProperty(rprops, "sgt.mirror_resolution_multiplier", mirror_resolution_multiplier) &&
         SDL_SetBooleanProperty(rprops, "sgt.hd", xbox_hd) &&
         apply_aspect_ratio(renderer, window, widescreen, ultrawide, ultrawide) &&
@@ -620,8 +626,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
         SDL_SetNumberProperty(rprops, "sgt.race_extra_laps", gameplay.race_extra_laps) &&
         apply_randomizer_settings(rprops, gameplay) &&
         SDL_SetStringProperty(rprops, "sgt.window_mode", window_mode.c_str()) &&
-        SDL_SetBooleanProperty(rprops, "sgt.dlss.enabled", dlss_enabled) &&
-        SDL_SetStringProperty(rprops, "sgt.upscaler", upscaler.c_str()) &&
+        SDL_SetBooleanProperty(rprops, "sgt.upscaler.auto", upscaler == "auto") &&
         SDL_SetStringProperty(rprops, "sgt.fsr.mode", upscaler_mode.c_str()) &&
         SDL_SetStringProperty(rprops, "sgt.xess.mode", upscaler_mode.c_str()) &&
         SDL_SetStringProperty(rprops, "sgt.dlss.mode", upscaler_mode == "native" ? "dlaa" : upscaler_mode.c_str()) &&
@@ -656,14 +661,6 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     if (auto* gpu_device = SDL_GetGPURendererDevice(renderer))
     {
         const char* active_driver = SDL_GetGPUDeviceDriver(gpu_device);
-        char milestone[192]{};
-        std::snprintf(milestone, sizeof(milestone),
-                      "GPU ready: %s %dx (mirror %dx) hdr=%d upscaler=%s/%s fg=%d upgrades=%d",
-                      active_driver ? active_driver : "unknown", resolution_multiplier,
-                      mirror_resolution_multiplier, renderer_hdr(renderer) ? 1 : 0,
-                      upscaler.c_str(), upscaler_mode.c_str(), frame_generation::active() ? 1 : 0,
-                      graphics_upgrades ? 1 : 0);
-        crash_context(milestone);
 #ifdef _WIN32
         if (active_driver && std::strcmp(active_driver, "direct3d12") == 0)
         {
@@ -675,6 +672,28 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
             }
         }
 #endif
+        const auto* display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        const unsigned scale = resolution_multiplier ? resolution_multiplier :
+            automatic_scale(display ? display->h : 0, d3d12_dedicated_vram_mb());
+        const bool dx12 = active_driver && std::strcmp(active_driver, "direct3d12") == 0;
+        const char* selected = !dx12 ? "off" : upscaler == "auto" ? automatic_upscaler(d3d12_vendor_id()) : upscaler.c_str();
+        if (!SDL_SetNumberProperty(rprops, "sgt.resolution_multiplier", scale) ||
+            !SDL_SetStringProperty(rprops, "sgt.upscaler", selected))
+        {
+            const std::string message = SDL_GetError();
+            set_crash_d3d12_device(nullptr);
+            SDL_DestroyRenderer(renderer);
+            throw std::runtime_error("Cannot configure GPU defaults: " + message);
+        }
+        char milestone[192]{};
+        std::snprintf(milestone, sizeof(milestone),
+                      "GPU ready: %s %dx (mirror %dx) hdr=%d upscaler=%s/%s fg=%d upgrades=%d",
+                      active_driver ? active_driver : "unknown", scale,
+                      mirror_resolution_multiplier, renderer_hdr(renderer) ? 1 : 0,
+                      selected, upscaler_mode.c_str(), frame_generation::active() ? 1 : 0,
+                      graphics_upgrades ? 1 : 0);
+        crash_context(milestone);
+        std::puts(milestone);
     }
     return renderer;
 }
@@ -760,7 +779,7 @@ bool renderer_factory_paints(SDL_Renderer* r)
 
 bool renderer_gtao(SDL_Renderer* r)
 {
-    return !renderer_path_traced_gi(r) && read_upgraded_bool(r, "sgt.gtao", false);
+    return read_upgraded_bool(r, "sgt.gtao", true);
 }
 
 bool renderer_shadows(SDL_Renderer* r)
@@ -771,11 +790,6 @@ bool renderer_shadows(SDL_Renderer* r)
 bool renderer_ssr(SDL_Renderer* r)
 {
     return !renderer_path_traced_gi(r) && read_upgraded_bool(r, "sgt.ssr", true);
-}
-
-bool renderer_ssgi(SDL_Renderer* r)
-{
-    return !renderer_path_traced_gi(r) && read_upgraded_bool(r, "sgt.ssgi", true);
 }
 
 bool renderer_path_traced_gi(SDL_Renderer* r)

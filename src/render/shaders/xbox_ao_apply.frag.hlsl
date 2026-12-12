@@ -9,7 +9,7 @@ Texture2D<float> playerShadow : register(t5, space2);
 Texture2D<float4> pbrSpec : register(t6, space2);
 Texture2D<float> pointShadow : register(t7, space2);
 Texture2D<float4> aoVisibility : register(t8, space2);
-Texture2D<float4> ssgiBounce : register(t9, space2);
+Texture2D<float4> rtgiBounce : register(t9, space2);
 Texture2D<float4> ssrSurface : register(t10, space2);
 ByteAddressBuffer stageIbl : register(t11, space2);
 SamplerState colorSampler : register(s0, space2);
@@ -21,21 +21,21 @@ SamplerComparisonState playerShadowSampler : register(s5, space2);
 SamplerState specSampler : register(s6, space2);
 SamplerComparisonState pointShadowSampler : register(s7, space2);
 SamplerState aoVisSampler : register(s8, space2);
-SamplerState ssgiSampler : register(s9, space2);
+SamplerState rtgiSampler : register(s9, space2);
 SamplerState ssrSurfaceSampler : register(s10, space2);
 #else
 Texture2D<float4> visibility : register(t1, space2);
 Texture2D<float> sceneDepth : register(t2, space2);
 Texture2D<float4> surfaces : register(t3, space2);
 Texture2D<float4> pbrSpec : register(t4, space2);
-Texture2D<float4> ssgiBounce : register(t5, space2);
+Texture2D<float4> rtgiBounce : register(t5, space2);
 ByteAddressBuffer stageIbl : register(t6, space2);
 SamplerState colorSampler : register(s0, space2);
 SamplerState aoSampler : register(s1, space2);
 SamplerState depthSampler : register(s2, space2);
 SamplerState surfaceSampler : register(s3, space2);
 SamplerState specSampler : register(s4, space2);
-SamplerState ssgiSampler : register(s5, space2);
+SamplerState rtgiSampler : register(s5, space2);
 #endif
 #include "xbox_stage_ibl.hlsli"
 cbuffer Settings : register(b0, space3)
@@ -59,14 +59,14 @@ cbuffer Settings : register(b0, space3)
     float4 pointLightColor;   // xyz = linear diffuse, w = shadow weight (0 = inactive)
     float4 pointLightAtten;   // x = att0, y = att1, z = att2, w = 1 / pointTileSize
     float4 pointShadowProj;   // x = zNear, y = zFar, z = physical light radius (m), w = dir shadow weight
-    float4 aoParams;          // x = aoIntensity (0=disabled), y = ssgiIntensity (0=disabled), z = bentNormals (0/1), w = sunShare
+    float4 aoParams;          // x = aoIntensity (0=disabled), y = rtgiIntensity (0=disabled), z = bentNormals (0/1), w = sunShare
     float4 aoViewUp;          // xyz = world up in view space, w = sunShare
     float4 aoSunLight;        // xyz = eye-space sun direction, w = unused
 #else
     float4 viewUp;     // xyz = world up in view space, w = direct sun share
     float4 sunLight;   // xyz = eye-space sun direction, w = bit0 bentNormals, bit1 pbrSpecValid
     float4 mirrorRect; // normalized UV rect (x0, y0, x1, y1) of rear-view mirror to exclude
-    float4 ssgiParams; // x = fused SSGI bounce intensity (0 = disabled)
+    float4 rtgiParams; // x = fused RTGI bounce intensity (0 = disabled)
 #endif
 };
 
@@ -580,13 +580,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float aoDistFade = fuseAo ? (1.0 - smoothstep(100.0, 180.0, eyeZ)) : 0.0;
     bool doAo = fuseAo && aoDistFade > 0.001;
     bool rtgiActive = aoSunLight.w > 0.5;
-    float giMaxDist = rtgiActive ? 650.0 : 58.0;
-    float giFadeStart = rtgiActive ? 420.0 : 28.0;
-    bool doSsgi = aoParams.y > 0.001 && eyeZ < giMaxDist;
-    float ssgiFarFade = doSsgi ? (1.0 - smoothstep(giFadeStart, giMaxDist, eyeZ)) : 0.0;
-    doSsgi = doSsgi && ssgiFarFade > 0.001;
+    float giMaxDist = 650.0;
+    float giFadeStart = 420.0;
+    bool doRtgi = aoParams.y > 0.001 && eyeZ < giMaxDist;
+    float rtgiFarFade = doRtgi ? (1.0 - smoothstep(giFadeStart, giMaxDist, eyeZ)) : 0.0;
+    doRtgi = doRtgi && rtgiFarFade > 0.001;
     bool inShadowRange = eyeZ <= sunForward.w;
-    if (eyeZ <= 0.01 || (!inShadowRange && !doAo && !doSsgi)) return color;
+    if (eyeZ <= 0.01 || (!inShadowRange && !doAo && !doRtgi)) return color;
 
     float3 p = float3((uv * float2(2, -2) + float2(-1, 1) - focalOffset.zw) * eyeZ / focalOffset.xy, eyeZ);
     float3 V = normalize(-p);
@@ -603,11 +603,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float3 N = V;
     float ao = 1.0;
     float3 B = 0.0;
-    float3 ssgiIncident = 0.0;
-    float ssgiWeight = 0.0;
+    float3 rtgiIncident = 0.0;
+    float rtgiWeight = 0.0;
     float rtSkyVisSum = 0.0;
     bool aoValid = false;
-    if (eyeZ > 100.0 && !doAo && !doSsgi)
+    if (eyeZ > 100.0 && !doAo && !doRtgi)
     {
         // Past 100 m, FP16 ao_geometry surf.w (1 - 1/z) quantizes into coarse depth buckets;
         // reconstruct N directly from native D32_FLOAT sceneDepth so distant mountains never flip.
@@ -637,14 +637,14 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             B = vis.yzw;
             aoValid = surfGood;
         }
-        if (doSsgi && surf.w < 0.999999 && dot(surf.xyz, surf.xyz) >= 0.5)
+        if (doRtgi && surf.w < 0.999999 && dot(surf.xyz, surf.xyz) >= 0.5)
         {
-            float4 light = ssgiBounce.Load(int3(pixel, 0));
+            float4 light = rtgiBounce.Load(int3(pixel, 0));
             if (light.a > 0.001)
             {
-                ssgiIncident = light.rgb;
+                rtgiIncident = light.rgb;
                 rtSkyVisSum = saturate(light.a - 1.0);
-                ssgiWeight = 1.0;
+                rtgiWeight = 1.0;
             }
         }
     }
@@ -670,15 +670,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                     B = visLin.yzw;
                     aoValid = true;
                 }
-                if (doSsgi)
+                if (doRtgi)
                 {
-                    float4 gSa = ssgiBounce.GatherAlpha(ssgiSampler, uv);
+                    float4 gSa = rtgiBounce.GatherAlpha(rtgiSampler, uv);
                     if (all(gSa > 0.001))
                     {
-                        float4 slLin = ssgiBounce.SampleLevel(ssgiSampler, uv, 0);
-                        ssgiIncident = slLin.rgb;
+                        float4 slLin = rtgiBounce.SampleLevel(rtgiSampler, uv, 0);
+                        rtgiIncident = slLin.rgb;
                         rtSkyVisSum = saturate(slLin.a - 1.0);
-                        ssgiWeight = 1.0;
+                        rtgiWeight = 1.0;
                     }
                     else if (any(gSa > 0.001))
                     {
@@ -688,13 +688,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                         [unroll] for (int sy = 0; sy < 2; ++sy) [unroll] for (int sx = 0; sx < 2; ++sx)
                         {
                             int2 sq = clamp(sb + int2(sx, sy), int2(0, 0), int2(options.yz) - 1);
-                            float4 sl = ssgiBounce.Load(int3(sq, 0));
+                            float4 sl = rtgiBounce.Load(int3(sq, 0));
                             if (sl.a > 0.001)
                             {
                                 float sw = (sx ? sf.x : 1.0 - sf.x) * (sy ? sf.y : 1.0 - sf.y);
-                                ssgiIncident += sw * sl.rgb;
+                                rtgiIncident += sw * sl.rgb;
                                 rtSkyVisSum += sw * saturate(sl.a - 1.0);
-                                ssgiWeight += sw;
+                                rtgiWeight += sw;
                             }
                         }
                     }
@@ -711,15 +711,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float2 invFocal = 1.0 / focalOffset.xy;
         float invPlaneDen = 1.0 / max(0.012, eyeZ * 0.003);
         float invDepthDen = 1.0 / max(0.5, eyeZ * 0.025);
-        float invSsgiPlaneDen = 1.0 / max(0.015, eyeZ * 0.003);
-        float invSsgiDepthDen = 1.0 / max(0.35, eyeZ * 0.025);
+        float invRtgiPlaneDen = 1.0 / max(0.015, eyeZ * 0.003);
+        float invRtgiDepthDen = 1.0 / max(0.35, eyeZ * 0.025);
         float weight = 0.0, aoSum = 0.0;
         float3 normSum = 0.0, bentSum = 0.0;
         float bestDepthDiff = 1e20;
         float bestAo = 1.0;
         float3 bestBent = 0.0;
-        float bestSsgiDepthDiff = 1e20;
-        float3 bestSsgiLight = 0.0;
+        float bestRtgiDepthDiff = 1e20;
+        float3 bestRtgiLight = 0.0;
         float bestRtSkyVis = 1.0;
         [unroll] for (int y = 0; y < 2; ++y) [unroll] for (int x = 0; x < 2; ++x)
         {
@@ -751,23 +751,23 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 aoSum += w * vis.x;
                 if (bentOk) bentSum += w * tapBent;
             }
-            if (doSsgi && surface.w < 0.999999 && dot(surface.xyz, surface.xyz) >= 0.5)
+            if (doRtgi && surface.w < 0.999999 && dot(surface.xyz, surface.xyz) >= 0.5)
             {
-                float ws = bil * saturate(1.0 - planeDist * invSsgiPlaneDen) * saturate(1.0 - dz * invSsgiDepthDen);
-                if (ws > 0.001 || dz < bestSsgiDepthDiff)
+                float ws = bil * saturate(1.0 - planeDist * invRtgiPlaneDen) * saturate(1.0 - dz * invRtgiDepthDen);
+                if (ws > 0.001 || dz < bestRtgiDepthDiff)
                 {
-                    float4 light = ssgiBounce.Load(int3(q, 0));
+                    float4 light = rtgiBounce.Load(int3(q, 0));
                     if (light.a > 0.001)
                     {
-                        if (dz < bestSsgiDepthDiff)
+                        if (dz < bestRtgiDepthDiff)
                         {
-                            bestSsgiDepthDiff = dz;
-                            bestSsgiLight = light.rgb;
+                            bestRtgiDepthDiff = dz;
+                            bestRtgiLight = light.rgb;
                             bestRtSkyVis = saturate(light.a - 1.0);
                         }
-                        ssgiIncident += ws * light.rgb;
+                        rtgiIncident += ws * light.rgb;
                         rtSkyVisSum += ws * saturate(light.a - 1.0);
-                        ssgiWeight += ws;
+                        rtgiWeight += ws;
                     }
                 }
             }
@@ -782,11 +782,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             N = reconstructDepthNormal(uv, V, eyeZ > 100.0);
             if (doAo && bestDepthDiff < 1e19) { ao = bestAo; B = bestBent; aoValid = true; }
         }
-        if (doSsgi && ssgiWeight <= 0.001 && bestSsgiDepthDiff < max(0.45, eyeZ * 0.05))
+        if (doRtgi && rtgiWeight <= 0.001 && bestRtgiDepthDiff < max(0.45, eyeZ * 0.05))
         {
-            ssgiIncident = bestSsgiLight;
+            rtgiIncident = bestRtgiLight;
             rtSkyVisSum = bestRtSkyVis;
-            ssgiWeight = 1.0;
+            rtgiWeight = 1.0;
         }
         }
     }
@@ -823,15 +823,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         B = N;
     }
 
-    float3 indirectIrr = (doSsgi && ssgiWeight > 0.001) ? ((ssgiIncident / ssgiWeight) * ssgiFarFade) : float3(0, 0, 0);
+    float3 indirectIrr = (doRtgi && rtgiWeight > 0.001) ? ((rtgiIncident / rtgiWeight) * rtgiFarFade) : float3(0, 0, 0);
     float rtSkyVisVal = 1.0;
     bool hasRtSkyVis = false;
-    if (rtgiActive && doSsgi && ssgiWeight > 0.001)
+    if (rtgiActive && doRtgi && rtgiWeight > 0.001)
     {
-        rtSkyVisVal = saturate(rtSkyVisSum / ssgiWeight);
+        rtSkyVisVal = saturate(rtSkyVisSum / rtgiWeight);
         hasRtSkyVis = true;
     }
-    bool hasSsgi = doSsgi && any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
+    bool hasRtgi = doRtgi && any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
     bool hasAo = doAo && aoValid && ao < 0.999;
 
     // Evaluate shadows first (without decoding sRGB or fetching pbrSpec until needed).
@@ -1021,7 +1021,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         }
     }
 
-    if (!hasShadow && !hasAo && !hasSsgi && !(rtgiActive && hasRtSkyVis)) return color;
+    if (!hasShadow && !hasAo && !hasRtgi && !(rtgiActive && hasRtSkyVis)) return color;
 
     float3 linColor = decodeSRGBFastHdr(color.rgb);
     float4 specBuf = hasPbrSpec ? pbrSpec.SampleLevel(specSampler, uv, 0) : float4(0, 0, 0, 0);
@@ -1044,8 +1044,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         }
     }
 
-    // Apply fused AO + SSGI / RTGI.
-    if (hasAo || hasSsgi || (rtgiActive && hasRtSkyVis))
+    // Apply fused AO + RTGI.
+    if (hasAo || hasRtgi || (rtgiActive && hasRtSkyVis))
     {
         float3 preAoLin = max(linColor, 0.0);
         float3 specIbl = (hasPbrSpec && rough > 0.001) ? min(max(specBuf.rgb, 0.0), preAoLin) : float3(0, 0, 0);
@@ -1183,12 +1183,12 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
 
             float3 curDiff = max(linColor - specIbl, 0.0);
             float3 curSpec = min(specIbl, linColor);
-            float3 groundedDiff = curDiff * lerp(float3(1.0, 1.0, 1.0), rtAmbMod, ssgiFarFade * shadowWeight);
+            float3 groundedDiff = curDiff * lerp(float3(1.0, 1.0, 1.0), rtAmbMod, rtgiFarFade * shadowWeight);
             // Sky visibility describes diffuse light. The reflection pass replaces
             // the original specular term, so darkening it here subtracts it twice.
             linColor = groundedDiff + curSpec;
         }
-        if (hasSsgi)
+        if (hasRtgi)
         {
             float hemi = lerp(0.30, 0.72, saturate(dot(N, skyUp) * 0.5 + 0.5));
             float sunTerm = 0.0;
@@ -1200,23 +1200,21 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             }
             float estIrr = max(hemi + sunTerm, 0.24);
             // Estimate albedo from pre-shadow diffuse so shadowed surfaces retain full bounce reflectance!
-            float3 albedoSrc = rtgiActive ? preShadowDiff : diffusePart;
+            float3 albedoSrc = preShadowDiff;
             float3 estAlbedo = clamp(albedoSrc / estIrr, 0.0, 0.88);
             float diffLum = dot(albedoSrc, float3(0.2126, 0.7152, 0.0722));
-            estAlbedo *= smoothstep(rtgiActive ? 0.0005 : 0.0025, rtgiActive ? 0.008 : 0.022, diffLum);
+            estAlbedo *= smoothstep(0.0005, 0.008, diffLum);
 
             float diffuseShare = 1.0;
             if (hasPbrSpec && rough > 0.001)
             {
                 float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
                 float specFrac = specLum / max(specLum + diffLum, 1e-4);
-                diffuseShare = rtgiActive
-                    ? (lerp(1.0, 0.58, saturate(specFrac)) * smoothstep(0.012, 0.12, rough))
-                    : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
+                diffuseShare = (lerp(1.0, 0.58, saturate(specFrac)) * smoothstep(0.012, 0.12, rough));
             }
 
             float linLum = dot(linColor, float3(0.2126, 0.7152, 0.0722));
-            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
+            float shoulder = 1.0 / (1.0 + linLum * (0.28));
             // Spartan already integrates the cosine hemisphere as E / pi.
             float3 diffuseBounce = estAlbedo * indirectIrr * (aoParams.y * diffuseShare * shoulder);
             linColor = max(linColor + max(diffuseBounce, 0.0), linColor);
@@ -1236,18 +1234,18 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float3 p = float3((uv * float2(2,-2) + float2(-1,1) - focalOffset.zw) * eyeZ / focalOffset.xy, eyeZ);
     float3 V = normalize(-p);
 
-    bool rtgiActive = ssgiParams.y > 0.5;
-    float giMaxDist = rtgiActive ? 650.0 : 58.0;
-    float giFadeStart = rtgiActive ? 420.0 : 28.0;
-    bool doSsgi = ssgiParams.x > 0.001 && eyeZ < giMaxDist;
-    float ssgiFarFade = doSsgi ? (1.0 - smoothstep(giFadeStart, giMaxDist, eyeZ)) : 0.0;
-    doSsgi = doSsgi && ssgiFarFade > 0.001;
+    bool rtgiActive = rtgiParams.y > 0.5;
+    float giMaxDist = 650.0;
+    float giFadeStart = 420.0;
+    bool doRtgi = rtgiParams.x > 0.001 && eyeZ < giMaxDist;
+    float rtgiFarFade = doRtgi ? (1.0 - smoothstep(giFadeStart, giMaxDist, eyeZ)) : 0.0;
+    doRtgi = doRtgi && rtgiFarFade > 0.001;
 
     float ao = 1;
     float3 B = 0;
     float3 N = 0;
-    float3 ssgiIncident = 0;
-    float ssgiWeight = 0;
+    float3 rtgiIncident = 0;
+    float rtgiWeight = 0;
     float rtSkyVisSum = 0;
     if (abs(options.w - 1.0) < 0.05)
     {
@@ -1256,20 +1254,20 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         ao = vis.x;
         B = vis.yzw;
         N = surf.xyz;
-        if (doSsgi && surf.w < 0.999999 && dot(surf.xyz, surf.xyz) >= 0.5)
+        if (doRtgi && surf.w < 0.999999 && dot(surf.xyz, surf.xyz) >= 0.5)
         {
-            float4 light = ssgiBounce.Load(int3(pixel, 0));
+            float4 light = rtgiBounce.Load(int3(pixel, 0));
             if (light.a > 0.001)
             {
-                ssgiIncident = light.rgb;
+                rtgiIncident = light.rgb;
                 rtSkyVisSum = saturate(light.a - 1.0);
-                ssgiWeight = 1.0;
+                rtgiWeight = 1.0;
             }
         }
     }
     else
     {
-        // Joint plane/depth bilateral upsample for AO visibility, bent normal, and fused SSGI,
+        // Joint plane/depth bilateral upsample for AO visibility, bent normal, and fused RTGI,
         // with closest-depth fallback so tire/silhouette boundaries never flash to unoccluded 1.0.
         float2 coord = uv * options.yz - .5;
         int2 base = int2(floor(coord));
@@ -1278,15 +1276,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float2 invFocal = 1.0 / focalOffset.xy;
         float invPlaneDen = 1.0 / max(.012, eyeZ * .003);
         float invDepthDen = 1.0 / max(.5, eyeZ * .025);
-        float invSsgiPlaneDen = 1.0 / max(.015, eyeZ * .003);
-        float invSsgiDepthDen = 1.0 / max(.35, eyeZ * .025);
+        float invRtgiPlaneDen = 1.0 / max(.015, eyeZ * .003);
+        float invRtgiDepthDen = 1.0 / max(.35, eyeZ * .025);
         float weight = 0, aoSum = 0;
         float3 bentSum = 0, normSum = 0;
         float bestDepthDiff = 1e20;
         float bestAo = 1.0;
         float3 bestBent = 0;
-        float bestSsgiDepthDiff = 1e20;
-        float3 bestSsgiLight = 0;
+        float bestRtgiDepthDiff = 1e20;
+        float3 bestRtgiLight = 0;
         float bestRtSkyVis = 1.0;
         [unroll] for (int y = 0; y < 2; ++y) [unroll] for (int x = 0; x < 2; ++x)
         {
@@ -1314,21 +1312,21 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             if (all(isfinite(vis.yzw)) && bentLen > 0.5) bentSum += w * tapBent;
             normSum += w * surface.xyz;
             weight += w;
-            if (doSsgi && surface.w < 0.999999 && dot(surface.xyz, surface.xyz) >= 0.5)
+            if (doRtgi && surface.w < 0.999999 && dot(surface.xyz, surface.xyz) >= 0.5)
             {
-                float4 light = ssgiBounce.Load(int3(q, 0));
+                float4 light = rtgiBounce.Load(int3(q, 0));
                 if (light.a > 0.001)
                 {
-                    if (dz < bestSsgiDepthDiff)
+                    if (dz < bestRtgiDepthDiff)
                     {
-                        bestSsgiDepthDiff = dz;
-                        bestSsgiLight = light.rgb;
+                        bestRtgiDepthDiff = dz;
+                        bestRtgiLight = light.rgb;
                         bestRtSkyVis = saturate(light.a - 1.0);
                     }
-                    float ws = bil * saturate(1 - planeDist * invSsgiPlaneDen) * saturate(1 - dz * invSsgiDepthDen);
-                    ssgiIncident += ws * light.rgb;
+                    float ws = bil * saturate(1 - planeDist * invRtgiPlaneDen) * saturate(1 - dz * invRtgiDepthDen);
+                    rtgiIncident += ws * light.rgb;
                     rtSkyVisSum += ws * saturate(light.a - 1.0);
-                    ssgiWeight += ws;
+                    rtgiWeight += ws;
                 }
             }
         }
@@ -1348,11 +1346,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         {
             return color;
         }
-        if (doSsgi && ssgiWeight <= 0.001 && bestSsgiDepthDiff < max(0.45, eyeZ * 0.05))
+        if (doRtgi && rtgiWeight <= 0.001 && bestRtgiDepthDiff < max(0.45, eyeZ * 0.05))
         {
-            ssgiIncident = bestSsgiLight;
+            rtgiIncident = bestRtgiLight;
             rtSkyVisSum = bestRtSkyVis;
-            ssgiWeight = 1.0;
+            rtgiWeight = 1.0;
         }
     }
 
@@ -1366,16 +1364,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     ao = lerp(1.0, saturate(ao), distFade);
     B = normalize(lerp(N, B, distFade));
 
-    float3 indirectIrr = (doSsgi && ssgiWeight > 0.001) ? ((ssgiIncident / ssgiWeight) * ssgiFarFade) : float3(0, 0, 0);
+    float3 indirectIrr = (doRtgi && rtgiWeight > 0.001) ? ((rtgiIncident / rtgiWeight) * rtgiFarFade) : float3(0, 0, 0);
     float rtSkyVisVal = 1.0;
     bool hasRtSkyVis = false;
-    if (rtgiActive && doSsgi && ssgiWeight > 0.001)
+    if (rtgiActive && doRtgi && rtgiWeight > 0.001)
     {
-        rtSkyVisVal = saturate(rtSkyVisSum / ssgiWeight);
+        rtSkyVisVal = saturate(rtSkyVisSum / rtgiWeight);
         hasRtSkyVis = true;
     }
-    bool hasSsgi = doSsgi && any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
-    if (ao >= 0.999 && !hasSsgi && !(rtgiActive && hasRtSkyVis)) return color;
+    bool hasRtgi = doRtgi && any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
+    if (ao >= 0.999 && !hasRtgi && !(rtgiActive && hasRtSkyVis)) return color;
 
     uint flags = uint(sunLight.w + 0.5);
     bool bentEnabled = (flags & 1u) != 0u;
@@ -1464,9 +1462,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float rtSkyGround = lerp(rtSkyFloor, 1.0, pow(rtSkyVisVal, 1.10));
         float3 curDiff = max(finalLin - specIbl, 0.0);
         float3 curSpec = min(specIbl, finalLin);
-        finalLin = curDiff * lerp(1.0, rtSkyGround, ssgiFarFade * shadowWeight) + curSpec;
+        finalLin = curDiff * lerp(1.0, rtSkyGround, rtgiFarFade * shadowWeight) + curSpec;
     }
-    if (hasSsgi)
+    if (hasRtgi)
     {
         float hemi = lerp(0.32, 0.78, saturate(dot(N, skyUp) * 0.5 + 0.5));
         float sunTerm = 0.0;
@@ -1479,21 +1477,19 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             float estIrr = max(hemi + sunTerm, 0.26);
             float3 estAlbedo = clamp(diffusePart / estIrr, 0.0, 0.88);
             float diffLum = dot(diffusePart, float3(0.2126, 0.7152, 0.0722));
-            estAlbedo *= smoothstep(rtgiActive ? 0.0015 : 0.0025, rtgiActive ? 0.015 : 0.022, diffLum);
+            estAlbedo *= smoothstep(0.0015, 0.015, diffLum);
 
             float diffuseShare = 1.0;
             if (rough > 0.001)
             {
                 float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
                 float specFrac = specLum / max(specLum + diffLum, 1e-4);
-                diffuseShare = rtgiActive
-                    ? (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough))
-                    : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
+                diffuseShare = (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough));
             }
 
             float linLum = dot(finalLin, float3(0.2126, 0.7152, 0.0722));
-            float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.32 : 0.42));
-            float3 diffuseBounce = estAlbedo * indirectIrr * (ssgiParams.x * diffuseShare * shoulder);
+            float shoulder = 1.0 / (1.0 + linLum * (0.32));
+            float3 diffuseBounce = estAlbedo * indirectIrr * (rtgiParams.x * diffuseShare * shoulder);
             finalLin = max(finalLin + max(diffuseBounce, 0), finalLin);
     }
 

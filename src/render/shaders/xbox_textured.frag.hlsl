@@ -918,7 +918,7 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
     result.rgb = lerp(effectiveFog, result.rgb, effectiveFogFactor);
 #if defined(XBOX_TRACK_LIGHTING) || defined(XBOX_REFLECTION_TABLE)
     // Ensure EVERY 3D surface writes a smooth per-pixel normal to ssrSurface (even without a normal map
-    // or PBR) so GTAO, CORTAO, SSGI, RTGI, and SSR backface validation always see true per-pixel normals.
+    // or PBR) so GTAO, CORTAO, RTGI, and SSR backface validation always see true per-pixel normals.
     if (gSsrSurfaceOut.a == 0.0 && dot(eyePos, eyePos) > 1e-4 && (lightingOptions.x & 4096u) == 0u)
     {
         float3 vFb = unitVector(-eyePos);
@@ -954,7 +954,7 @@ float4 computeVelocity(float4 currUVClip, float3 prevUVClip, float3 eyePos)
     float2 currUV = currUVClip.xy / currUVClip.z;
     float2 prevUV = prevUVClip.xy / prevUVClip.z;
     // currUVClip.z and prevUVClip.z carry Xbox NV2A's scaled clip W (~5700x eye Z).
-    // Convert previous depth to exact positive eye-space metres so AO, SSGI, and SSR
+    // Convert previous depth to exact positive eye-space metres so AO, RTGI, and SSR
     // temporal reprojection match linear depth from ao_geometry / ssr_prepare 1:1.
     float prevEyeZ = abs(eyePos.z) > 1e-4
         ? abs(eyePos.z) * (prevUVClip.z / currUVClip.z)

@@ -90,14 +90,10 @@ struct GraphicsSettings
     GameplaySettings gameplay;
     WheelSettings wheel;
     OcclusionSettings occlusion;
-#ifdef _WIN32
-    std::string backend = "direct3d12";
-#else
-    std::string backend = "vulkan";
-#endif
+    std::string backend = "auto";
     std::string window_mode = "windowed";
     std::filesystem::path settings_file;
-    unsigned resolution_multiplier = 4;
+    unsigned resolution_multiplier = 0; // Auto uses the current display height.
     unsigned mirror_resolution_multiplier = 1;
     unsigned race_frame_limit = 60; // Global display cap; legacy key. Zero uncaps; logic stays at 60 Hz.
     bool vsync = false;
@@ -108,10 +104,10 @@ struct GraphicsSettings
     bool hdr = true;
     bool fxaa = false;
     bool motion_blur = true;
-    bool depth_of_field = true;
+    bool depth_of_field = false;
     bool dlss_enabled = true;
     std::string dlss_mode = "quality";
-    std::string upscaler = "fsr";
+    std::string upscaler = "auto";
     std::string upscaler_mode = "quality";
     std::string fsr_mode = "quality";
     std::string xess_mode = "quality";
@@ -121,13 +117,11 @@ struct GraphicsSettings
     bool per_pixel_lighting = true;
     bool factory_paints = true;
     bool hd_textures = true;
-    bool screen_space_lighting = true;
     bool gtao = true;
     bool shadows = true;
-    bool ssr = true;
-    bool ssgi = true;
+    bool ssr = false;
     bool path_traced_gi = false;
-    bool volumetric_lighting = true;
+    bool volumetric_lighting = false;
     bool bloom = true;
     bool gran_turismo_7_tonemapping = true;
     bool fidelityfx_cas = true;
@@ -136,13 +130,27 @@ struct GraphicsSettings
     bool dynamic_reflections = true;
     bool auto_exposure = true;
 
+    static const char* automatic_upscaler(uint32_t vendor)
+    {
+        if (vendor == 0x10de) return "dlss";
+        if (vendor == 0x8086) return "xess";
+        return "fsr";
+    }
+
+    static unsigned automatic_scale(int height, uint64_t vram_mb)
+    {
+        const unsigned limit = vram_mb && vram_mb <= 4096 ? 2u : 5u;
+        const unsigned scale = height > 0 ? (unsigned(height) + 240u) / 480u : 2u;
+        return scale < 1 ? 1 : scale > limit ? limit : scale;
+    }
+
     const char* driver() const
     {
-#ifndef _WIN32
-        if (backend == "direct3d12")
-            return "vulkan";
+#ifdef _WIN32
+        return backend == "auto" ? "direct3d12" : backend.c_str();
+#else
+        return "vulkan";
 #endif
-        return backend == "auto" ? nullptr : backend.c_str();
     }
 
     SDL_Renderer* create_renderer(SDL_Window*) const;
@@ -170,7 +178,6 @@ bool renderer_factory_paints(SDL_Renderer*);
 bool renderer_gtao(SDL_Renderer*);
 bool renderer_shadows(SDL_Renderer*);
 bool renderer_ssr(SDL_Renderer*);
-bool renderer_ssgi(SDL_Renderer*);
 bool renderer_path_traced_gi(SDL_Renderer*);
 bool renderer_volumetric_lighting(SDL_Renderer*);
 bool renderer_bloom(SDL_Renderer*);

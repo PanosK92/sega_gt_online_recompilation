@@ -274,7 +274,7 @@ struct RtgiSystem::Impl
         const char* driver = SDL_GetGPUDeviceDriver(gpu);
         if (!driver || SDL_strcmp(driver, "direct3d12") != 0)
         {
-            status = "RTGI unavailable: DXR 1.1 currently requires Direct3D 12 backend (falling back to CORTAO SSGI)";
+            status = "RTGI unavailable: DXR 1.1 currently requires Direct3D 12 backend";
             return;
         }
         HMODULE mod = GetModuleHandleW(L"SDL3.dll");
@@ -300,7 +300,7 @@ struct RtgiSystem::Impl
         if (FAILED(device5->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &opts5, sizeof(opts5))) ||
             opts5.RaytracingTier < D3D12_RAYTRACING_TIER_1_1)
         {
-            status = "RTGI unavailable: GPU/driver lacks DXR 1.1 inline RayQuery (falling back to CORTAO SSGI)";
+            status = "RTGI unavailable: GPU/driver lacks DXR 1.1 inline RayQuery";
             return;
         }
         if (!create_pipelines_and_persistent_resources())
@@ -1259,7 +1259,7 @@ struct RtgiSystem::Impl
 #else
     explicit Impl(SDL_GPUDevice* d) : gpu(d)
     {
-        status = "RTGI unavailable on non-Windows backend (falling back to CORTAO SSGI)";
+        status = "RTGI unavailable on non-Windows backend";
     }
 
     void set_static_course(const RtStaticCourseMesh*) {}

@@ -146,9 +146,6 @@ XboxGraphics::XboxGraphics(SDL_Renderer* host)
         use_hd_textures = env_hd[0] != '0';
     hd_texture_pack.initialize();
     temporal_provider = SDL_GetStringProperty(settings, "sgt.upscaler", "off");
-    if (temporal_provider == "auto")
-        temporal_provider = SDL_GetBooleanProperty(settings, "sgt.dlss.enabled", true) ? "dlss" : "off";
-    if (std::string_view(SDL_GetGPUDeviceDriver(device)) != "direct3d12") temporal_provider = "off";
     temporal_mode = SDL_GetStringProperty(settings, ("sgt." + temporal_provider + ".mode").c_str(), "quality");
     const auto properties = SDL_GetGPUDeviceProperties(device);
     begin_occlusion = reinterpret_cast<BeginOcclusion>(SDL_GetPointerProperty(properties, "sgt.d3d12.begin_occlusion", nullptr));
@@ -655,7 +652,6 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         bool& motion_blur;
         bool& dof;
         bool& ssr;
-        bool& ssgi;
         bool& rtgi;
         bool& shafts;
         bool& gtao;
@@ -675,7 +671,7 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         bool presented = false;
         std::string error;
     } frame{renderer, scanout_blanked ? nullptr : display_textures[slot], frame_stats, sgt::host::FrameStats::cpu_time(),
-            next_present, previous_frame_limit, observed_vsync, log, anisotropic_filtering, use_mirror, use_road_paint, use_pbr, use_hd_textures, use_projector, live_reflections, use_track_lighting, use_fxaa, use_tonemap, use_cas, use_bloom, use_exposure, use_motion_blur, use_dof, use_ssr, use_ssgi, use_rtgi, use_shafts, use_gtao, ao_bent_normals, ao_radius, ao_intensity, use_shadows, shadow_settings, next_shadow_settings, *this, race_capture_frame == 1 ? hdr_capture : nullptr};
+            next_present, previous_frame_limit, observed_vsync, log, anisotropic_filtering, use_mirror, use_road_paint, use_pbr, use_hd_textures, use_projector, live_reflections, use_track_lighting, use_fxaa, use_tonemap, use_cas, use_bloom, use_exposure, use_motion_blur, use_dof, use_ssr, use_rtgi, use_shafts, use_gtao, ao_bent_normals, ao_radius, ao_intensity, use_shadows, shadow_settings, next_shadow_settings, *this, race_capture_frame == 1 ? hdr_capture : nullptr};
     if (!scanout_blanked && surfaces[slot] &&
         (presented_frame_count == 60 || presented_frame_count == 180 || presented_frame_count == 360))
     {
@@ -733,7 +729,6 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
                 f.hd_textures = hd_on;
             }
             f.ssr = sgt::host::renderer_ssr(f.renderer);
-            f.ssgi = sgt::host::renderer_ssgi(f.renderer);
             {
                 bool rtgi_on = sgt::host::renderer_path_traced_gi(f.renderer);
                 if (const char* env_rtgi = SDL_getenv("SGT_PATH_TRACED_GI"); env_rtgi && *env_rtgi)
@@ -1154,14 +1149,9 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         ao_frame = 0;
         ao_apply.verified = verified_parked_ao = false;
     }
-    if (!use_ssgi && !use_rtgi)
-    {
-        ssgi_frame = 0;
-        rtgi_frame = 0;
-        ssgi_apply.verified = false;
-    }
     if (!use_rtgi)
     {
+        rtgi_apply.verified = false;
         rtgi_frame = 0;
         rtgi_history_valid = false;
     }
@@ -1497,7 +1487,7 @@ XboxGraphics::~XboxGraphics()
     for (auto* texture : pre_dlss_color_pool) if (texture) SDL_ReleaseGPUTexture(device, texture);
     for (auto* texture : bloom_down) if (texture) SDL_ReleaseGPUTexture(device, texture);
     for (auto* texture : bloom_up) if (texture) SDL_ReleaseGPUTexture(device, texture);
-    for (auto* filter : {&temporal_output, &ssr_apply, &visible_reflection, &shafts_trace, &shafts_apply, &ssgi_trace, &ssgi_resolve, &ssgi_temporal, &old_ssgi_temporal, &ssgi_apply, &headlights_apply, &contact_apply, &old_ao_geometry, &ao_apply, &ao_geometry, &camera_blur, &motion_neighbors, &motion_tiles, &race_velocity, &camera_velocity, &scene_depth, &dof_prefilter, &dof_prefilter_far, &dof_dilate_h, &dof_dilate_v, &dof_bokeh, &dof_bokeh_far, &dof_postfilter, &dof_postfilter_far, &dof_composite, &percentile, &adapt, &exposure_output, &fxaa, &bloom_extract, &bloom_filter, &bloom_composite, &tonemap, &cas, &photo_grade})
+    for (auto* filter : {&temporal_output, &ssr_apply, &visible_reflection, &shafts_trace, &shafts_apply, &rtgi_apply, &headlights_apply, &contact_apply, &old_ao_geometry, &ao_apply, &ao_geometry, &camera_blur, &motion_neighbors, &motion_tiles, &race_velocity, &camera_velocity, &scene_depth, &dof_prefilter, &dof_prefilter_far, &dof_dilate_h, &dof_dilate_v, &dof_bokeh, &dof_bokeh_far, &dof_postfilter, &dof_postfilter_far, &dof_composite, &percentile, &adapt, &exposure_output, &fxaa, &bloom_extract, &bloom_filter, &bloom_composite, &tonemap, &cas, &photo_grade})
     {
         if (filter->output) SDL_ReleaseGPUTexture(device, filter->output);
         if (filter->pipeline) SDL_ReleaseGPUGraphicsPipeline(device, filter->pipeline);
@@ -1619,7 +1609,7 @@ void XboxGraphics::release_enhanced_resources()
     }
     bloom_width = bloom_height = 0;
     for (auto* filter : {&temporal_output, &ssr_apply, &visible_reflection, &shafts_trace, &shafts_apply,
-                         &ssgi_trace, &ssgi_resolve, &ssgi_temporal, &old_ssgi_temporal, &ssgi_apply,
+                         &rtgi_apply,
                          &headlights_apply, &contact_apply, &old_ao_geometry,
                          &ao_apply, &ao_geometry, &camera_blur, &motion_neighbors,
                          &motion_tiles, &race_velocity, &camera_velocity, &scene_depth, &dof_prefilter,
@@ -1637,8 +1627,8 @@ void XboxGraphics::release_enhanced_resources()
     }
     filtered_scene_source = filtered_scene_output = nullptr;
     filtered_scene_revision = filtered_scene_frame = 0;
-    geom_frame = ao_frame = ssgi_frame = 0;
-    ao_history_valid = ssgi_history_valid = false;
+    geom_frame = ao_frame = 0;
+    ao_history_valid = false;
 }
 
 void XboxGraphics::reserve_push_buffer(Cpu& cpu, XboxVirtualMemory& memory)
@@ -1894,6 +1884,8 @@ uint32_t XboxGraphics::create_device(Cpu& cpu, std::ostream& log)
             << ", output_colorspace=" << out_cs
             << ", gpu_upload_heap=" << int(SDL_GetBooleanProperty(dev_props, "sgt.d3d12.gpu_upload_heap", false))
             << ", mapped_draw=" << int(create_mapped_draw != nullptr)
+            << ", driver=" << SDL_GetGPUDeviceDriver(device)
+            << ", scale=" << render_scale << ", upscaler=" << temporal_provider << "/" << temporal_mode
             << ", vram_mb=" << dedicated_vram_mb
             << ", low_vram=" << int(low_vram)
             << ", unrestricted_copy_pitch=" << int(SDL_GetBooleanProperty(dev_props, "sgt.d3d12.unrestricted_copy_pitch", false))

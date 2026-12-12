@@ -1,5 +1,5 @@
 // Xbox GPU post-processing: exposure metering, bloom pyramid, depth of field,
-// FidelityFX SSR, AO/SSGI/shafts compositing, tone mapping, photo grade, and frame generation.
+// FidelityFX SSR, AO/RTGI/shafts compositing, tone mapping, photo grade, and frame generation.
 #include "render/xbox_graphics.h"
 #include "render/xbox_shaders.h"
 #include "render/car_lights.h"
@@ -750,9 +750,9 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     const unsigned full_w = width * target_scale(source), full_h = height * target_scale(source);
     const unsigned src_w = (source == active_dlss_scene_color && active_dlss_scene_w) ? active_dlss_scene_w : full_w;
     const unsigned src_h = (source == active_dlss_scene_color && active_dlss_scene_h) ? active_dlss_scene_h : full_h;
-    const bool raw_indirect = (use_ssgi || use_rtgi) && depth_image != scene_depths.end() && current_camera.valid &&
+    const bool rtgi_requested = use_rtgi && depth_image != scene_depths.end() && current_camera.valid &&
         current_camera.projection[0] && current_camera.projection[5] && current_camera.projection[11];
-    if (raw_indirect && use_rtgi && !rtgi)
+    if (rtgi_requested && !rtgi)
     {
         rtgi = std::make_unique<sgt::host::RtgiSystem>(device);
         if (!rtgi_logged_status)
@@ -761,10 +761,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             rtgi_logged_status = true;
         }
     }
-    const bool rtgi_active = raw_indirect && use_rtgi && rtgi && rtgi->supported();
-    // The launcher disables SSGI when RTGI is selected. Use it on devices without DXR.
-    const bool indirect = raw_indirect;
-
+    const bool rtgi_active = rtgi_requested && rtgi && rtgi->supported();
     const bool pbr_refl_targets_ready = use_pbr && depth_image != scene_depths.end() &&
         pbr_spec_target && pbr_spec_source == source && pbr_spec_depth == depth_image->second.texture &&
         pbr_spec_width == src_w && pbr_spec_height == src_h &&
@@ -800,9 +797,9 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     }
     const bool ao = use_gtao && ao_intensity > 0 && depth_image != scene_depths.end() && current_camera.valid &&
         current_camera.projection[0] && current_camera.projection[5];
-    if (!use_ssgi && !use_rtgi && race_depth && check_geometry && ssgi_apply.verified)
+    if (!use_rtgi && race_depth && check_geometry && rtgi_apply.verified)
     {
-        ssgi_apply.verified = false;
+        rtgi_apply.verified = false;
         log << "Race bypassed indirect lighting.\n" << std::flush;
     }
     if (check_parked && !use_gtao && !verified_parked_bypass && ao_apply.pipeline)
@@ -822,7 +819,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     const unsigned pre_w = pre_dlss_scaled ? unsigned(temporal->render_width()) : full_w;
     const unsigned pre_h = pre_dlss_scaled ? unsigned(temporal->render_height()) : full_h;
     const unsigned ao_w = (std::min)(pre_w, width * 2u), ao_h = (std::min)(pre_h, height * 2u);
-    if ((ao || indirect) && (geom_frame != guest_frame || ao_geometry.width != ao_w || ao_geometry.height != ao_h))
+    if ((ao || rtgi_active) && (geom_frame != guest_frame || ao_geometry.width != ao_w || ao_geometry.height != ao_h))
     {
         const bool geom_cont = geom_frame && geom_frame + 1 == guest_frame && camera_continuous &&
             ao_geometry.width == ao_w && ao_geometry.height == ao_h;
@@ -837,29 +834,9 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             ao_frame = guest_frame;
         }
         else ao_history_valid = false;
-        if (indirect)
-        {
-            if (rtgi_active)
-            {
-                rtgi_history_valid = geom_cont && rtgi_frame && rtgi_frame + 1 == guest_frame &&
-                    rtgi->width() == ao_w && rtgi->height() == ao_h;
-                rtgi_frame = guest_frame;
-                ssgi_history_valid = false;
-            }
-            else
-            {
-                ssgi_history_valid = geom_cont && ssgi_frame && ssgi_frame + 1 == guest_frame &&
-                    ssgi_temporal.width == ao_w && ssgi_temporal.height == ao_h;
-                std::swap(ssgi_temporal, old_ssgi_temporal);
-                ssgi_frame = guest_frame;
-                rtgi_history_valid = false;
-            }
-        }
-        else
-        {
-            ssgi_history_valid = false;
-            rtgi_history_valid = false;
-        }
+        rtgi_history_valid = rtgi_active && geom_cont && rtgi_frame && rtgi_frame + 1 == guest_frame &&
+            rtgi->width() == ao_w && rtgi->height() == ao_h;
+        rtgi_frame = rtgi_active ? guest_frame : 0;
     }
     const bool shadows_ready = use_shadows && depth_image != scene_depths.end() &&
         (depth_image->second.key_light[3] > 0 || (stage_lighting.valid && stage_lighting.local_light_count > 0)) &&
@@ -916,7 +893,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         gpu_prof_last_ns = uint64_t(SDL_GetNumberProperty(gpu_props, "sgt.gpu.elapsed_ns", 0));
     }
     mark_pass("00_3d_scene_and_prior");
-    if ((use_pbr || ao || indirect || shafts || headlights_ready) && depth_image != scene_depths.end() && current_camera.valid && current_camera.projection[11])
+    if ((use_pbr || ao || rtgi_active || shafts || headlights_ready) && depth_image != scene_depths.end() && current_camera.valid && current_camera.projection[11])
     {
         update_stage_sky_ibl(source, depth_image->second.texture, race_depth, depth_image->second.projection, width, height);
         mark_pass("01_sky_ibl");
@@ -938,7 +915,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     const bool do_fg = sgt::host::frame_generation::active() && orig_w >= 640 && orig_h >= 480 && !fg_prepared_frame &&
         depth_image != scene_depths.end() && current_camera.valid &&
         current_camera.projection[0] && current_camera.projection[5] && current_camera.projection[11];
-    if (!reconstruct && !do_fg && !selection && !shafts && !check_depth && !blur && !do_dof && !ao && !shadows_ready && !has_split_shadows && !headlights_ready && !indirect && !resolve_ssr) return source;
+    if (!reconstruct && !do_fg && !selection && !shafts && !check_depth && !blur && !do_dof && !ao && !shadows_ready && !has_split_shadows && !headlights_ready && !rtgi_active && !resolve_ssr) return source;
     const bool render_csm_for_shafts = !shadows_ready && shafts && depth_image != scene_depths.end();
     frame_shadows = {};
     if (shadows_ready || render_csm_for_shafts)
@@ -1296,24 +1273,21 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     constexpr float exposure_min = 0.65f;
     constexpr float exposure_max = 1.65f;
     const bool fuse_contact_ao = contact && ao && !check_geometry;
-    const bool fuse_contact_ssgi = contact && indirect && !check_geometry;
-    const bool fuse_ao_ssgi = !fuse_contact_ao && ao && indirect && !check_geometry;
+    const bool fuse_contact_rtgi = contact && rtgi_active && !check_geometry;
+    const bool fuse_ao_rtgi = !fuse_contact_ao && ao && rtgi_active && !check_geometry;
     const bool fuse_tonemap_cas_linear = use_tonemap && use_cas && !check_geometry &&
         rgba_target_format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     // The guest composites code values; light-dependent passes decode to linear
     // and re-encode their result. The UI is drawn after the display tone curve.
     const Pass passes[]{
         {&visible_reflection, resolve_baseline && race_depth && check_geometry && !visible_reflection.verified, "xbox_visible_reflection", {}, motion_w, motion_h, 2},
-        {&ao_geometry, ao || contact || indirect || resolve_baseline || headlights_ready, "xbox_ao_geometry", {}, ao_w, ao_h, 2},
+        {&ao_geometry, ao || contact || rtgi_active || resolve_baseline || headlights_ready, "xbox_ao_geometry", {}, ao_w, ao_h, 2},
         {&scene_depth, check_depth, "xbox_scene_depth", check_depth ? depth_image->second.projection : std::array<float, 4>{}, 128, 96},
         {&camera_velocity, check_velocity, "xbox_camera_velocity", {}, 128, 96},
-        {&race_velocity, (blur || (ao && ao_history_valid) || (indirect && (ssgi_history_valid || (rtgi_active && rtgi_history_valid)))) && !has_scene_velocity, "xbox_camera_velocity", {}, ao_w, ao_h},
-        {&ssgi_trace, indirect && !rtgi_active, "xbox_ssgi_trace", {}, (ao_w + 1) / 2, (ao_h + 1) / 2, 3},
-        {&ssgi_resolve, indirect && !rtgi_active, "xbox_ssgi_resolve", {}, ao_w, ao_h, 2},
-        {&ssgi_temporal, indirect && !rtgi_active, "xbox_ssgi_temporal", {}, ao_w, ao_h, 5},
+        {&race_velocity, (blur || (ao && ao_history_valid) || (rtgi_active && rtgi_history_valid)) && !has_scene_velocity, "xbox_camera_velocity", {}, ao_w, ao_h},
         {&contact_apply, contact, "xbox_contact_apply", {}, pre_w, pre_h, 11, 1},
         {&ao_apply, ao && !fuse_contact_ao, "xbox_ao_apply", {}, pre_w, pre_h, 6, 1},
-        {&ssgi_apply, indirect && !fuse_contact_ssgi && !fuse_ao_ssgi, "xbox_ssgi_apply", {}, pre_w, pre_h, 6},
+        {&rtgi_apply, rtgi_active && !fuse_contact_rtgi && !fuse_ao_rtgi, "xbox_rtgi_apply", {}, pre_w, pre_h, 6},
         {&headlights_apply, headlights_ready, "xbox_headlights_apply", {}, pre_w, pre_h, 5, 1},
         {&ssr_apply, resolve_ssr, "xbox_ssr_apply", {}, pre_w, pre_h, 7},
         {&shafts_trace, shafts, "xbox_shafts_trace", {}, (ao_w + 1) / 2, (ao_h + 1) / 2, 3},
@@ -1345,7 +1319,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     {
         if (!enabled || (filter == &fxaa && reconstructed)) continue;
         auto* alpha_source = input;
-        if (rtgi_active && !rtgi_ran && (filter == &contact_apply || filter == &ao_apply || filter == &ssgi_apply))
+        if (rtgi_active && !rtgi_ran && (filter == &contact_apply || filter == &ao_apply || filter == &rtgi_apply))
         {
             rtgi_ran = true;
             if (course_shadow_cache.valid && course_shadow_cache.rt_revision != rtgi_uploaded_course_revision)
@@ -1790,10 +1764,9 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         const bool tiles = filter == &motion_tiles || filter == &motion_neighbors;
         const bool baseline_pass = filter == &visible_reflection;
         const bool ao_surface = filter == &ao_geometry;
-        const bool ssgi_pass = filter == &ssgi_trace || filter == &ssgi_resolve || filter == &ssgi_temporal;
         const bool float_color_pass = filter == &bloom_composite || filter == &exposure_output;
-        const bool intermediate = baseline_pass || filter == &shafts_trace || ssgi_pass || ao_surface || tiles || velocity || filter == &scene_depth || filter == &percentile || filter == &adapt;
-        const auto format = (filter == &shafts_trace || ssgi_pass || float_color_pass) ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : (ao_surface || baseline_pass) ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT : tiles ? SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT : velocity ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT : intermediate ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : rgba_target_format;
+        const bool intermediate = baseline_pass || filter == &shafts_trace || ao_surface || tiles || velocity || filter == &scene_depth || filter == &percentile || filter == &adapt;
+        const auto format = (filter == &shafts_trace || float_color_pass) ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : (ao_surface || baseline_pass) ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT : tiles ? SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT : velocity ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT : intermediate ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : rgba_target_format;
         if (!filter->pipeline)
         {
             const unsigned num_targets = 1u;
@@ -1873,11 +1846,10 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             cancel_draws();
             throw std::runtime_error(error);
         }
-        if (filter == &ao_apply && indirect && !fuse_ao_ssgi && !fuse_contact_ssgi) pre_ao_scene = input;
+        if (filter == &ao_apply && rtgi_active && !fuse_ao_rtgi && !fuse_contact_rtgi) pre_ao_scene = input;
         auto* scene = input;
         auto* secondary = filter == &temporal_output ? (pre_dlss_scaled ? source : alpha_source)
                         : filter == &bloom_composite ? bloom_pyramid : input;
-        if (filter == &ssgi_trace) secondary = ao_geometry.output;
         auto* const active_velocity = has_scene_velocity ? scene_velocity : race_velocity.output;
         if (filter == &ao_geometry || filter == &scene_depth || velocity) scene = depth_image->second.texture;
         if (filter == &motion_tiles) scene = active_velocity;
@@ -1891,7 +1863,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         if (filter == &exposure_output) secondary = adapt.output;
         const SDL_GPUTextureSamplerBinding bindings[]{
             {scene, (ao_surface || filter == &scene_depth || velocity || tiles || filter == &percentile || filter == &adapt) ? point_sampler() : screen_sampler},
-            {secondary, (filter == &camera_blur || filter == &ssgi_trace || filter == &adapt || filter == &exposure_output) ? point_sampler() : screen_sampler},
+            {secondary, (filter == &camera_blur || filter == &adapt || filter == &exposure_output) ? point_sampler() : screen_sampler},
             {blur ? depth_image->second.texture : nullptr, blur ? point_sampler() : nullptr},
             {motion_neighbors.output, blur ? point_sampler() : nullptr},
             {temporal_fused_into_blur && temporal_orig_source ? temporal_orig_source : scene, temporal_fused_into_blur && temporal_orig_source ? screen_sampler : point_sampler()}};
@@ -1954,44 +1926,19 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         {
             const bool pbr_spec_valid = use_pbr && pbr_spec_target && pbr_spec_source == source &&
                 pbr_spec_depth == depth_image->second.texture && pbr_spec_width == src_w && pbr_spec_height == src_h;
-            auto* const gi_tex = rtgi_output ? rtgi_output : ssgi_temporal.output;
             const SDL_GPUTextureSamplerBinding composite[]{
                 {scene, point_sampler()}, {cortao_output ? cortao_output : ao_geometry.output, screen_sampler},
                 {depth_image->second.texture, point_sampler()}, {ao_geometry.output, screen_sampler},
                 {pbr_spec_valid ? pbr_spec_target : ao_geometry.output, point_sampler()},
-                {(fuse_ao_ssgi && gi_tex) ? gi_tex : ao_geometry.output, screen_sampler}};
+                {(fuse_ao_rtgi && rtgi_output) ? rtgi_output : ao_geometry.output, screen_sampler}};
             SDL_BindGPUFragmentSamplers(pass, 0, composite, samplers);
         }
-        else if (filter == &ssgi_trace)
+        else if (filter == &rtgi_apply)
         {
             const bool pbr_spec_valid = use_pbr && pbr_spec_target && pbr_spec_source == source &&
                 pbr_spec_depth == depth_image->second.texture && pbr_spec_width == src_w && pbr_spec_height == src_h;
-            const SDL_GPUTextureSamplerBinding trace_inputs[]{
-                {scene, screen_sampler}, {ao_geometry.output, point_sampler()},
-                {pbr_spec_valid ? pbr_spec_target : ao_geometry.output, screen_sampler}};
-            SDL_BindGPUFragmentSamplers(pass, 0, trace_inputs, samplers);
-        }
-        else if (filter == &ssgi_resolve)
-        {
-            const SDL_GPUTextureSamplerBinding resolve_inputs[]{
-                {ao_geometry.output, point_sampler()}, {ssgi_trace.output, point_sampler()}};
-            SDL_BindGPUFragmentSamplers(pass, 0, resolve_inputs, samplers);
-        }
-        else if (filter == &ssgi_temporal)
-        {
-            const SDL_GPUTextureSamplerBinding temporal_inputs[]{
-                {ssgi_resolve.output, point_sampler()}, {ssgi_history_valid ? old_ssgi_temporal.output : ssgi_resolve.output, point_sampler()},
-                {ssgi_history_valid && active_velocity ? active_velocity : ao_geometry.output, point_sampler()},
-                {ao_geometry.output, point_sampler()}, {ssgi_history_valid ? old_ao_geometry.output : ao_geometry.output, point_sampler()}};
-            SDL_BindGPUFragmentSamplers(pass, 0, temporal_inputs, samplers);
-        }
-        else if (filter == &ssgi_apply)
-        {
-            const bool pbr_spec_valid = use_pbr && pbr_spec_target && pbr_spec_source == source &&
-                pbr_spec_depth == depth_image->second.texture && pbr_spec_width == src_w && pbr_spec_height == src_h;
-            auto* const gi_tex = rtgi_output ? rtgi_output : ssgi_temporal.output;
             const SDL_GPUTextureSamplerBinding composite[]{
-                {scene, point_sampler()}, {gi_tex ? gi_tex : ao_geometry.output, point_sampler()},
+                {scene, point_sampler()}, {rtgi_output ? rtgi_output : ao_geometry.output, point_sampler()},
                 {depth_image->second.texture, point_sampler()}, {ao_geometry.output, point_sampler()},
                 {pbr_spec_valid ? pbr_spec_target : ao_geometry.output, point_sampler()},
                 {pre_ao_scene, point_sampler()}};
@@ -2041,9 +1988,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 {pbr_spec_valid ? pbr_spec_target : ao_geometry.output, point_sampler()},
                 {point_tex, cmp_smp},
                 {fuse_contact_ao && cortao_output ? cortao_output : ao_geometry.output, screen_sampler},
-                {(fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output)))
-                    ? (rtgi_output ? rtgi_output : ssgi_temporal.output)
-                    : ao_geometry.output, screen_sampler},
+                {(fuse_contact_rtgi && rtgi_output) ? rtgi_output : ao_geometry.output, screen_sampler},
                 {ssr_surface_valid ? ssr_surface_target : ao_geometry.output, point_sampler()}};
             SDL_BindGPUFragmentSamplers(pass, 0, composite, samplers);
         }
@@ -2060,8 +2005,6 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         const bool scene_jittered = jitter_frame == guest_frame && temporal && temporal->active();
         const float jx_ndc = scene_jittered ? current_jitter_ndc[0] : 0.f;
         const float jy_ndc = scene_jittered ? current_jitter_ndc[1] : 0.f;
-        const float old_jx_ndc = scene_jittered ? previous_jitter_ndc[0] : 0.f;
-        const float old_jy_ndc = scene_jittered ? previous_jitter_ndc[1] : 0.f;
         // Account for Xbox NV2A viewport pixel-center offset (e.g. +0.53125 in 640x576)
         // applied in the vertex shader so depth-reconstructed eye/world positions align
         // exactly with world-space shadow maps and reflections.
@@ -2071,27 +2014,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             ? (-2.f * current_viewport_offset[1] / current_size_scale[1]) : 0.f;
         const float focal_jx = jx_ndc + vp_ndc_x;
         const float focal_jy = jy_ndc + vp_ndc_y;
-        const bool camera_static = camera_continuous && !camera_moved;
-        if (filter == &ssgi_temporal)
-        {
-            // View matrix columns give the camera basis in world space. The
-            // reconstructed positive-Z frame follows clip W on both Xbox projections.
-            const auto axis = [](const RaceCamera& camera, unsigned col) -> std::array<float, 4> {
-                const float diagonal = camera.projection[col == 0 ? 0 : col == 1 ? 5 : 11];
-                const float sign = std::copysign(1.f, diagonal);
-                return {camera.view[col] * sign, camera.view[col + 4] * sign, camera.view[col + 8] * sign, 0};
-            };
-            const bool valid_hist = ssgi_history_valid;
-            const float vel_z_scale = has_scene_velocity ? 1.f : std::abs(previous_camera.projection[11]);
-            const std::array<float, 4> constants[]{
-                {0, 0, 1, vel_z_scale}, {1.f / ao_w, 1.f / ao_h, float(valid_hist), .92f},
-                {jx_ndc, jy_ndc, float(camera_static), 0},
-                axis(current_camera,0), axis(current_camera,1), axis(current_camera,2),
-                axis(previous_camera,0), axis(previous_camera,1), axis(previous_camera,2),
-                {old_jx_ndc, old_jy_ndc, 0, 0}};
-            SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
-        }
-        else if (filter == &ao_apply || filter == &ssgi_apply)
+        if (filter == &ao_apply || filter == &rtgi_apply)
         {
             const auto& m = current_camera.projection;
             const std::array<float, 4> focal{std::abs(m[0] / m[11]), std::abs(m[5] / m[11]), m[8] / m[11] + focal_jx, m[9] / m[11] + focal_jy};
@@ -2117,7 +2040,6 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             }
             if (filter == &ao_apply)
             {
-                const bool gi_ready = (rtgi_output != nullptr) || (!rtgi_active && ssgi_temporal.output != nullptr);
                 sun[3] = float((ao_bent_normals ? 1 : 0) | (pbr_spec_valid ? 2 : 0));
                 const std::array<float, 4> constants[]{
                     {ao_intensity, float(ao_w), float(ao_h), float(w) / float(ao_w)},
@@ -2126,41 +2048,21 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                     {r_axis[1], u_axis[1], f_axis[1], sun_share},
                     sun,
                     mirror_rect,
-                    {(fuse_ao_ssgi && gi_ready) ? (rtgi_output ? 1.0f : 1.20f) : 0.f, rtgi_output ? 1.f : 0.f, 0.f, 0.f}};
+                    {(fuse_ao_rtgi && rtgi_output) ? 1.f : 0.f, rtgi_output ? 1.f : 0.f, 0.f, 0.f}};
                 SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
             }
             else
             {
-                const bool gi_ready = (rtgi_output != nullptr) || (!rtgi_active && ssgi_temporal.output != nullptr);
                 sun[3] = float((pbr_spec_valid ? 1 : 0) | (rtgi_output ? 2 : 0));
                 const std::array<float, 4> constants[]{
                     depth_image->second.projection,
                     focal,
-                    {float(ao_w), float(ao_h), float(w) / float(ao_w), gi_ready ? (rtgi_output ? 1.0f : 1.20f) : 0.f},
+                    {float(ao_w), float(ao_h), float(w) / float(ao_w), rtgi_output ? 1.f : 0.f},
                     {r_axis[1], u_axis[1], f_axis[1], sun_share},
                     sun,
                     mirror_rect};
                 SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
             }
-        }
-        else if (filter == &ssgi_trace)
-        {
-            const auto& m = current_camera.projection;
-            const std::array<float, 4> focal{std::abs(m[0] / m[11]), std::abs(m[5] / m[11]), m[8] / m[11] + focal_jx, m[9] / m[11] + focal_jy};
-            const bool pbr_spec_valid = use_pbr && pbr_spec_target && pbr_spec_source == source &&
-                pbr_spec_depth == depth_image->second.texture && pbr_spec_width == src_w && pbr_spec_height == src_h;
-            std::array<float, 4> mirror_rect{0, 0, 0, 0};
-            if (race_depth && frame_mirror_view.w > 0 && frame_mirror_view.h > 0)
-            {
-                mirror_rect = {float(frame_mirror_view.x) / motion_w, float(frame_mirror_view.y) / motion_h,
-                               float(frame_mirror_view.x + frame_mirror_view.w) / motion_w, float(frame_mirror_view.y + frame_mirror_view.h) / motion_h};
-            }
-            const std::array<float, 4> constants[]{
-                {focal[0], focal[1], 1.f, 5.5f},
-                {1.f / ao_w, 1.f / ao_h, pbr_spec_valid ? 1.f : 0.f, float(guest_frame % 65536)},
-                {focal[2], focal[3], 0.f, 0.f},
-                mirror_rect};
-            SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
         }
         else if (filter == &headlights_apply)
         {
@@ -2282,7 +2184,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 frame_shadows.point_atten,
                 frame_shadows.point_proj,
                 {fuse_contact_ao ? ao_intensity : 0.f,
-                 (fuse_contact_ssgi && (rtgi_output || (!rtgi_active && ssgi_temporal.output))) ? (rtgi_output ? 1.0f : 1.20f) : 0.f,
+                 (fuse_contact_rtgi && rtgi_output) ? 1.f : 0.f,
                  ao_bent_normals ? 1.f : 0.f, ao_sun_share},
                 {r_axis[1], u_axis[1], f_axis[1], ao_sun_share},
                 {ao_sun[0] * sx, ao_sun[1] * sy, ao_sun[2] * sz, rtgi_output ? 1.f : 0.f}};
@@ -2318,16 +2220,13 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 depth_image->second.projection, focal, texel, view_sign};
             SDL_PushGPUFragmentUniformData(cmd, 0, constants.data(), sizeof(constants));
         }
-        else if (ao_surface || filter == &ssgi_resolve)
+        else if (ao_surface)
         {
             const auto& m = current_camera.projection;
             const std::array<float, 4> focal{std::abs(m[0] / m[11]), std::abs(m[5] / m[11]), m[8] / m[11] + focal_jx, m[9] / m[11] + focal_jy};
             const std::array<float, 4> texel{1.f / ao_w, 1.f / ao_h, 0, 0};
             std::array<std::array<float, 4>, 3> constants;
-            if (filter == &ssgi_resolve)
-                constants = {{{focal[0], focal[1], 1.f, 5.5f}, texel, {focal[2], focal[3], 0, 0}}};
-            else
-                constants = {{{focal[0], focal[1], 1, ao_radius}, {texel[0], texel[1], ao_bent_normals ? 1.f : 0.f, 0}, {focal[2], focal[3], 0, 0}}};
+            constants = {{{focal[0], focal[1], 1, ao_radius}, {texel[0], texel[1], ao_bent_normals ? 1.f : 0.f, 0}, {focal[2], focal[3], 0, 0}}};
             SDL_PushGPUFragmentUniformData(cmd, 0, constants.data(), sizeof(constants));
         }
         else if (filter == &shafts_trace || filter == &shafts_apply)
@@ -2776,7 +2675,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         const bool check_output = filter == &ao_apply && parked ? check_parked && !verified_parked_ao :
             !filter->verified && (check_geometry || (filter == &contact_apply && check_parked));
         if (!intermediate && filter != &bloom_extract && filter != &bloom_filter && check_output &&
-            (filter != &ssgi_apply || race_depth))
+            (filter != &rtgi_apply || race_depth))
         {
             const auto before = read_target(filter == &temporal_output ? (pre_dlss_scaled ? source : alpha_source) : scene, width, height, true);
             const auto after = read_target(pass_output, width, height, format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
@@ -2796,7 +2695,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                     filter->verified = true;
                 }
             }
-            else if (filter == &ssgi_apply || filter == &headlights_apply)
+            else if (filter == &rtgi_apply || filter == &headlights_apply)
             {
                 size_t brighter = 0;
                 for (size_t i = 0; i < before.size(); ++i)
@@ -2891,7 +2790,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 filter->verified = true;
             }
         }
-        if (filter == &ssgi_apply) pre_ao_scene = nullptr;
+        if (filter == &rtgi_apply) pre_ao_scene = nullptr;
         if (!intermediate) input = pass_output;
     }
     if (do_gpu_prof)

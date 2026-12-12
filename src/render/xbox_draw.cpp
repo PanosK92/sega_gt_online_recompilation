@@ -385,8 +385,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     // Likewise, effect.afs smoke/flame/glare/debris models author ZWRITE=1 (0x9940)
     // with alpha-test ref=1; when depth-based graphics upgrades are enabled, keep
     // translucent particles depth-tested without writing billboard quads into
-    // depth_target so CORTAO, shadows, SSGI, and SSR never treat smoke as solid discs.
-    const bool clean_particle_depth = use_shadows || use_gtao || use_ssgi || use_rtgi || use_ssr ||
+    // depth_target so CORTAO, shadows, RTGI, and SSR never treat smoke as solid discs.
+    const bool clean_particle_depth = use_shadows || use_gtao || use_rtgi || use_ssr ||
         use_pbr || use_motion_blur || use_shafts;
     if (paint || count_visibility || (clean_particle_depth && translucent_particle))
         draw_depth.enable_depth_write = false;
@@ -405,10 +405,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     const bool hud_overlay_pass = (draw_mode >= 0xe && draw_mode <= 0x12) || draw_mode == 0x15;
     const bool showroom_scene = scene_id < 3u;
     const bool showroom_floor_mask_pass = fixed && depth_target && !mirror_active && !count_visibility &&
-        (use_shadows || use_gtao || use_ssgi || use_rtgi || use_ssr) && showroom_scene &&
+        (use_shadows || use_gtao || use_rtgi || use_ssr) && showroom_scene &&
         draw_mode == 0x13 && !cpu.rd8(0x4bba14) && !draw_depth.enable_depth_test;
     const bool showroom_floor_tile_pass = fixed && depth_target && !mirror_active && !count_visibility &&
-        (use_shadows || use_gtao || use_ssgi || use_rtgi || use_ssr) && showroom_scene &&
+        (use_shadows || use_gtao || use_rtgi || use_ssr) && showroom_scene &&
         draw_mode == 0x14 && !cpu.rd8(0x4bba14) && !draw_depth.enable_depth_test && !indexed_car && !points;
     const bool showroom_floor_pass = showroom_floor_mask_pass || showroom_floor_tile_pass;
     if (showroom_floor_mask_pass)
@@ -1729,7 +1729,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         !surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480 &&
         color_format == rgba_target_format;
     if (full_3d && (race_3d || (active_scene < 3u && (indexed_car || temporal_frame + 1 == guest_frame ||
-        geom_frame + 1 == guest_frame || ao_frame + 1 == guest_frame || ssgi_frame + 1 == guest_frame || ssr_frame + 1 == guest_frame || interp_recording_active()))))
+        geom_frame + 1 == guest_frame || ao_frame + 1 == guest_frame || rtgi_frame + 1 == guest_frame || ssr_frame + 1 == guest_frame || interp_recording_active()))))
     {
         if (!current_camera.valid)
             sample_scene_camera(cpu, race_3d);
@@ -1782,7 +1782,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         current_viewport_offset = viewport_offset;
         current_size_scale = {constants.size_scale[0], constants.size_scale[1]};
     }
-    if (full_3d && (use_motion_blur || (use_mirror && temporal_provider != "off") || use_gtao || use_ssgi || use_rtgi || use_ssr || interp_recording_active()))
+    if (full_3d && (use_motion_blur || (use_mirror && temporal_provider != "off") || use_gtao || use_rtgi || use_ssr || interp_recording_active()))
     {
         const auto uv_rows_from_comp = [](const std::array<float, 16>& comp_t,
                                           const std::array<float, 4>& vp_off,
@@ -2012,7 +2012,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                             if (indexed_motion_mesh.rotating_wheel() && has_mv && previous_camera.valid)
                             {
                                 // Remove the wheel's axle spin from screen-space velocity so upscalers,
-                                // frame generation, and temporal AO/SSGI follow the wheel silhouette instead
+                                // frame generation, and temporal AO/RTGI follow the wheel silhouette instead
                                 // of a large rotational chord pointing onto the road or bumper.
                                 const auto mul_dir = [](const std::array<float, 3>& d, const std::array<float, 16>& m) -> std::array<float, 3>
                                 {
@@ -2801,7 +2801,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         (ssr_surface_source && ssr_surface_source != color_target && ssr_surface_depth == depth_target &&
          scene_depths.find(ssr_surface_source) != scene_depths.end());
     const bool mirrored_reflection_draw = current_camera.valid && matrix_det3(model_view[0]) * current_camera.view_det < 0.f;
-    const bool need_pbr_aux = use_gtao || use_ssgi || use_rtgi || use_ssr || use_shadows;
+    const bool need_pbr_aux = use_gtao || use_rtgi || use_ssr || use_shadows;
     const bool capture_pbr_spec = need_pbr_aux && use_pbr && fixed && !hud_overlay_pass && (texture_table || reflection_table) &&
         !mirrored_reflection_draw && !aux_owned_by_scene && !capture_baseline && (!blend.enable_blend || reflection_table || showroom_floor_pass || ((pbr_lit_flags | unlit_pbr_flags) & (256u | 512u)) != 0u) && (mask & 7) == 7 && !mirror_active &&
         !count_visibility && !feedback && depth_target && draw_depth.enable_depth_write &&
@@ -5257,7 +5257,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         cached_color_target_scene = want_scene;
     }
     if (!cached_color_target_depth_ready &&
-        ((use_mirror && temporal_provider != "off") || use_motion_blur || use_dof || use_exposure || use_shafts || use_shadows || use_ssgi || use_rtgi || use_gtao || use_ssr || use_pbr || use_modern_headlights() || check_geometry || showroom_ao_probe || garage_capture) &&
+        ((use_mirror && temporal_provider != "off") || use_motion_blur || use_dof || use_exposure || use_shafts || use_shadows || use_rtgi || use_gtao || use_ssr || use_pbr || use_modern_headlights() || check_geometry || showroom_ao_probe || garage_capture) &&
         fixed && !hud_overlay_pass && depth_target && draw_depth.enable_depth_write && !mirror_active &&
         !surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480)
     {
@@ -5266,7 +5266,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         {
             const auto scene = cpu.rd32(0x51fc60);
             const bool race = is_course_scene(scene) && course_renderer_entered && !cpu.rd32(0x4e42f4);
-            const bool parked_car = scene < 3u && ((use_mirror && temporal_provider != "off") || use_dof || use_shadows || use_ssgi || use_rtgi || use_gtao || use_ssr || showroom_ao_probe || garage_capture) &&
+            const bool parked_car = scene < 3u && ((use_mirror && temporal_provider != "off") || use_dof || use_shadows || use_rtgi || use_gtao || use_ssr || showroom_ao_probe || garage_capture) &&
                 indexed_car && original_material && lighting;
             // D3DDevice_GetTransform(1) reads the SDK projection after 0x16f650
             // has applied the Xbox Z convention. Keep it paired with this image.
@@ -5299,11 +5299,11 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 image = scene_depths.emplace(color_target, SceneDepth{depth_target, clip_z_w, parked_car}).first;
             }
         }
-        if ((use_shadows || use_shafts || use_pbr || use_gtao || use_ssgi || use_rtgi) && image != scene_depths.end() &&
+        if ((use_shadows || use_shafts || use_pbr || use_gtao || use_rtgi) && image != scene_depths.end() &&
             image->second.texture == depth_target && !image->second.key_light[3])
         {
             // Prefer authoritative un-premultiplied stage lighting (0x447eac / 0x523960 / device+0x7ac)
-            // so shadows, contact shadows, CORTAO, SSGI, and volumetric shafts never inherit
+            // so shadows, contact shadows, CORTAO, RTGI, and volumetric shafts never inherit
             // material.Diffuse-corrupted shader_lights values.
             if (stage_lighting.valid)
             {
@@ -5341,7 +5341,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 }
             }
         }
-        if (image != scene_depths.end() && (!(use_shadows || use_shafts || use_pbr || use_gtao || use_ssgi || use_rtgi) || image->second.key_light[3]))
+        if (image != scene_depths.end() && (!(use_shadows || use_shafts || use_pbr || use_gtao || use_rtgi) || image->second.key_light[3]))
             cached_color_target_depth_ready = true;
     }
     ++*bound_color_revision;

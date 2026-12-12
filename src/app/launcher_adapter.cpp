@@ -10,7 +10,6 @@
 #include <fstream>
 #include <set>
 #include <sstream>
-#include <type_traits>
 #include <utility>
 #ifdef _WIN32
 #include <shellapi.h>
@@ -110,10 +109,10 @@ enum Section
     section_count
 };
 
-const wchar_t* section_names[section_count]{L"Display", L"Graphics (WIP)", L"Camera",   L"Gameplay", L"Mods",
+const wchar_t* section_names[section_count]{L"Display", L"Graphics", L"Camera",   L"Gameplay", L"Mods",
                                             L"Interface", L"Online", L"Wheel",    L"Maintenance"};
 const wchar_t* section_notes[section_count]{L"Display mode, resolution, frame rate and upscaling",
-                                            L"Work in progress — visual enhancements are actively under development",
+                                            L"Visual upgrades are in development. Press Ctrl+G to compare in game.",
                                             L"Field of view, chase camera and driving views",
                                             L"Driving, rivals and quality of life",
                                             L"Optional rule changes that alter original Xbox gameplay",
@@ -141,34 +140,34 @@ struct Presentation
 };
 
 const Presentation presentation[]{
-    {"graphics", "backend", display_section, L"Graphics API", "Direct3D 12 or Vulkan"},
+    {"graphics", "backend", display_section, L"Graphics API", "Auto prefers Direct3D 12 and falls back to Vulkan"},
     {"graphics", "window_mode", display_section, L"Display mode", "Windowed, borderless windowed, or fullscreen (Alt+Enter)"},
     {"graphics", "race_frame_limit", display_section, L"Frame limit", "0 = uncapped, or 30-1000 FPS"},
     {"graphics", "vsync", display_section, L"VSync", "Sync to display refresh rate"},
     {"game", "aspect_ratio", display_section, L"Aspect ratio", "4:3 original, 16:9 wide, or 21:9 ultrawide"},
     {"graphics", "resolution_multiplier", display_section, L"Render resolution", nullptr},
-    {"graphics", "upscaler", display_section, L"Upscaler", "DLSS, FSR, or XeSS (Direct3D 12)"},
+    {"graphics", "upscaler", display_section, L"Upscaler", "Auto uses DLSS on NVIDIA, XeSS on Intel and FSR on AMD"},
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
-    {"graphics", "frame_generation", display_section, L"Frame generation", "2x FPS on any GPU (D3D12)"},
+    {"graphics", "frame_generation", display_section, L"Frame generation", "Insert an extra frame between rendered frames"},
     {"graphics", "hdr", display_section, L"HDR", "High dynamic range output"},
-    {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics (WIP)", "WIP: Master switch for visual upgrades (Ctrl+G in game)"},
-    {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution (WIP)", nullptr},
-    {"graphics", "pbr", graphics_section, L"PBR materials (WIP)", "Cook-Torrance GGX car paint, clearcoat, metallic conservation and headlights"},
-    {"graphics", "ibl", graphics_section, L"Image-based lighting (IBL) (WIP)", "6-mip GGX-prefiltered HDR environment maps and L2 SH diffuse irradiance"},
-    {"graphics", "per_pixel_lighting", graphics_section, L"Per-pixel lighting & normals (WIP)", "Per-pixel lighting and smooth surface normals on all 3D geometry (off restores per-vertex shading)"},
-    {"graphics", "factory_paints", graphics_section, L"OEM car paints (WIP)", "Real manufacturer car colors, per-paint PBR finishes and Car Shop paint names"},
-    {"graphics", "hd_textures", graphics_section, L"HD PBR textures (WIP)", "High-resolution albedo, normal, roughness, metalness and AO maps"},
-    {"graphics", "shadows", graphics_section, L"Shadows (WIP)", "Cascaded, player car, headlight & screen-space shadows"},
-    {"graphics", "screen_space_lighting", graphics_section, L"Screen Space Lighting (WIP)", "Ambient occlusion and indirect diffuse light bounce"},
-    {"graphics", "path_traced_gi", graphics_section, L"Spartan RTGI", "Adaptive screen probes, multi-bounce lighting and ray-traced reflections. Requires Direct3D 12 and DXR 1.1."},
-    {"graphics", "ssr", graphics_section, L"Reflections (WIP)", "Screen-space reflections on cars and glossy surfaces"},
+    {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics", "Toggle all effects without losing your settings"},
+    {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution", nullptr},
+    {"graphics", "pbr", graphics_section, L"PBR materials (WIP)", "More realistic paint, metal and headlights"},
+    {"graphics", "ibl", graphics_section, L"Image-based lighting (IBL)", "Light cars using the surrounding scenery"},
+    {"graphics", "per_pixel_lighting", graphics_section, L"Per-pixel lighting & normals", "Smooth lighting across curved surfaces"},
+    {"graphics", "factory_paints", graphics_section, L"OEM car paints", "Factory colors, finishes and paint names"},
+    {"graphics", "hd_textures", graphics_section, L"HD PBR textures", "High-resolution car and track textures"},
+    {"graphics", "shadows", graphics_section, L"Shadows (WIP)", "Dynamic car, headlight and track shadows"},
+    {"graphics", "gtao", graphics_section, L"Ambient occlusion", "CORTAO darkens creases and contact points"},
+    {"graphics", "path_traced_gi", graphics_section, L"Spartan RTGI (WIP)", "Ray-traced lighting and reflections (Direct3D 12, DXR 1.1)"},
+    {"graphics", "ssr", graphics_section, L"Screen-space reflections (WIP)", "Spartan RTGI replaces these with ray-traced reflections"},
     {"graphics", "volumetric_lighting", graphics_section, L"Volumetric lighting", "Sun shafts during races"},
-    {"graphics", "gran_turismo_7_tonemapping", graphics_section, L"Tone mapping (WIP)", "GT7 highlight curve and auto exposure"},
+    {"graphics", "gran_turismo_7_tonemapping", graphics_section, L"Tone mapping", "GT7 highlight curve and auto exposure"},
     {"graphics", "bloom", graphics_section, L"Bloom", "Soft glow on lights and highlights"},
     {"graphics", "motion_blur", graphics_section, L"Motion blur", "Camera, car and wheel motion blur"},
-    {"graphics", "depth_of_field", graphics_section, L"Depth of field (WIP)", "Optical circular bokeh depth of field focused on your car"},
-    {"graphics", "fidelityfx_cas", graphics_section, L"Sharpening", "FidelityFX Contrast Adaptive Sharpening (CAS) for 3D scenes"},
-    {"graphics", "anisotropic_filtering", graphics_section, L"Texture filtering", "16x anisotropic filtering in gameplay and bilinear filtering in menus"},
+    {"graphics", "depth_of_field", graphics_section, L"Depth of field (WIP)", "Keep your car in focus and blur the background"},
+    {"graphics", "fidelityfx_cas", graphics_section, L"Sharpening", "Sharpen fine detail without affecting the HUD"},
+    {"graphics", "anisotropic_filtering", graphics_section, L"Texture filtering", "Sharper road textures and smoother menus"},
     {"game", "camera_fov", camera_section, L"Field of view", "Vertical FOV in degrees for driving views (56\xC2\xB0 original)"},
     {"game", "camera_speed_fov", camera_section, L"Dynamic speed FOV", "Extra FOV smoothly added at high speed"},
     {"game", "camera_chase_distance", camera_section, L"Chase distance", "Move chase camera closer or further from the car"},
@@ -221,25 +220,6 @@ const Presentation presentation[]{
     {"wheel", "steering_linearity", wheel_section, L"Steering linearity", "Response curve (1.0 = linear)"},
 };
 
-template <typename T, typename = void>
-struct has_exclusive_with : std::false_type
-{
-};
-
-template <typename T>
-struct has_exclusive_with<T, std::void_t<decltype(std::declval<T&>().exclusive_with)>> : std::true_type
-{
-};
-
-template <typename FieldType>
-void set_exclusive_with(FieldType& field, const char* other_key)
-{
-    if constexpr (has_exclusive_with<FieldType>::value)
-    {
-        field.exclusive_with = other_key;
-    }
-}
-
 void present(Field& f, int index)
 {
     std::string label = f.key;
@@ -269,9 +249,9 @@ void present(Field& f, int index)
     if (f.key == "backend")
     {
 #ifdef _WIN32
-        f.choices = {"direct3d12", "vulkan", "auto"};
+        f.choices = {"auto", "direct3d12", "vulkan"};
 #else
-        f.choices = {"vulkan", "auto"};
+        f.choices = {"auto", "vulkan"};
         f.summary = L"Vulkan (native Linux renderer)";
         if (f.initial == "direct3d12") f.initial = "vulkan";
         if (f.value == "direct3d12") f.value = "vulkan";
@@ -283,7 +263,7 @@ void present(Field& f, int index)
         f.choices = {"0", "1", "2"};
     if (f.key == "upscaler")
     {
-        f.choices = {"off", "dlss", "fsr", "xess"};
+        f.choices = {"auto", "off", "dlss", "fsr", "xess"};
 #ifndef _WIN32
         f.unavailable = true;
         f.summary = L"Unavailable on Linux (requires Direct3D 12)";
@@ -329,17 +309,13 @@ void present(Field& f, int index)
         }
         else
         {
-            f.summary = L"High-resolution albedo, normal, roughness, metalness and AO maps (" + std::to_wstring(count) + L" installed)";
+            f.summary = L"High-resolution car and track textures (" + std::to_wstring(count) + L" installed)";
         }
     }
     if (f.key == "ibl")
         f.depends_on = "pbr";
     if (f.key == "ps5_controller")
         f.depends_on = "modern_controls";
-    if (f.key == "path_traced_gi")
-        set_exclusive_with(f, "ssr,screen_space_lighting");
-    if (f.key == "ssr" || f.key == "screen_space_lighting")
-        set_exclusive_with(f, "path_traced_gi");
     if (f.key == "force_feedback" || f.key == "steering_deadzone" || f.key == "steering_linearity")
         f.depends_on = "enabled";
     if (f.key == "feedback_gain")
@@ -365,7 +341,7 @@ void present(Field& f, int index)
     if (f.key == "mirror_resolution_multiplier")
         f.choices = {"1", "2", "4", "8"};
     if (f.key == "resolution_multiplier")
-        f.choices = {"1", "2", "3", "4", "5", "6", "8", "12"};
+        f.choices = {"auto", "1", "2", "3", "4", "5", "6", "8", "12"};
     if (f.key == "iso")
         f.kind = Kind::disc;
     else if (f.section == "wheel" && f.rank >= 1000)
@@ -452,7 +428,6 @@ void present(Field& f, int index)
         f.placeholder = L"http://server-ip:27986";
     if (f.secret)
         f.placeholder = L"Shared key";
-    f.wide = f.key == "graphics_upgrades";
     if (f.kind == Kind::binding && f.help.empty())
         f.help = "Assigned in Wheel > Calibrate controls.";
 }
@@ -610,41 +585,21 @@ std::vector<Field> restore()
     {
         if (auto it = values.find(f.section + "." + f.key); it != values.end())
             f.value = it->second;
-        else if (f.section == "graphics" && f.key == "screen_space_lighting")
+        else if (f.section == "graphics" && f.key == "gtao")
         {
-            const auto it_gtao = values.find("graphics.gtao");
-            const auto it_ssgi = values.find("graphics.ssgi");
-            if (it_gtao != values.end() || it_ssgi != values.end())
-            {
-                const bool gtao_on = it_gtao == values.end() || it_gtao->second != "false";
-                const bool ssgi_on = it_ssgi == values.end() || it_ssgi->second != "false";
-                f.value = (gtao_on || ssgi_on) ? "true" : "false";
-            }
+            if (auto old = values.find("graphics.screen_space_lighting"); old != values.end())
+                f.value = old->second;
         }
         else if (f.section == "game" && f.key == "goods_preview_360_rotation")
         {
             if (auto it_showroom = values.find("game.showroom_inspection_controls"); it_showroom != values.end())
                 f.value = it_showroom->second;
         }
-        if (f.key == "upscaler" && f.value == "auto")
-            f.value = "fsr";
+#ifndef _WIN32
+        if (f.key == "backend" && f.value == "direct3d12") f.value = "auto";
+#endif
         if (f.unavailable)
             f.value = f.initial;
-    }
-    // Spartan RTGI is mutually exclusive with SSR and Screen Space Lighting (GTAO + SSGI).
-    bool rtgi_enabled = false;
-    for (const auto& f : fields)
-    {
-        if (f.section == "graphics" && f.key == "path_traced_gi" && f.value == "true")
-            rtgi_enabled = true;
-    }
-    if (rtgi_enabled)
-    {
-        for (auto& f : fields)
-        {
-            if (f.section == "graphics" && (f.key == "ssr" || f.key == "screen_space_lighting"))
-                f.value = "false";
-        }
     }
     return fields;
 }
@@ -657,6 +612,7 @@ std::wstring segment_label(const Field& f, const std::string& value)
         return value == "borderless" ? L"Borderless Windowed" : value == "fullscreen" ? L"Fullscreen" : L"Windowed";
     if (f.key == "aspect_ratio")
         return value == "0" ? L"4:3" : value == "1" ? L"16:9" : L"21:9";
+    if (value == "auto" && f.section == "graphics") return L"Auto";
     if (f.key == "resolution_multiplier" || f.key == "mirror_resolution_multiplier")
         return wide(value) + L"\u00D7";
     if (value == "dlss")
@@ -713,8 +669,7 @@ std::wstring summary_of(const Field& f)
     if (f.key == "resolution_multiplier")
     {
         int n = std::atoi(f.value.c_str());
-        if (n <= 0)
-            return L"Scaled from original 640\u00D7480";
+        if (f.value == "auto") return L"Match display height up to 5\u00D7";
         return std::to_wstring(640 * n) + L"\u00D7" + std::to_wstring(480 * n) + L" (" + std::to_wstring(n) + L"\u00D7 original)";
     }
     return f.summary;
@@ -734,8 +689,6 @@ std::wstring slider_text(const Field& f)
     else if (f.key == "camera_fov")
     {
         const int n = int(std::lround(v));
-        if (n == 56)
-            return L"56\u00B0 (Original)";
         swprintf(buffer, 32, L"%d\u00B0", n);
     }
     else if (f.key == "camera_speed_fov")
@@ -809,6 +762,149 @@ std::wstring binding_text(const Field& f)
     }
 }
 
+// Presets change live effects only. Display choices, motion blur, texture packs
+// and manufacturer paints are independent preferences.
+struct Effect
+{
+    const char* key;
+    int minimum;
+};
+
+constexpr Effect effects[] = {
+    {"pbr", 1}, {"per_pixel_lighting", 1}, {"anisotropic_filtering", 1},
+    {"gran_turismo_7_tonemapping", 1}, {"fidelityfx_cas", 1},
+    {"ibl", 2}, {"shadows", 2}, {"bloom", 2},
+    {"gtao", 2}, {"ssr", 3}, {"volumetric_lighting", 3}, {"depth_of_field", 3},
+    {"path_traced_gi", 4}, // RTGI is opt-in and supplies its own reflections.
+};
+
+void refresh_settings(std::vector<Field>& fields, const Field* changed)
+{
+    auto find = [&](const std::string& key) -> Field&
+    {
+        for (auto& f : fields)
+            if (f.key == key) return f;
+        throw std::runtime_error("Missing launcher setting " + key);
+    };
+    auto& preset = find("quality_preset");
+    auto& master = find("graphics_upgrades");
+    if (changed == &preset)
+    {
+        const int level = int(std::find(preset.choices.begin(), preset.choices.end(), preset.value) - preset.choices.begin());
+        master.value = level ? "true" : "false";
+        if (level)
+            for (const auto& effect : effects)
+                find(effect.key).value = level >= effect.minimum ? "true" : "false";
+    }
+
+    const bool original = master.value == "false";
+    preset.value = original ? "original" : "custom";
+    for (int level = 1; !original && level <= 3; ++level)
+    {
+        if (std::all_of(std::begin(effects), std::end(effects), [&](const Effect& effect)
+            { return (find(effect.key).value == "true") == (level >= effect.minimum); }))
+            preset.value = preset.choices[level];
+    }
+    preset.label = preset.value == "custom" ? L"Graphics preset (Custom)" : L"Graphics preset";
+    if (original) preset.summary = L"Original effects. Turn enhancements back on to restore your previous mix.";
+    else if (preset.value == "medium") preset.summary = L"Improved materials, lighting and sharpness with fewer effects.";
+    else if (preset.value == "high") preset.summary = L"Adds environment lighting, shadows, ambient occlusion and bloom.";
+    else if (preset.value == "ultra") preset.summary = L"Adds screen-space reflections, sun shafts and depth of field.";
+    else preset.summary = L"Choose a preset to replace your current mix of effects.";
+
+    const bool vulkan = find("backend").value == "vulkan";
+    const bool wheel = find("enabled").value == "true";
+    const bool ray_tracing = !vulkan && find("path_traced_gi").value == "true";
+    for (auto& f : fields)
+    {
+        f.hidden = false;
+        if (f.category == graphics_section && &f != &master && &f != &preset)
+            f.hidden = original;
+        if (f.category == wheel_section && f.key != "enabled")
+            f.hidden = !wheel;
+        if (f.key == "upscaler" || f.key == "upscaler_mode" || f.key == "frame_generation" || f.key == "path_traced_gi")
+            f.hidden |= vulkan || f.unavailable;
+        // Preserve the preferred SSR setting when temporarily using ray tracing.
+        if (f.key == "ssr" && ray_tracing)
+            f.hidden = true;
+        if (!f.depends_on.empty())
+            f.hidden |= find(f.depends_on).value == (f.depends_off.empty() ? "false" : f.depends_off);
+    }
+}
+
+void organize_settings(std::vector<Field>& fields)
+{
+    Field preset;
+    preset.section = "launcher";
+    preset.key = "quality_preset";
+    preset.category = graphics_section;
+    preset.kind = Kind::choice;
+    preset.label = L"Graphics preset";
+    preset.help = "Choose an effects preset or adjust individual effects below. Original keeps your previous settings. Resolution and upscaling are independent.";
+    preset.choices = {"original", "medium", "high", "ultra"};
+    preset.transient = preset.live = preset.wide = true;
+    preset.rank = -1;
+    fields.push_back(std::move(preset));
+
+    int rank = 2000;
+    auto group = [&](int category, const char* key, const wchar_t* label, const wchar_t* summary,
+                     std::initializer_list<const char*> members)
+    {
+        Field header;
+        header.kind = Kind::action;
+        header.section = "launcher";
+        header.category = category;
+        header.key = key;
+        header.label = label;
+        header.summary = summary;
+        header.help = "Show or hide " + utf8(label) + ". Search also finds settings inside closed groups.";
+        header.disclosure = header.live = header.wide = true;
+        header.rank = rank++;
+        for (const auto* member : members)
+        {
+            auto it = std::find_if(fields.begin(), fields.end(), [&](const Field& f) { return f.key == member; });
+            if (it == fields.end()) throw std::runtime_error(std::string("Unknown grouped setting ") + member);
+            it->category = category;
+            it->rank = rank++;
+            it->group = key;
+        }
+        fields.push_back(std::move(header));
+    };
+
+    group(display_section, "advanced_display", L"Advanced display", L"Graphics API, HDR, sync and upscaling",
+          {"backend", "vsync", "hdr", "upscaler", "upscaler_mode", "frame_generation"});
+    group(graphics_section, "materials_lighting", L"Materials and lighting", L"Paint, shading, shadows, reflections and ray tracing",
+          {"pbr", "ibl", "per_pixel_lighting", "factory_paints", "shadows", "gtao", "ssr", "path_traced_gi"});
+    group(graphics_section, "image_effects", L"Image and effects", L"Mirrors, filtering, sun shafts, tone mapping and focus",
+          {"mirror_resolution_multiplier", "anisotropic_filtering", "volumetric_lighting", "gran_turismo_7_tonemapping", "bloom", "depth_of_field", "fidelityfx_cas"});
+    group(camera_section, "camera_tuning", L"Camera tuning", L"Speed FOV, chase position, stiffness and cornering",
+          {"camera_speed_fov", "camera_chase_distance", "camera_chase_height", "camera_chase_stiffness", "camera_look_to_apex"});
+    group(gameplay_section, "preferences", L"Driving preferences", L"Quick retry, DualSense and save backups",
+          {"quick_race_retry", "ps5_controller", "save_backup_rotation"});
+    group(mods_section, "race_rules", L"Race rules", L"Laps, grid size, winnings and opponent selection",
+          {"race_extra_laps", "career_grid_size", "career_prize_multiplier", "custom_single_race_opponents"});
+    group(mods_section, "restored_content", L"Cars and parts", L"Restored Xbox Live rewards, unreleased cars and custom paint",
+          {"enable_online_prize_cars", "enable_online_upgrade_parts", "enable_unused_cars", "custom_paint_studio"});
+    group(mods_section, "career_randomizer", L"Career randomizer", L"Prices, prizes, events, rivals, starting cash and seed",
+          {"randomize_car_prices", "randomize_prize_cars", "randomize_official_events", "randomize_career_rivals", "random_starter_car", "starting_cash", "randomizer_seed"});
+    group(mods_section, "cheats", L"Unlocks and cheats", L"Shop access, upgrades, speed limits, wear and race shortcuts",
+          {"all_cars_buyable", "unrestricted_upgrades", "remove_speed_limit", "disable_parts_degradation", "developer_cheats"});
+    group(interface_section, "menus", L"Menus and showroom", L"Idle UI, garage sorting, inspection and previews",
+          {"hide_car_scene_ui_on_idle", "garage_sorting_favourites", "showroom_inspection_controls", "goods_preview_360_rotation"});
+    group(online_section, "network", L"Network settings", L"System Link peers and private room directories",
+          {"system_link_peer", "online_directory", "online_directory_key"});
+    group(wheel_section, "wheel_tuning", L"Wheel tuning", L"Force feedback, deadzone and steering response",
+          {"force_feedback", "feedback_gain", "steering_deadzone", "steering_linearity"});
+    group(wheel_section, "bindings", L"Control bindings", L"Steering, pedals, buttons and gears", {});
+    for (auto& f : fields)
+        if (f.kind == Kind::binding)
+        {
+            f.group = "bindings";
+            f.rank = rank++;
+        }
+    refresh_settings(fields, nullptr);
+}
+
 Config configuration()
 {
     Config config;
@@ -824,6 +920,7 @@ Config configuration()
     config.graphics_master = "graphics_upgrades";
     for (int i = 0; i < section_count; ++i)
         config.sections.push_back({section_names[i], section_notes[i], section_icons[i]});
+    config.refresh = refresh_settings;
     config.restore = [] {
         auto fields = restore();
         int enabled_rank = 0;
@@ -843,6 +940,7 @@ Config configuration()
         setup.restart = false;
         setup.live = true;
         fields.push_back(std::move(setup));
+        organize_settings(fields);
         return fields;
     };
     config.action_command = [](const std::string& key, const std::vector<Field>&) {
@@ -870,7 +968,7 @@ Config configuration()
         auto exe = executable();
         std::wstring command = quote(exe.wstring()) + L" --play";
         for (const auto& f : fields)
-            if (f.kind != Kind::action) command += L" --set " + quote(wide(f.section + "." + f.key + "=" + f.value));
+            if (f.kind != Kind::action && !f.transient) command += L" --set " + quote(wide(f.section + "." + f.key + "=" + f.value));
         if (command.size() >= 32767)
             throw std::runtime_error("The launch arguments are too long");
         return command;
@@ -889,6 +987,7 @@ PcSettings launch_settings(const std::vector<std::string>& overrides)
         if (equal == std::string::npos)
             throw std::runtime_error("--set expects section.key=value");
         auto key = option.substr(0, equal);
+        if (key == "graphics.screen_space_lighting") key = "graphics.gtao";
         if (!seen.insert(key).second)
             throw std::runtime_error("Duplicate launch setting: " + key);
         auto field = std::find_if(fields.begin(), fields.end(),
@@ -930,7 +1029,68 @@ int run_launcher()
 
 int verify_launcher()
 {
-    recompilation_launcher::validate(configuration(), schema());
+    const auto ui = configuration();
+    auto view = ui.restore();
+    recompilation_launcher::validate(ui, view);
+    auto control_by_key = [&](const char* key) -> Field&
+    {
+        for (auto& f : view)
+            if (f.key == key) return f;
+        throw std::runtime_error(std::string("Missing launcher control ") + key);
+    };
+    for (const auto& item : view)
+        if (!item.group.empty() && !control_by_key(item.group.c_str()).disclosure)
+            throw std::runtime_error("Launcher control has no group");
+    if (serialize(view) != serialize(restore()))
+        throw std::runtime_error("Launcher presentation changed saved game settings");
+    auto& rivals = control_by_key("randomize_career_rivals");
+    if (visible_setting(view, rivals, false) || !visible_setting(view, rivals, true))
+        throw std::runtime_error("Collapsed rival settings must remain searchable");
+    control_by_key("career_randomizer").expanded = true;
+    if (!visible_setting(view, rivals, false))
+        throw std::runtime_error("Career randomizer did not expand");
+    auto& preset = control_by_key("quality_preset");
+    for (const std::string name : {"medium", "high", "ultra"})
+    {
+        preset.value = name;
+        ui.refresh(view, &preset);
+        if (preset.value != name || control_by_key("graphics_upgrades").value != "true" ||
+            control_by_key("shadows").value != (name == "medium" ? "false" : "true") ||
+            control_by_key("ssr").value != (name == "ultra" ? "true" : "false") ||
+            control_by_key("path_traced_gi").value != "false")
+            throw std::runtime_error("Graphics preset did not apply consistently");
+    }
+#ifdef _WIN32
+    control_by_key("backend").value = "auto";
+    control_by_key("path_traced_gi").value = "true";
+    ui.refresh(view, nullptr);
+    if (!control_by_key("ssr").hidden || control_by_key("gtao").hidden)
+        throw std::runtime_error("RTGI should only replace screen-space reflections");
+    control_by_key("path_traced_gi").value = "false";
+    ui.refresh(view, nullptr);
+    if (control_by_key("ssr").hidden || control_by_key("ssr").value != "true")
+        throw std::runtime_error("RTGI did not restore the preferred reflection setting");
+#endif
+    control_by_key("shadows").value = "false";
+    ui.refresh(view, nullptr);
+    if (preset.value != "custom") throw std::runtime_error("Custom graphics were not recognized");
+    preset.value = "original";
+    ui.refresh(view, &preset);
+    if (!control_by_key("pbr").hidden || control_by_key("graphics_upgrades").value != "false")
+        throw std::runtime_error("Original graphics did not hide inactive controls");
+    control_by_key("graphics_upgrades").value = "true";
+    ui.refresh(view, nullptr);
+    if (preset.value != "custom" || control_by_key("shadows").value != "false")
+        throw std::runtime_error("Original mode lost customized effects");
+    control_by_key("enabled").value = "false";
+    ui.refresh(view, nullptr);
+    if (!control_by_key("calibrate").hidden || !control_by_key("steering").hidden)
+        throw std::runtime_error("Inactive wheel controls are visible");
+    control_by_key("enabled").value = "true";
+    control_by_key("bindings").expanded = true;
+    ui.refresh(view, nullptr);
+    if (!visible_setting(view, control_by_key("steering"), false))
+        throw std::runtime_error("Wheel bindings did not expand");
     const auto test_directory = std::filesystem::temp_directory_path() /
                                 ("sgt-launcher-check-" + std::to_string(current_process_id()) +
                                  "-" + std::to_string(current_tick_ms()));
@@ -947,6 +1107,15 @@ int verify_launcher()
             std::filesystem::remove_all(directory, error);
         }
     } cleanup{test_directory};
+
+    auto defaults = schema();
+    organize_settings(defaults);
+    for (const auto& item : defaults)
+        if ((item.key == "quality_preset" && item.value != "high") ||
+            (item.key == "backend" && item.value != "auto") ||
+            (item.key == "resolution_multiplier" && item.value != "auto") ||
+            (item.key == "upscaler" && !item.unavailable && item.value != "auto"))
+            throw std::runtime_error("Unexpected startup default for " + item.key);
 
     auto saved_fields = schema();
     for (auto& field : saved_fields)
@@ -1004,6 +1173,10 @@ int verify_launcher()
             throw std::runtime_error("Launcher command check needs a second value for " + field.key);
     }
     const auto command = configuration().launch_command(profile);
+    auto organized_profile = profile;
+    organize_settings(organized_profile);
+    if (ui.launch_command(organized_profile) != command)
+        throw std::runtime_error("Launcher groups changed the game command");
     std::vector<std::wstring> parsed_args;
 #ifdef _WIN32
     int argc = 0;
@@ -1091,19 +1264,37 @@ int verify_launcher()
         if (field.key == "fxaa")
             throw std::runtime_error("Retired FXAA option remains in launcher");
         if (field.key == "upscaler" &&
-            field.choices != std::vector<std::string>{"off", "dlss", "fsr", "xess"})
+            field.choices != std::vector<std::string>{"auto", "off", "dlss", "fsr", "xess"})
             throw std::runtime_error("Unexpected upscaler choices in launcher");
     }
+    const auto automatic = launch_settings({"graphics.backend=auto", "graphics.upscaler=auto", "graphics.resolution_multiplier=auto"});
+    if (automatic.graphics.backend != "auto" || automatic.graphics.upscaler != "auto" ||
+        automatic.graphics.resolution_multiplier != 0 ||
+#ifdef _WIN32
+        std::string(automatic.graphics.driver()) != "direct3d12" ||
+#else
+        std::string(automatic.graphics.driver()) != "vulkan" ||
+#endif
+        std::string(GraphicsSettings::automatic_upscaler(0x10de)) != "dlss" ||
+        std::string(GraphicsSettings::automatic_upscaler(0x8086)) != "xess" ||
+        std::string(GraphicsSettings::automatic_upscaler(0x1002)) != "fsr" ||
+        GraphicsSettings::automatic_scale(1080, 8192) != 2 ||
+        GraphicsSettings::automatic_scale(1440, 8192) != 3 ||
+        GraphicsSettings::automatic_scale(2160, 4096) != 2)
+        throw std::runtime_error("Automatic display defaults failed");
+    const auto occlusion = launch_settings({"graphics.shadows=false", "graphics.gtao=true"});
+    if (!occlusion.graphics.gtao || occlusion.graphics.shadows)
+        throw std::runtime_error("Shadows and ambient occlusion must remain independent");
     const auto merged = launch_settings({"graphics.pbr=false", "graphics.screen_space_lighting=false", "graphics.path_traced_gi=false", "graphics.ssr=false", "graphics.gran_turismo_7_tonemapping=false"});
     if (merged.graphics.track_lighting || merged.graphics.headlight_illumination ||
-        merged.graphics.gtao || merged.graphics.ssgi || merged.graphics.path_traced_gi ||
+        merged.graphics.gtao || merged.graphics.path_traced_gi ||
         !merged.graphics.dynamic_reflections || merged.graphics.auto_exposure || merged.graphics.fxaa)
         throw std::runtime_error("Merged graphics toggles did not propagate");
-    const auto rtgi_mutex = launch_settings({"graphics.path_traced_gi=true", "graphics.ssr=true", "graphics.screen_space_lighting=true"});
+    const auto rtgi_mutex = launch_settings({"graphics.backend=auto", "graphics.path_traced_gi=true", "graphics.ssr=true", "graphics.screen_space_lighting=true"});
     if (!rtgi_mutex.graphics.path_traced_gi || rtgi_mutex.graphics.ssr ||
-        rtgi_mutex.graphics.screen_space_lighting || rtgi_mutex.graphics.gtao || rtgi_mutex.graphics.ssgi ||
+        !rtgi_mutex.graphics.gtao ||
         !rtgi_mutex.graphics.dynamic_reflections)
-        throw std::runtime_error("Spartan RTGI did not disable mutually exclusive SSR and Screen Space Lighting");
+        throw std::runtime_error("Spartan RTGI must disable SSR and preserve ambient occlusion");
     imported.close();
     std::ifstream baseline(saved_path, std::ios::binary);
     const std::string valid_text{std::istreambuf_iterator<char>(baseline), std::istreambuf_iterator<char>()};

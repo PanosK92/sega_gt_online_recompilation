@@ -782,7 +782,7 @@ void XboxGraphics::sample_scene_camera(Cpu& cpu, bool race)
         if (race) exposure_cut_pending = true;
         return;
     }
-    if (!use_motion_blur && !use_gtao && !use_ssgi && !use_rtgi && !use_ssr && !check_geometry && temporal_provider == "off" && !sgt::host::frame_generation::active() && !interp_recording_active()) return;
+    if (!use_motion_blur && !use_gtao && !use_rtgi && !use_ssr && !check_geometry && temporal_provider == "off" && !sgt::host::frame_generation::active() && !interp_recording_active()) return;
     const auto transform = XMMatrixInverse(nullptr, projection) * view_to_old * proj_for_depth(old.projection);
     if (XMMatrixIsNaN(transform) || XMMatrixIsInfinite(transform)) return;
     XMFLOAT4X4 values;
@@ -914,7 +914,7 @@ void XboxGraphics::start_pipeline_warmup()
         ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT
         : SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
     const bool enable_gtao = sgt::host::renderer_gtao(renderer);
-    const bool enable_ssgi = sgt::host::renderer_ssgi(renderer);
+    const bool enable_rtgi = sgt::host::renderer_path_traced_gi(renderer);
     const bool enable_ssr = sgt::host::renderer_ssr(renderer);
     const bool enable_shadows = sgt::host::renderer_shadows(renderer);
     const bool enable_shafts = sgt::host::renderer_volumetric_lighting(renderer);
@@ -1163,12 +1163,9 @@ void XboxGraphics::start_pipeline_warmup()
             });
         }
     }
-    if (enable_ssgi)
+    if (enable_rtgi)
     {
-        add_filter("xbox_ssgi_trace", SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 3);
-        add_filter("xbox_ssgi_resolve", SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 2);
-        add_filter("xbox_ssgi_temporal", SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 5);
-        add_filter("xbox_ssgi_apply", color_fmt, 6);
+        add_filter("xbox_rtgi_apply", color_fmt, 6);
     }
     if (enable_ssr)
     {
@@ -1194,7 +1191,7 @@ void XboxGraphics::start_pipeline_warmup()
         ssr_prep.threadcount_z = 1;
         add_compute("xbox_ssr_prepare", ssr_prep);
     }
-    if (enable_gtao || enable_shadows || enable_ssgi || enable_ssr)
+    if (enable_gtao || enable_shadows || enable_rtgi || enable_ssr)
         add_filter("xbox_ao_geometry", SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 2);
     {
         SDL_GPUComputePipelineCreateInfo ibl{};
@@ -1287,7 +1284,7 @@ void XboxGraphics::start_pipeline_warmup()
         add_filter("dof_postfilter_far", SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 1);
         add_filter("dof_composite", color_fmt, 4);
     }
-    if (enable_blur || enable_gtao || enable_ssgi)
+    if (enable_blur || enable_gtao || enable_rtgi)
         add_filter("xbox_camera_velocity", SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 1);
     if (enable_exposure)
     {
@@ -1442,6 +1439,16 @@ bool XboxGraphics::ensure_temporal(unsigned width, unsigned height, std::ostream
         temporal = std::move(completed.upscaler);
         if (!temporal || !temporal->active())
         {
+            const auto settings = SDL_GetRendererProperties(renderer);
+            if (temporal_provider != "fsr" && SDL_GetBooleanProperty(settings, "sgt.upscaler.auto", false))
+            {
+                log << temporal_provider << " unavailable. Trying FSR.\n" << std::flush;
+                temporal.reset();
+                temporal_provider = "fsr";
+                temporal_mode = SDL_GetStringProperty(settings, "sgt.fsr.mode", "quality");
+                start_temporal_async(width, height);
+                return false;
+            }
             log << temporal_provider << " unavailable. Using configured spatial filtering.\n" << std::flush;
             temporal_provider = "off";
             temporal.reset();

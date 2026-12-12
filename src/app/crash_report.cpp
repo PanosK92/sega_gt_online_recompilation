@@ -259,6 +259,7 @@ SRWLOCK d3d12_lock = SRWLOCK_INIT;
 SRWLOCK fatal_throw_lock = SRWLOCK_INIT;
 ID3D12Device* registered_d3d12_device = nullptr;
 std::atomic<uint64_t> registered_d3d12_vram_mb{0};
+std::atomic<uint32_t> registered_d3d12_vendor{0};
 char d3d12_adapter_info[768]{};
 char d3d12_captured_dred[16384]{};
 bool d3d12_dred_enabled = false;
@@ -1259,8 +1260,8 @@ void set_crash_d3d12_device(void* device)
 {
     AcquireSRWLockExclusive(&d3d12_lock);
     registered_d3d12_device = static_cast<ID3D12Device*>(device);
-    if (!registered_d3d12_device)
-        registered_d3d12_vram_mb.store(0, std::memory_order_relaxed);
+    registered_d3d12_vendor.store(0, std::memory_order_relaxed);
+    registered_d3d12_vram_mb.store(0, std::memory_order_relaxed);
     if (registered_d3d12_device)
     {
         if (GetEnvironmentVariableA("SGT_GPU_DEBUG", nullptr, 0) > 0)
@@ -1305,6 +1306,7 @@ void set_crash_d3d12_device(void* device)
                     const bool has_unrestricted_pitch = SUCCEEDED(registered_d3d12_device->CheckFeatureSupport(
                         D3D12_FEATURE_D3D12_OPTIONS13, &opt13, sizeof(opt13))) && opt13.UnrestrictedBufferTextureCopyPitchSupported;
                     const uint64_t vram_mb = static_cast<uint64_t>(desc.DedicatedVideoMemory / (1024 * 1024));
+                    registered_d3d12_vendor.store(desc.VendorId, std::memory_order_relaxed);
                     registered_d3d12_vram_mb.store(vram_mb, std::memory_order_relaxed);
                     std::snprintf(d3d12_adapter_info, sizeof(d3d12_adapter_info),
                                   "Adapter: %s (VEN_%04X DEV_%04X SUBSYS_%08X REV_%02X)  "
@@ -1322,6 +1324,8 @@ void set_crash_d3d12_device(void* device)
     }
     ReleaseSRWLockExclusive(&d3d12_lock);
 }
+
+uint32_t d3d12_vendor_id() { return registered_d3d12_vendor.load(std::memory_order_relaxed); }
 
 uint64_t d3d12_dedicated_vram_mb()
 {
@@ -1674,6 +1678,7 @@ void crash_context(const char* message)
 
 void enable_d3d12_dred() {}
 void set_crash_d3d12_device(void*) {}
+uint32_t d3d12_vendor_id() { return 0; }
 uint64_t d3d12_dedicated_vram_mb() { return 0; }
 void capture_d3d12_diagnostics() {}
 

@@ -125,7 +125,7 @@ std::string serialize(const std::vector<Field>& fields)
     std::string out, section;
     for (const auto& f : fields)
     {
-        if (f.kind == Kind::action) continue;
+        if (f.kind == Kind::action || f.transient) continue;
         if (f.section != section)
         {
             section = f.section;
@@ -641,6 +641,7 @@ struct Launcher
 
     bool dimmed(const Field& f, int depth = 0)
     {
+        if (f.transient || f.disclosure) return false;
         if (f.unavailable)
             return true;
         if (depth > 4)
@@ -781,7 +782,7 @@ struct Launcher
                 return {r.left + 18, r.bottom - 48, r.left + 24 + f.edges.back(), r.bottom - 14};
             return {right - 6 - f.edges.back(), cy - 17, right, cy + 17};
         case Kind::slider:
-            return {right - 118, cy - 12, right, cy + 12};
+            return {right - 142, cy - 12, right, cy + 12};
         case Kind::text:
             if (inline_text(f))
                 return {right - 108, cy - 17, right, cy + 17};
@@ -808,6 +809,7 @@ struct Launcher
     // The summary wraps under the label, so the row grows to fit it at the row's current width.
     float fitted_height(Field& f)
     {
+        if (f.disclosure) return 48.f;
         f.summary_height = wrapped_height(body_wrap.Get(), cfg.summary(f), text_right(f) - f.rect.left - 18);
         const float content = 22 + f.summary_height;
         if (f.kind == Kind::text && !inline_text(f))
@@ -827,8 +829,11 @@ struct Launcher
     {
         if (query.empty())
             return true;
-        auto hay = lower(f.label + L" " + f.summary + L" " + wide(f.help + " " + f.key) + L" " +
+        auto hay = lower(f.label + L" " + f.summary + L" " + wide(f.help + " " + f.key + " " + f.group) + L" " +
                          cfg.sections[f.category].name);
+        for (const auto& parent : fields)
+            if (parent.disclosure && parent.key == f.group)
+                hay += L" " + lower(parent.label);
         return hay.find(query) != std::wstring::npos;
     }
 
@@ -892,7 +897,8 @@ struct Launcher
             for (int i : sorted)
             {
                 const auto& f = fields[i];
-                if (f.preparation || f.category != s || f.kind == Kind::disc || !matches(f, filter))
+                if (f.preparation || f.category != s || f.kind == Kind::disc ||
+                    !visible_setting(fields, f, !filter.empty()) || !matches(f, filter))
                     continue;
                 (f.kind == Kind::binding ? grid : rows).push_back(i);
             }
@@ -1371,7 +1377,7 @@ struct Launcher
             const auto& f = fields[info];
             text(label.Get(), f.label, {x, top + 6, right - 240, top + 25}, ink);
             float tx = x + std::min(measure(label.Get(), f.label), right - 240 - x) + 10;
-            if (f.restart || f.live || f.next_start)
+            if (!f.disclosure && (f.restart || f.live || f.next_start))
             {
                 const UINT32 color = f.restart || f.next_start ? warn : accent;
                 const std::wstring note = f.restart ? L"Restart required" : f.live ? L"Applies live" : L"Applies on next start";
@@ -1380,9 +1386,10 @@ struct Launcher
                 text(caption.Get(), note, {tx, top + 7, tx + w, top + 25}, color, 1,
                      DWRITE_TEXT_ALIGNMENT_CENTER);
             }
-            text(mono.Get(), L"[" + wide(f.section) + L"] " + wide(f.key),
-                 {right - 240, top + 6, right, top + 25}, faint, 1,
-                 DWRITE_TEXT_ALIGNMENT_TRAILING);
+            if (!f.disclosure && !f.transient)
+                text(mono.Get(), L"[" + wide(f.section) + L"] " + wide(f.key),
+                     {right - 240, top + 6, right, top + 25}, faint, 1,
+                     DWRITE_TEXT_ALIGNMENT_TRAILING);
             std::wstring help = wide(strip_timing(f.help));
             if (f.kind == Kind::binding)
             {
@@ -1716,6 +1723,18 @@ struct Launcher
         if (focus_visible && focus == index && GetFocus() == panel)
             stroke_round(inset(r, 5, 5), 10, accent, .7f, 1.5f);
         const auto control = control_rect(f);
+        if (f.disclosure)
+        {
+            const float cy = (r.top + r.bottom) / 2;
+            icon(f.expanded ? L"\xE70D" : L"\xE76C", {r.left + 15, cy - 12, r.left + 35, cy + 12}, 12, accent);
+            const float start = r.left + 46;
+            const float end = start + measure(label.Get(), f.label);
+            text(label.Get(), f.label, {start, cy - 12, end + 4, cy + 12}, f.expanded ? accent : ink, alpha);
+            text(body.Get(), f.summary, {end + 18, cy - 12, r.right - 130, cy + 12}, muted, alpha);
+            text(button_text.Get(), f.expanded ? L"Hide" : L"Show", {r.right - 110, cy - 12, r.right - 22, cy + 12},
+                 accent, alpha, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            return;
+        }
         const float tx = r.left + 18;
         const float right = text_right(f);
         const float content = 22 + f.summary_height;
@@ -1807,7 +1826,7 @@ struct Launcher
     D2D1_RECT_F slider_track(const Field& f) const
     {
         const auto c = control_rect(f);
-        return {c.left + 48, c.top, c.right, c.bottom};
+        return {c.left + 72, c.top, c.right, c.bottom};
     }
 
     void draw_slider(const Field& f, int index, D2D1_RECT_F r, float alpha)
@@ -1913,6 +1932,16 @@ struct Launcher
     {
         if (!editable(f) || f.value == value)
             return;
+        if (f.kind == Kind::slider)
+        {
+            f.value = value;
+            changed(f);
+            return;
+        }
+        std::vector<std::string> previous;
+        if (cfg.refresh)
+            for (const auto& item : fields)
+                previous.push_back(item.value);
         const bool had_choice = f.kind == Kind::choice && choice_index(f) >= 0;
         f.value = value;
         if (f.kind == Kind::toggle && value == "true" && !f.exclusive_with.empty())
@@ -1929,7 +1958,16 @@ struct Launcher
         }
         if (f.kind == Kind::choice && !had_choice)
             f.on = target_on(f);
-        changed(f);
+        if (cfg.refresh)
+        {
+            cfg.refresh(fields, &f);
+            for (size_t i = 0; i < fields.size(); ++i)
+                if (!fields[i].transient && fields[i].value != previous[i])
+                    changed(fields[i]);
+            layout();
+        }
+        else
+            changed(f);
     }
 
     void step_choice(Field& f, int direction, bool wrap)
@@ -2188,7 +2226,9 @@ struct Launcher
         const int direction = key == VK_RIGHT ? 1 : key == VK_LEFT ? -1 : 0;
         if (direction)
         {
-            if (f.kind == Kind::toggle)
+            if (f.disclosure && f.expanded != (direction > 0))
+                run_action(f);
+            else if (f.kind == Kind::toggle)
                 set_value(f, direction > 0 ? "true" : "false");
             else if (f.kind == Kind::choice)
                 step_choice(f, direction, false);
@@ -2304,9 +2344,9 @@ struct Launcher
                (f.kind == Kind::slider && hover_part == 0));
     }
 
-    bool editable(const Field& f) const
+    bool editable(const Field& f, bool include_hidden = false) const
     {
-        if (f.unavailable) return false;
+        if (f.unavailable || (!include_hidden && f.hidden)) return false;
         if (process && !settings_window.empty()) return false;
         if (process && !active_action.empty()) return f.kind == Kind::action && f.key == active_action;
         return !process || (!clearing && (f.live || f.next_start) && !f.restart);
@@ -2377,7 +2417,7 @@ struct Launcher
                 for (auto& saved : current)
                     for (const auto& f : fields)
                         if (saved.section == f.section && saved.key == f.key &&
-                            pending_fields.count(f.section + "." + f.key) && editable(f))
+                            pending_fields.count(f.section + "." + f.key) && editable(f, true))
                             saved.value = f.value;
                 cfg.save(current);
                 reload_controls();
@@ -2440,6 +2480,11 @@ struct Launcher
                 SetWindowTextW(f.control, wide(f.value).c_str());
         }
         initializing = false;
+        if (cfg.refresh)
+        {
+            cfg.refresh(fields, nullptr);
+            layout();
+        }
         refresh_disc();
         repaint();
     }
@@ -2689,15 +2734,30 @@ struct Launcher
         if (hit < 0)
             return;
         auto& f = fields[hit];
-        if (f.kind != Kind::binding || f.value == "none")
+        if (f.kind != Kind::binding || f.hidden || f.value == "none")
             return;
         f.value = "none";
         changed(f);
         repaint();
     }
 
-    void run_action(const Field& field)
+    void run_action(Field& field)
     {
+        if (field.disclosure)
+        {
+            field.expanded = !field.expanded;
+            layout();
+            if (field.expanded)
+            {
+                float bottom = field.rect.bottom;
+                for (const auto& item : fields)
+                    if (item.shown && item.group == field.key)
+                        bottom = std::max(bottom, item.rect.bottom);
+                if (bottom + 12 > scroll_target + panel_height)
+                    scroll_to(std::min(field.rect.top - 8, bottom + 12 - panel_height));
+            }
+            return;
+        }
         if (process)
         {
             if (active_action != field.key) return;
@@ -3042,7 +3102,7 @@ void validate(const Config& config, const std::vector<Field>& fields)
         if (field.key.empty() || !keys.insert(field.section + "." + field.key).second ||
             field.category < 0 || field.category >= int(config.sections.size()) - 1)
             throw std::runtime_error("Invalid or duplicate launcher field");
-        if (field.kind == Kind::action && !config.action_command)
+        if (field.kind == Kind::action && !field.disclosure && !config.action_command)
             throw std::runtime_error("Launcher action has no command callback");
         if (field.kind == Kind::disc)
             ++discs;

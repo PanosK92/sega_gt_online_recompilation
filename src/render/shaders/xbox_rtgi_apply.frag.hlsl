@@ -1,4 +1,4 @@
-// Full-resolution bilateral upsample and diffuse lighting integration for CORTAO SSGI.
+// Full-resolution bilateral upsample and diffuse lighting integration for Spartan RTGI.
 #include "srgb.hlsli"
 
 Texture2D<float4> scene : register(t0, space2);
@@ -35,8 +35,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     if (d <= 0 || d >= 1) return color;
     float z = abs((clipZW.z - d * clipZW.w) / (d * clipZW.y - clipZW.x));
     uint giFlags = uint(sunLight.w + 0.5);
-    bool rtgiActive = (giFlags & 2u) != 0u;
-    float farFade = rtgiActive ? (1.0 - smoothstep(420.0, 650.0, z)) : (1.0 - smoothstep(28.0, 58.0, z));
+    if ((giFlags & 2u) == 0u) return color;
+    float farFade = 1.0 - smoothstep(420.0, 650.0, z);
     if (farFade <= 0.001) return color;
 
     float3 p = float3((uv * float2(2, -2) + float2(-1, 1) - focal.zw) * z / focal.xy, z);
@@ -108,7 +108,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float3 indirectIrr = (incident / weight) * farFade;
     float rtSkyVisVal = saturate(rtSkyVisSum / weight);
     bool hasBounce = any(indirectIrr > 0) && dot(indirectIrr, float3(0.2126, 0.7152, 0.0722)) > 1e-5;
-    if (!hasBounce && !(rtgiActive && rtSkyVisVal < 0.995)) return color;
+    if (!hasBounce && rtSkyVisVal >= 0.995) return color;
 
     float3 N = dot(normSum, normSum) > 1e-4 ? normalize(normSum) : float3(0, 1, 0);
     float3 V = normalize(-p);
@@ -136,7 +136,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     }
 
     float3 groundedLin = linColor;
-    if (rtgiActive)
     {
         // Physically grounded ray-traced hemisphere sky occlusion without crushing overhangs/walls black.
         float tightOcc = 1.0 - smoothstep(0.06, 0.42, rtSkyVisVal);
@@ -157,7 +156,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float3 estAlbedo = clamp(diffuseLit / estIrr, 0.0, 0.88);
         // Preserve hue in dark crevices without inventing color on pure-black tires/voids.
         float diffLum = dot(diffuseLit, float3(0.2126, 0.7152, 0.0722));
-        float darkGate = smoothstep(rtgiActive ? 0.0015 : 0.0025, rtgiActive ? 0.015 : 0.022, diffLum);
+        float darkGate = smoothstep(0.0015, 0.015, diffLum);
         estAlbedo *= darkGate;
 
         // Attenuate diffuse bounce on smooth mirror-like / chrome pixels.
@@ -166,15 +165,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         {
             float specLum = dot(specIbl, float3(0.2126, 0.7152, 0.0722));
             float specFrac = specLum / max(specLum + diffLum, 1e-4);
-            diffuseShare = rtgiActive
-                ? (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough))
-                : (lerp(1.0, 0.30, saturate(specFrac * 1.15)) * smoothstep(0.04, 0.22, rough));
+            diffuseShare = (lerp(1.0, 0.52, saturate(specFrac)) * smoothstep(0.015, 0.14, rough));
         }
 
         // Soft highlight shoulder prevents blowing out already-bright sunlit surfaces while
         // letting bounce light cleanly warm and lift shadowed undersides, walls, and curbs.
         float linLum = dot(groundedLin, float3(0.2126, 0.7152, 0.0722));
-        float shoulder = 1.0 / (1.0 + linLum * (rtgiActive ? 0.28 : 0.42));
+        float shoulder = 1.0 / (1.0 + linLum * (0.28));
         float3 diffuseBounce = estAlbedo * indirectIrr * (grid.w * diffuseShare * shoulder);
         finalLin = max(groundedLin + max(diffuseBounce, 0), groundedLin);
     }

@@ -1290,7 +1290,7 @@ void XboxGraphics::begin_indexed_material(Cpu& cpu, bool car, const XboxCarMesh&
 {
     car_submission_count += car;
     indexed_material = 0;
-    if (live_reflections && !garage_capture && !use_shadows && !use_shafts && !use_ssgi && !use_rtgi && !use_gtao && !showroom_ao_probe && !use_track_lighting && !use_pbr && !check_pbr && !check_geometry && !use_road_paint && !check_road_paint && !use_motion_blur && temporal_provider == "off") return;
+    if (live_reflections && !garage_capture && !use_shadows && !use_shafts && !use_rtgi && !use_gtao && !showroom_ao_probe && !use_track_lighting && !use_pbr && !check_pbr && !check_geometry && !use_road_paint && !check_road_paint && !use_motion_blur && temporal_provider == "off") return;
     const auto caller = cpu.rd32(cpu.r[4]);
     if (caller == 0x171ad9 || caller == 0x171c8d || caller == 0x171d91)
     {

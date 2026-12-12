@@ -1177,7 +1177,6 @@ void XboxGraphics::present_interp_display(bool blank, std::ostream& log)
                 g.use_hd_textures = hd_on;
             }
             g.use_ssr = sgt::host::renderer_ssr(g.renderer);
-            g.use_ssgi = sgt::host::renderer_ssgi(g.renderer);
             {
                 bool rtgi_on = sgt::host::renderer_path_traced_gi(g.renderer);
                 if (const char* env_rtgi = SDL_getenv("SGT_PATH_TRACED_GI"); env_rtgi && *env_rtgi)

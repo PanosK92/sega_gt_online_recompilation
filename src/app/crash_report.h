@@ -24,6 +24,7 @@ void crash_context(const char* message);
 // device-removed / breadcrumb / page-fault diagnostics in crash reports.
 void enable_d3d12_dred();
 void set_crash_d3d12_device(void* device);
+uint32_t d3d12_vendor_id();
 uint64_t d3d12_dedicated_vram_mb();
 void capture_d3d12_diagnostics();
 

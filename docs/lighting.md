@@ -1,11 +1,13 @@
 # Lighting and Spartan RTGI
 
-Choose **Graphics > Spartan RTGI** on Windows with Direct3D 12 and DXR 1.1.
-The existing `graphics.path_traced_gi` setting controls it. PBR and IBL are
-separate options. Keep PBR on for the specular and surface buffers used by
-ray-traced reflections. Screen Space Lighting and SSR remain alternative
-settings. If DXR initialization fails, the renderer uses the screen-space
-diffuse pass. The original graphics toggle bypasses the enhancements.
+Choose **Graphics > Materials and lighting > Spartan RTGI (WIP)** on Windows with
+Direct3D 12 and DXR 1.1. Keep PBR on for the specular and surface buffers used
+by ray-traced reflections. RTGI replaces screen-space reflections. If DXR is
+unavailable, the renderer skips ray-traced lighting.
+
+**Ambient occlusion** controls CORTAO independently of **Shadows** and RTGI.
+The former combined screen-space lighting option migrates to ambient occlusion.
+The original graphics toggle bypasses the enhancements.
 
 ## Diffuse transport
 

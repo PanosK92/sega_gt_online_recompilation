@@ -24,6 +24,14 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ---
 
+## Launcher settings
+
+Open a group to see its detailed controls, or search across all groups with **Ctrl+F** on Windows. **Mods** groups race rules, cars and parts, the Career randomizer, and cheats. Enable **Steering wheel** to see calibration, tuning and bindings.
+
+**Auto** selects Direct3D 12 on Windows with a Vulkan fallback, and Vulkan on Linux. On Direct3D 12, Auto prefers DLSS on NVIDIA, XeSS on Intel and FSR on AMD or unknown adapters. If DLSS or XeSS cannot initialize, Auto tries FSR. Vulkan uses native rendering. Auto resolution rounds the display height to a multiple of 480, up to 5x, capped at 2x on Direct3D 12 adapters reporting 4 GB or less dedicated memory. Saved manual choices take priority.
+
+**Graphics preset** changes visual effects independently of resolution, upscaling, motion blur, OEM paint and the optional texture pack. **Medium** enables materials, per-pixel lighting, filtering, tone mapping and sharpening. **High** is the default and adds environment lighting, shadows, ambient occlusion and bloom. **Ultra** adds screen-space reflections, sun shafts and depth of field. Ray tracing remains a manual option under **Materials and lighting**. Adjusting individual effects can produce a **Custom** mix. Choose **Original** to switch off enhancements, then turn **Enhanced graphics** back on to restore your mix.
+
 ## Before & After (`Ctrl+G`)
 
 *(Drag full-width interactive comparison sliders on **[panoskarabelas.com/ports/sega-gt-online](https://panoskarabelas.com/ports/sega-gt-online/)**.)*
@@ -93,7 +101,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | :--- | :--- |
 | **PBR & lighting** | Clear-coat metallic car paint, inferred PBR materials, per-pixel track lighting, dynamic headlights, and live environment IBL |
 | **OEM Factory Car Paints** | All 813 paint slots across 175 cars upgraded to authentic manufacturer colors with per-paint PBR finishes (Solid Gloss, Classic Enamel, Metallic, Pearlescent, Deep Metallic, Polished Alloy, Race Gloss) and live Car Shop color name & finish labels beside the swatch (`Graphics → OEM car paints`) |
-| **AO & GI** | CORTAO ambient occlusion with one diffuse indirect bounce (SSGI), or [Spartan RTGI](docs/lighting.md) with adaptive screen probes and ray-traced reflections (Direct3D 12, DXR 1.1) |
+| **AO & GI** | Independent CORTAO ambient occlusion and optional experimental [Spartan RTGI](docs/lighting.md) with adaptive screen probes and ray-traced reflections (Direct3D 12, DXR 1.1) |
 | **Shadows & SSR** | Cascaded sun shadows, dedicated player-car shadow map, headlight shadows, contact shadows, and screen-space reflections |
 | **Post-processing** | Volumetric sun shafts, 16-bit HDR + GT7 tone mapping, auto-exposure, bloom, radial wheel motion blur, optical circular bokeh DoF, and FidelityFX CAS |
 | **HD Texture Pack (optional)** | Curated PBR surfaces (all track roads, curbs, shoulders, grass, gravel, snow, showroom, garage, tires) and 2,368 remastered core UI/HUD/menus in BC7/BC5 |

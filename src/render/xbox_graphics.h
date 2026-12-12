@@ -9,7 +9,7 @@
 //   xbox_textures.cpp           Swizzled/DXT/palette texture decoding, mipmaps, HD texture pack lookup
 //   xbox_stage_env.cpp          Visibility queries, stage/sky IBL lighting, camera sampling, upscaler & warmup
 //   xbox_shadows.cpp            Shadow map pipelines, course static shadow cache, CSM, dynamic headlights
-//   xbox_postprocess.cpp        Exposure metering, bloom, DoF, FidelityFX SSR, AO/SSGI/shafts, tone map, FG
+//   xbox_postprocess.cpp        Exposure metering, bloom, DoF, FidelityFX SSR, AO/RTGI/shafts, tone map, FG
 //   xbox_interpolation.cpp      60 Hz -> high-FPS frame recording & matrix/vertex interpolation replay
 //   xbox_photo_session.cpp      Photo Mode session lifecycle, guest camera hook, clean PNG capture
 #include "cpu.h"
@@ -963,7 +963,7 @@ class XboxGraphics
     void update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUTexture* depth_tex, bool race_depth,
                               const std::array<float, 4>& clip_zw, unsigned motion_w, unsigned motion_h);
     SceneFilter ao_geometry, ao_apply;
-    SceneFilter ssgi_trace, ssgi_resolve, ssgi_temporal, old_ssgi_temporal, ssgi_apply, shafts_trace, shafts_apply;
+    SceneFilter rtgi_apply, shafts_trace, shafts_apply;
     SceneFilter old_ao_geometry;
     std::unique_ptr<sgt::host::Cortao> cortao;
     std::unique_ptr<sgt::host::RtgiSystem> rtgi;
@@ -1054,11 +1054,11 @@ class XboxGraphics
     };
     std::array<CarWorldHistory, 16> curr_car_worlds{}, prev_car_worlds{};
     bool use_ssr = false;
-    uint64_t geom_frame = 0, ao_frame = 0, ssgi_frame = 0, ssr_frame = 0;
+    uint64_t geom_frame = 0, ao_frame = 0, ssr_frame = 0;
     float previous_ao_radius = 0;
-    bool ao_history_valid = false, ssgi_history_valid = false, camera_continuous = false;
+    bool ao_history_valid = false, camera_continuous = false;
     bool verified_ao_history = false, verified_ao_cut = false, verified_ao_bypass = false;
-    bool use_shafts = false, use_ssgi = false, use_rtgi = false, use_gtao = false, use_shadows = false;
+    bool use_shafts = false, use_rtgi = false, use_gtao = false, use_shadows = false;
     bool ao_bent_normals = true;
     sgt::host::OcclusionSettings shadow_settings;
     Uint64 next_shadow_settings = 0;
