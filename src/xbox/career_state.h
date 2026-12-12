@@ -10,16 +10,41 @@
 namespace sgt
 {
 
-// Ranking/car-shop class per stock model (0x410098 list; 0 when absent).
-// Models 91 (Opel Astra Coupe Turbo) and 92 (Opel Speedster) are restored to Class D (4)
-// alongside peers (Fiat Coupe 20V Turbo, Celica SS-II, Elise Type 72) in runtime.cpp as well.
-inline constexpr std::array<std::uint8_t, 175> car_classes = {
-    3, 5, 5, 5, 5, 5, 2, 4, 3, 4, 1, 3, 3, 4, 2, 3, 4, 2, 4, 5, 5, 5, 4, 5, 4, 1, 1, 1, 3, 4, 4, 4,
-    4, 3, 3, 3, 3, 4, 7, 4, 5, 1, 4, 4, 5, 3, 4, 2, 5, 5, 6, 5, 3, 3, 3, 3, 3, 5, 5, 3, 4, 4, 4, 4,
-    4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 4, 2, 4, 4, 3, 3, 5, 5, 4, 3, 4, 3, 3, 4, 3, 4, 1, 4, 4, 4, 5, 5,
-    5, 4, 6, 4, 0, 5, 3, 3, 3, 3, 3, 3, 3, 3, 0, 4, 5, 4, 6, 5, 4, 3, 4, 1, 3, 7, 5, 3, 3, 6, 5, 3,
-    4, 4, 4, 0, 4, 4, 3, 2, 3, 0, 0, 0, 0, 4, 3, 3, 4, 2, 6, 2, 5, 7, 5, 5, 4, 3, 6, 4, 4, 2, 4, 4,
-    3, 4, 6, 4, 4, 4, 4, 4, 4, 3, 6, 4, 0, 0, 1};
+// Stock classes absent from the disc's 0x410098 lists. Only finished bodies with
+// ordinary performance join the standard Career shuffle. Year uses Sega's two digits.
+struct RestoredCar
+{
+    std::uint16_t model;
+    std::uint8_t stock_class;
+    std::uint8_t year;
+    bool rival;
+};
+
+inline constexpr RestoredCar restored_cars[] = {
+    {91, 4, 2, true},    // Opel Astra Coupe Turbo
+    {92, 4, 0, true},    // Opel Speedster
+    {110, 2, 1, true},   // Subaru Impreza WR
+    {131, 3, 2, false},  // Alfa Romeo Brera Concept
+    {138, 5, 73, true},  // BMW 2002 Turbo
+    {139, 3, 92, true},  // BMW M3 E36
+    {140, 3, 0, true},   // BMW M3 E46
+    {172, 5, 73, false}, // Toyota Celica 2000GT Liftback
+    {173, 4, 3, false},  // Vemac RD180
+};
+
+inline constexpr auto car_classes = []
+{
+    std::array<std::uint8_t, 175> classes = {
+        3, 5, 5, 5, 5, 5, 2, 4, 3, 4, 1, 3, 3, 4, 2, 3, 4, 2, 4, 5, 5, 5, 4, 5, 4, 1, 1, 1, 3, 4, 4, 4,
+        4, 3, 3, 3, 3, 4, 7, 4, 5, 1, 4, 4, 5, 3, 4, 2, 5, 5, 6, 5, 3, 3, 3, 3, 3, 5, 5, 3, 4, 4, 4, 4,
+        4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 4, 2, 4, 4, 3, 3, 5, 5, 4, 3, 4, 3, 3, 4, 3, 4, 1, 0, 0, 4, 5, 5,
+        5, 4, 6, 4, 0, 5, 3, 3, 3, 3, 3, 3, 3, 3, 0, 4, 5, 4, 6, 5, 4, 3, 4, 1, 3, 7, 5, 3, 3, 6, 5, 3,
+        4, 4, 4, 0, 4, 4, 3, 2, 3, 0, 0, 0, 0, 4, 3, 3, 4, 2, 6, 2, 5, 7, 5, 5, 4, 3, 6, 4, 4, 2, 4, 4,
+        3, 4, 6, 4, 4, 4, 4, 4, 4, 3, 6, 4, 0, 0, 1};
+    for (const auto& car : restored_cars)
+        classes[car.model] = car.stock_class;
+    return classes;
+}();
 
 inline unsigned stock_car_class(unsigned model)
 {

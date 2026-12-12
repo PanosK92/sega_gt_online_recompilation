@@ -205,6 +205,7 @@ private:
         bool remove_speed_limit = false;
         bool disable_parts_degradation = false;
         bool custom_paint_studio = false;
+        bool enable_unused_cars = false;
         bool randomize_car_prices = false;
         std::string randomize_prize_cars = "off";
         std::string randomize_official_events = "off";

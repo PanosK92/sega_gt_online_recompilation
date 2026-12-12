@@ -499,10 +499,12 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
 void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
 {
     std::string mode;
+    bool include_unreleased;
     std::string seed_text;
     {
         std::lock_guard guard(lock);
         mode = settings.randomize_career_rivals;
+        include_unreleased = settings.enable_unused_cars;
         seed_text = settings.randomizer_seed;
     }
     if (mode == "off")
@@ -519,6 +521,18 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
     const uint32_t license = c.rd8(0x4e4332u);
     const uint32_t player_model = c.rd32(0x523338u);
 
+    // Keep prizes, prices and starter choices on the original catalog.
+    auto rivals = randomizer_retail_models;
+    if (include_unreleased)
+        for (const auto& car : sgt::restored_cars)
+            if (car.rival)
+                rivals.push_back(car.model);
+    if (mode == "any_s")
+    {
+        rivals.push_back(100); // GROUNDEFFECT A.K.I.O.
+        rivals.push_back(137); // Bugatti Veyron
+    }
+
     // Keep themed Career Event Races faithful to their allowed car rosters:
     //   ev 1  (33): American Muscle Cars (LIST[6])
     //   ev 2  (34): Vintage Battle       (LIST[7])
@@ -530,7 +544,7 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
     //   ev 12 (44): Group B Monsters     (LIST[5])
     //   ev 13 (45): Super Car Event      (LIST[2])
     //   ev 14 (46): Touring Car Race     (LIST[3])
-    // Winding Road Race (ev 15 / 47) is intentionally left open to the full retail roster.
+    // Winding Road Race (ev 15 / 47) is intentionally left open to the full rival pool.
     std::vector<uint16_t> theme_pool;
     bool is_themed_event = false;
     if (c.eip == 0x137e18u && event_id >= 32u && event_id < 48u)
@@ -549,7 +563,7 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
             {
                 const int min_year = (elig == 8) ? 70 : (elig == 9) ? 80 : 90;
                 const int max_year = min_year + 9;
-                for (const uint16_t m : randomizer_retail_models)
+                for (const uint16_t m : rivals)
                 {
                     const int yr = int(int8_t(c.rd8(0x42dd84u + uint32_t(m) * 0x18u)));
                     if (yr >= min_year && yr <= max_year)
@@ -580,7 +594,7 @@ void XboxQol::observe_career_rivals(Cpu& c, std::ostream& log)
             }
         }
     }
-    const std::vector<uint16_t>& active_pool = is_themed_event ? theme_pool : randomizer_retail_models;
+    const std::vector<uint16_t>& active_pool = is_themed_event ? theme_pool : rivals;
 
     uint64_t race_seed = hash_randomizer_seed(seed_text) ^ 0x524956414c5331ull;
     race_seed ^= uint64_t(event_id + 1u) * 0x9e3779b97f4a7c15ull;

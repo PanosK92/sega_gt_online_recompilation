@@ -118,6 +118,18 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | **Seeded Career randomizer** *(Live)* | Shared-seed shuffles for Car Shop availability & prices (with Day-1 starter protection), prize cars, AI rivals, starter car, and custom New Career cash (`$13,000`–`$1,000,000`) |
 | **Showroom, QoL & System Link** | Showroom inspect/zoom/hide-UI, 360° parts preview, garage sorting & favourites, live `km/h` ↔ `MPH`, 7 languages (+ Greek), save backups & Sega GT 2002 save import, and 6-PC UDP System Link (`port 37680`) |
 
+### Unreleased cars in Career
+
+Enable **Unreleased cars** to add both Opels, the Impreza WR and all three BMWs to shuffled Career grids. Choose **Class-matched** or **Any car** under **Randomize career rivals**. **Any + S** also allows the Veyron and A.K.I.O. independently of the shop setting. The Brera, Celica Liftback and RD180 use placeholder bodies and stay out of the shuffle. Decade events use the corrected model years, and One Make races still mirror your car.
+
+| Stock class | Restored cars |
+| :--- | :--- |
+| S | A.K.I.O., Veyron |
+| B | Impreza WR |
+| C | Brera Concept, M3 E36, M3 E46 |
+| D | Astra Coupe Turbo, Speedster, RD180 |
+| E | 2002 Turbo, Celica 2000GT Liftback |
+
 ### Controls & Hardware
 | Feature | Details |
 | :--- | :--- |

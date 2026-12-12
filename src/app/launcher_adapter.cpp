@@ -189,7 +189,7 @@ const Presentation presentation[]{
     {"game", "career_grid_size", mods_section, L"Career grid size", "Expand Career circuit races to 8-16 cars (excludes Drag, Circuit Battle, Winding Road)"},
     {"game", "career_prize_multiplier", mods_section, L"Career prize multiplier", "Multiply Career Official and Event race cash prizes (1x-3x)"},
     {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose opponent cars and cosmetics in Single Race"},
-    {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cut cars: all appear under X except Opel, which has its own restored dealership"},
+    {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cars under Opel and X. Adds both Opels, three BMWs and the Impreza WR to randomized Career rivals."},
     {"game", "unrestricted_upgrades", mods_section, L"Unrestricted upgrades", "Remove per-car Parts Shop locks (Weight Reduction, Bolt-on Turbo, Bugatti Veyron)"},
     {"game", "remove_speed_limit", mods_section, L"Remove speed limit", "Remove the original 268 MPH (432 km/h) hard-coded top speed cap"},
     {"game", "disable_parts_degradation", mods_section, L"No parts & tire wear", "Disable parts/tire wear and in-race failures to keep peak 100% performance"},
@@ -198,7 +198,7 @@ const Presentation presentation[]{
     {"game", "randomize_car_prices", mods_section, L"Randomize car prices", "Vary showroom and sell prices realistically (-35% to +40%) using the seed"},
     {"game", "randomize_prize_cars", mods_section, L"Randomize prize cars", "Shuffle the 31 Career prize cars across Official & Event races, or pick any retail car"},
     {"game", "randomize_official_events", mods_section, L"Randomize official events", "Randomize Career Official & circuit Event Race tracks (and optionally lap counts)"},
-    {"game", "randomize_career_rivals", mods_section, L"Randomize career rivals", "Replace AI opponents in Career races (keeps themed Event rules, opens Winding Road to all cars)"},
+    {"game", "randomize_career_rivals", mods_section, L"Randomize career rivals", "Shuffle Career grids within event rules. Winding Road is open. Any + S also allows the Veyron and A.K.I.O. as rivals."},
     {"game", "random_starter_car", mods_section, L"Random starter car", "Start a new Career already owning a random car (Starter tier <= $20k or Any car)"},
     {"game", "starting_cash", mods_section, L"Starting cash", "Starting credits for a new Career"},
     {"game", "randomizer_seed", mods_section, L"Randomizer seed", "Shared seed for price, prize, rival and starter car randomizers (blank = default)"},
@@ -351,7 +351,7 @@ void present(Field& f, int index)
     if (f.key == "randomize_official_events")
         f.choices = {"off", "tracks", "tracks_laps"};
     if (f.key == "randomize_career_rivals")
-        f.choices = {"off", "class", "any"};
+        f.choices = {"off", "class", "any", "any_s"};
     if (f.key == "random_starter_car")
         f.choices = {"off", "starter", "any"};
     if (f.key == "starting_cash")
@@ -670,7 +670,7 @@ std::wstring segment_label(const Field& f, const std::string& value)
     if (f.key == "randomize_official_events")
         return value == "tracks" ? L"Tracks only" : value == "tracks_laps" ? L"Tracks & laps" : L"Off";
     if (f.key == "randomize_career_rivals")
-        return value == "class" ? L"Class-matched" : value == "any" ? L"Any car" : L"Off";
+        return value == "class" ? L"Class-matched" : value == "any_s" ? L"Any + S" : value == "any" ? L"Any car" : L"Off";
     if (f.key == "random_starter_car")
         return value == "starter" ? L"Starter tier" : value == "any" ? L"Any car" : L"Off";
     if (f.key == "starting_cash")
@@ -1041,7 +1041,7 @@ int verify_launcher()
         !parsed.graphics.gameplay.all_cars_buyable || !parsed.graphics.gameplay.randomize_car_prices ||
         parsed.graphics.gameplay.randomize_prize_cars != "any" ||
         parsed.graphics.gameplay.randomize_official_events != "tracks_laps" ||
-        parsed.graphics.gameplay.randomize_career_rivals != "any" ||
+        parsed.graphics.gameplay.randomize_career_rivals != "any_s" ||
         parsed.graphics.gameplay.random_starter_car != "any" ||
         parsed.graphics.gameplay.starting_cash != 1000000 ||
         parsed.graphics.gameplay.career_grid_size != 16 ||

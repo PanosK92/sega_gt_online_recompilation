@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
+#include "xbox/career_state.h"
 #include "xbox/ethernet.h"
 #include "xbox/guest_faults.h"
 #include "xbox/runtime.h"
@@ -427,22 +428,31 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     reset_xbox_clock();
     std::multimap<int64_t, uint32_t> timers;
     XboxVirtualMemory virtual_memory;
-    // Restore proper Class D (index 4) for Opel Astra Coupe Turbo (91) and Opel Speedster (92)
-    // in Sega's 0x410098 class lookup table so they no longer default to placeholder Class S (0).
-    if (const uint32_t orig_ptr = c.rd32(0x4100b8u); orig_ptr != 0u)
+    // Keep the guest shop, tuned rankings (0x56c90) and decade eligibility
+    // consistent with saved cars even when their dealership is later hidden.
+    // Several unfinished spec rows share the placeholder year 91.
+    for (const auto& car : sgt::restored_cars)
+        c.wr8(0x42dd84u + car.model * 0x18u, car.year);
+
+    // One allocation holds all four replacement lists, with one slot per model at most.
+    uint32_t class_list = virtual_memory.allocate_contiguous(c, uint32_t(sgt::car_classes.size()) * 2u, 0u, 0xffffffffu, 16u);
+    if (!class_list)
+        throw std::runtime_error("Cannot allocate Xbox car class lists");
+    for (uint32_t cls = 2; cls <= 5; ++cls)
     {
-        const uint32_t orig_count = c.rd32(0x4100bcu);
-        const uint32_t new_count = orig_count + 2u;
-        const uint32_t buf = virtual_memory.allocate_contiguous(c, new_count * 2u, 0u, 0xffffffffu, 16u);
-        if (buf != 0u)
-        {
-            std::memcpy(c.host(buf), c.host(orig_ptr), orig_count * 2u);
-            c.wr16(buf + orig_count * 2u, 91u);
-            c.wr16(buf + (orig_count + 1u) * 2u, 92u);
-            c.wr32(0x4100b8u, buf);
-            c.wr32(0x4100bcu, new_count);
-        }
+        const uint32_t class_entry = 0x410098u + cls * 8u;
+        const uint32_t original = c.rd32(class_entry);
+        const uint32_t count = c.rd32(class_entry + 4u);
+        std::memcpy(c.host(class_list), c.host(original), count * 2u);
+        uint32_t size = count;
+        for (const auto& car : sgt::restored_cars)
+            if (car.stock_class == cls)
+                c.wr16(class_list + size++ * 2u, car.model);
+        c.wr32(class_entry, class_list);
+        c.wr32(class_entry + 4u, size);
+        class_list += size * 2u;
     }
+
     const bool greek_language = console_language == sgt::greek::console_language_id;
     const unsigned xbox_console_language = greek_language ? 1u : console_language;
     sgt::greek::set_enabled(greek_language);

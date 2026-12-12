@@ -252,7 +252,7 @@ bool parse_game_only_setting(ParseState& s, std::string key, const std::string& 
     if (key == "randomize_official_events")
         return parse_choice_setting(s, key, value, {"off", "tracks", "tracks_laps"}, game.randomize_official_events, "randomize_official_events must be off, tracks or tracks_laps");
     if (key == "randomize_career_rivals")
-        return parse_choice_setting(s, key, value, {"off", "class", "any"}, game.randomize_career_rivals, "randomize_career_rivals must be off, class or any");
+        return parse_choice_setting(s, key, value, {"off", "class", "any", "any_s"}, game.randomize_career_rivals, "randomize_career_rivals must be off, class, any or any_s");
     if (key == "random_starter_car")
         return parse_choice_setting(s, key, value, {"off", "starter", "any"}, game.random_starter_car, "random_starter_car must be off, starter or any");
     if (key == "career_prize_multiplier")
