@@ -16,8 +16,9 @@ float4 rt_gi_trace_single_ray(
     float3    ray_origin,
     float3    dir,
     uint      light_count,
-    uint      probe_index,
-    inout uint seed)
+    uint      feedback_slot,
+    inout uint seed,
+    out bool   emitter_hit)
 {
     // hardware rt inline ray query against tlas (100% view-independent: zero screen-edge pops, zero specular leakage)
     RayDesc ray;
@@ -41,6 +42,7 @@ float4 rt_gi_trace_single_ray(
     float3 radiance = 0.0f;
     float  hit_dist = rt_gi_max_trace_dist;
 
+    emitter_hit = hit.hit && any(hit.emission > 1e-4f);
     if (!hit.hit)
     {
         radiance = rtgiSampleSky(dir);
@@ -49,38 +51,50 @@ float4 rt_gi_trace_single_ray(
     {
         hit_dist = hit.hit_distance;
 
-        bool has_emission = any(hit.emission > 1e-4f);
+        float3 hit_diffuse = hit.albedo;
+        bool has_diffuse   = any(hit_diffuse > 0.0f);
+        bool feedback_probe = (feedback_slot & 7u) == 0u && !emitter_hit && has_diffuse;
+        bool refresh_probe  = feedback_probe && feedback_slot == 0u;
 
-        // far-field converged radiance cache shortcut avoids extra shadow rays on distant hits
-        float  cache_conf;
-        float  cache_open;
-        float3 cache_direct;
-        float3 cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
+        float  cache_conf    = 0.0f;
+        float  cache_open    = 0.0f;
+        float3 cache_direct  = 0.0f;
+        float3 cache_bounced = 0.0f;
+        // Near hits only use this unfiltered sample for cache feedback.
+        [branch]
+        if ((hit_dist > 10.0f && has_diffuse) || feedback_probe)
+            cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
 
         bool cache_direct_trusted = any(cache_direct > 0.0f) || (light_count == 0u);
-        if (cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
+        if (!has_diffuse)
         {
-            float3 hit_diffuse = hit.albedo;
-            radiance           = hit.emission + hit_diffuse * (cache_direct + cache_bounced);
+            radiance = hit.emission;
+        }
+        else if (!refresh_probe && cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
+        {
+            radiance = hit.emission + hit_diffuse * (cache_direct + cache_bounced);
         }
         else
         {
-            // Wavefront-coherent 1/8 probe stride avoids per-lane SIMD divergence inside the 8x8 workgroup
-            // while preserving the exact same off-screen radiance-cache bootstrap rate across frames.
-            const bool bootstrap_cache = !has_emission && cache_conf < 0.25f && ((probe_index + frameFlags.x) % 8u) == 0u;
-            if (bootstrap_cache)
-            {
-                float3 hit_diffuse   = hit.albedo;
-                float3 direct_at_hit = any(hit_diffuse > 0.0f) ? direct_light(hit.position, hit.normal) : 0.0f;
-                float3 open_sky      = rtgiSampleSky(hit.normal);
-                float  cache_weight  = saturate(cache_conf * 4.0f);
-                if (cache_weight < 1.0f)
-                {
-                    float sky_vis = cache_conf > 0.05f ? cache_open : sky_visibility(hit.position, hit.normal);
-                    open_sky     *= sky_vis;
-                }
-                radiance = hit.emission + hit_diffuse * (direct_at_hit + lerp(open_sky, cache_bounced, cache_weight));
+            // Ordinary hits and cache feedback use the same direct light and
+            // shadow rays. Share that work before diverging for the extra bounce.
+            bool feed_cache = feedback_probe && (cache_conf < 0.25f || refresh_probe);
+            if (!feed_cache || (hit_dist <= 10.0f && cache_conf >= 0.25f))
+                cache_bounced = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
 
+            float3 direct_at_hit = direct_light(hit.position, hit.normal);
+            float  cache_weight  = saturate(cache_conf * 4.0f);
+            float3 indirect      = cache_bounced;
+            if (cache_weight < 1.0f)
+            {
+                float sky_vis = cache_conf > 0.05f ? cache_open : sky_visibility(hit.position, hit.normal);
+                indirect = lerp(rtgiSampleSky(hit.normal) * sky_vis, cache_bounced, cache_weight);
+            }
+            radiance = hit.emission + hit_diffuse * (direct_at_hit + indirect);
+
+            // Seed cold hits at 1/8 and refresh converged cells at 1/32.
+            if (feed_cache)
+            {
                 float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
                 float3 t_vec, b_vec;
                 rt_gi_build_basis(hit.normal, t_vec, b_vec);
@@ -104,25 +118,25 @@ float4 rt_gi_trace_single_ray(
                 {
                     incoming = shade_secondary(far_end);
                 }
-                float  bc_pw   = 1.0f;
-                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, bc_pw * 12.0f), min(6.0f, bc_pw * 24.0f));
-                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
-            }
-            else
-            {
-                radiance = shade_secondary(hit);
+                // A known mesh emitter is a real sample of incoming light. The cache
+                // bounds it separately from indirect outliers and isolated sky hits.
+                bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
+                if (!emissive_bounce)
+                {
+                    float paper_white = 1.0f;
+                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, paper_white * 12.0f), min(6.0f, paper_white * 24.0f));
+                }
+                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit, emissive_bounce);
             }
         }
 
-        // compress tiny-filament emissives tightly while preserving full physical energy for sunlit exterior windows and diffuse bounces
+        // Bound the emitted component independently. A dim prior sample in this
+        // direction may have missed the emitter entirely.
         float paper_white = 1.0f;
-        float em_knee     = min(10.0f, paper_white * 6.0f);
-        float em_shoulder = min(20.0f, paper_white * 10.0f);
-        float rg_knee     = min(8.0f,  paper_white * 20.0f);
-        float rg_shoulder = min(16.0f, paper_white * 40.0f);
-        radiance = has_emission
-            ? rt_gi_compress_radiance(max(radiance, 0.0f), em_knee, em_shoulder)
-            : rt_gi_compress_radiance(max(radiance, 0.0f), rg_knee, rg_shoulder);
+        float knee        = min(8.0f,  paper_white * 20.0f);
+        float shoulder    = min(16.0f, paper_white * 40.0f);
+        radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), knee, shoulder)
+                 + rt_gi_compress_radiance(hit.emission, 12.0f, 8.0f);
     }
 
     // also bound extreme unoccluded sun-disc sky-miss spikes without dimming normal daylight entering windows
@@ -179,6 +193,13 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float  cam_dist    = length(probe.position - get_camera_position());
     bool   prev_valid  = frameFlags.y != 0u;
 
+    uint capacity, stride;
+    rt_gi_adaptive_grid.GetDimensions(capacity, stride);
+    uint grid_entries = uniform_count * 4u;
+    bool have_grid = capacity >= 1u + grid_entries * 2u + 2u;
+    if (prev_valid && have_grid)
+        prev_valid = rt_gi_adaptive_grid[capacity - 2u] == rt_gi_pack_pixel(uint2(grid_w, grid_h));
+
     float2 full_res;
     geometry.GetDimensions(full_res.x, full_res.y);
     float2 active_res = full_res;
@@ -223,7 +244,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
     }
 
-    // locate exact previous-frame probe match: O(1) for uniform probes, parallel 64-thread scan for sparse adaptive probes
+    // Uniform probes keep their indices. Adaptive indices are allocated afresh each frame.
     uint locked_prev_idx = rt_gi_probe_invalid;
     bool is_stationary   = reproj_valid && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
 
@@ -252,9 +273,24 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
         GroupMemoryBarrierWithGroupSync();
 
-        uint scan_limit = max_adaptive;
-        for (uint s = cell_idx; s < scan_limit; s += 64u)
+        // Any probe within 10 pixels lies at most two 8x8 tiles away on each axis,
+        // including centers clamped at the last pixel of a partial tile.
+        int2 center = int2(floor(prev_px_unjit / float(rt_gi_adaptive_size)));
+        uint scan_limit = have_grid ? 25u : max_adaptive;
+        for (uint i = cell_idx; i < scan_limit; i += 64u)
         {
+            uint s = i;
+            if (have_grid)
+            {
+                int2 tile = center + int2(i % 5u, i / 5u) - 2;
+                if (any(tile < 0) || any(tile >= int2(grid_w * 2u, grid_h * 2u)))
+                    continue;
+
+                uint slot = rt_gi_adaptive_grid[1u + grid_entries + uint(tile.y) * grid_w * 2u + uint(tile.x)];
+                if (slot == 0u || slot > max_adaptive)
+                    continue;
+                s = slot - 1u;
+            }
             uint      cand_idx = uniform_count + s;
             RtGiProbe cp       = rt_gi_probes_prev[cand_idx];
             if (!rt_gi_probe_is_valid(cp))
@@ -306,8 +342,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (locked_prev_idx != rt_gi_probe_invalid && is_stationary)
     {
         RtGiProbe pp = rt_gi_probes_prev[locked_prev_idx];
-        float2 pp_center = float2(rt_gi_unpack_pixel(pp.screen_packed)) + 0.5f;
-        if (probe_index < uniform_count || length(pp_center - curr_px_center) < 1.5f)
+        if (pp.screen_packed == probe.screen_packed)
         {
             exact_lock     = true;
             probe.position = pp.position;
@@ -320,6 +355,22 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
     }
 
+    // A locked probe has the same anchor and basis, so its entire directional tile
+    // can be reused. Stagger refreshes over three frames to visit all eight ray
+    // phases. Always trace cache feedback, new surfaces and moving probes.
+    uint frame         = frameFlags.x;
+    uint feedback_slot = (radiance_cache_hash(probe_index) + frame + (frame >> 5u)) & 31u;
+    if (exact_lock && (feedback_slot & 7u) != 0u && (sub_tile.x + sub_tile.y + frame) % 3u != 0u)
+    {
+        uint2 prev_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
+        float4 history    = tex2[prev_origin + local_id.xy];
+        if (history.a > 0.0f && all(isfinite(history)))
+        {
+            tex_uav[atlas_px] = history;
+            return;
+        }
+    }
+
     // tangent-space cosine-weighted concentric hemisphere: all 64 cells live in the upper hemisphere
     // (zero wasted lower-hemisphere threads, zero horizon cutoff on vertical colored walls, exact E/PI unbiasedness)
     float3 basis_t, basis_b;
@@ -327,7 +378,8 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     uint seed = (probe_px.x * 1973u + probe_px.y * 9277u + cell_idx * 26699u + frameFlags.x * 65521u) | 1u;
 
-    // Eight strata per hemisphere cell, with complementary phases on adjacent tiles.
+    // Cover all eight subcells per direction before changing the sample within
+    // each stratum. Neighboring probes use complementary phases.
     static const float2 k_stratified_sub[4][2] =
     {
         { float2(0.25f, 0.125f), float2(0.75f, 0.625f) },
@@ -345,34 +397,18 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float  origin_bias = max(0.015f, cam_dist * 0.004f);
     float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
 
-    // In parked views sample both halves of the cell together. This reduces
-    // variation at bright garage openings without adding rays to race frames.
-    uint ray_count = skySunSide.w > 0.5f ? 2u : 1u;
-
-    // trace stratified sub-rays per cell; track average hit distance for smooth parallax filtering
-    float3 rad_accum  = 0.0f;
-    float  dist_accum = 0.0f;
-
-    [loop]
-    for (uint sub = 0u; sub < ray_count; sub++)
-    {
-        uint   slot   = (phase8 + sub * 4u) & 7u;
-        uint   p_idx  = slot & 3u;
-        uint   s_idx  = slot >> 2u;
-        float2 sub_uv = k_stratified_sub[p_idx][s_idx];
-        float2 uv01   = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
-        float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
-
-        float4 res = rt_gi_trace_single_ray(
-            ray_origin, dir, light_count, probe_index, seed
-        );
-
-        rad_accum  += res.rgb;
-        dist_accum += abs(res.a);
-    }
-
-    float3 final_rad  = rad_accum / float(ray_count);
-    float  final_dist = dist_accum / float(ray_count);
+    // One ray per directional cell. A fixed 512-direction pattern can miss a
+    // narrow light forever. Decorrelate probes and advance the R2 sequence once
+    // per cycle, keeping each sample inside its 2x4 stratum.
+    uint   scramble    = radiance_cache_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
+    float2 jitter      = rt_gi_r2(scramble + (frameFlags.x >> 3u)) - 0.5f;
+    float2 sub_uv      = k_stratified_sub[phase8 & 3u][phase8 >> 2u] + jitter * float2(0.5f, 0.25f);
+    float2 uv01        = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
+    float3 dir         = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
+    bool   emitter_hit;
+    float4 sample_ray = rt_gi_trace_single_ray(ray_origin, dir, light_count, feedback_slot, seed, emitter_hit);
+    float3 final_rad  = sample_ray.rgb;
+    float  final_dist = sample_ray.a;
 
     // lumen-style probe-space temporal filter (TemporalFilterProbes):
     // uses exact locked match for stationary uniform & adaptive probes, and unbiased 2x2 uniform reprojection in motion
@@ -517,10 +553,10 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // A near occluder (< 4m, e.g. a moving car chassis) suddenly clearing to open sky or distant geometry
             // is a genuine disocclusion, NOT a stray firefly spike; never compress true radiance against stale dark history.
             bool   occluder_cleared = !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
-            if (!occluder_cleared)
+            if (!occluder_cleared && !emitter_hit)
             {
-                // soft-compress single-frame stray sky/emitter spikes relative to converged history in exposure-aware units
-                // so indoor probes peeking through narrow gaps or hitting LED filaments never pop into glowing clouds
+                // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
+                // so indoor probes peeking through narrow gaps do not pop into glowing clouds
                 float paper_white = 1.0f;
                 float prev_luma   = luminance(prev_rad);
                 float spike_cap   = used_lock
@@ -528,10 +564,14 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                     : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
                 final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
             }
-            float  history_weight = used_lock ? 0.97f : (0.86f * saturate(prev_wsum * 2.0f));
+            // A stationary tile traces on 1/3 + 2/3 * 1/8 of frames. Preserve
+            // the previous time constant (0.97 raised to 12/5 updates).
+            float  history_weight = used_lock ? 0.9295f : (0.86f * saturate(prev_wsum * 2.0f));
             // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
             // so moving vehicles never leave dark GI trails behind them on static asphalt.
-            if (!used_lock && min_d < 5.0f && d_jump > 0.55f)
+            // A thin emitter entering a directional cell is not a new receiver.
+            // Keep its history so a single sample cannot dominate during a pan.
+            if (!used_lock && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
             {
                 float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
                 history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));

@@ -1,8 +1,8 @@
 # Sega GT Online — Native PC Recompilation
 
-![Sega GT Online Native PC Recompilation — Buffalo Hill with Optical Bokeh Depth of Field](docs/media/compare-dof-on.png)
+![Gold Ford GT at Blue Steel Speedway in Sega GT Online with Aether GI and optical depth of field](docs/media/compare-dof-on.png)
 
-Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Original Xbox) — original Xbox game logic statically translated to C++, paired with a modern **Direct3D 12 & Vulkan** renderer, **Photo Mode**, **Custom Paint Studio**, **Parts Shop Live Dyno**, **Career Randomizer**, **DualSense & wheel rigs**, and **System Link** in one self-updating executable.
+Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Original Xbox) — original Xbox game logic statically translated to C++, paired with a modern **Direct3D 12 & Vulkan** renderer, optional **[Aether GI](docs/lighting.md)** on Direct3D 12, **Photo Mode**, **Custom Paint Studio**, **Parts Shop Live Dyno**, **Career Randomizer**, **DualSense & wheel rigs**, and **System Link** in one self-updating executable.
 
 [![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-d5f49b?style=for-the-badge&logo=github&logoColor=131b10)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
@@ -24,38 +24,30 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ---
 
-## Launcher settings
+## Before & After
 
-Open a group to see its detailed controls, or search across all groups with **Ctrl+F** on Windows. **Mods** groups race rules, cars and parts, the Career randomizer, and cheats. Enable **Steering wheel** to see calibration, tuning and bindings.
+[Drag the comparison sliders on the project page](https://panoskarabelas.com/ports/sega-gt-online/). The showroom and race pairs show the native renderer with graphics upgrades off and on. The enhanced views use the HD texture pack and [Aether GI](docs/lighting.md) on Direct3D 12.
 
-**Auto** selects Direct3D 12 on Windows with a Vulkan fallback, and Vulkan on Linux. On Direct3D 12, Auto prefers DLSS on NVIDIA, XeSS on Intel and FSR on AMD or unknown adapters. If DLSS or XeSS cannot initialize, Auto tries FSR. Vulkan uses native rendering. Auto resolution rounds the display height to a multiple of 480, up to 5x, capped at 2x on Direct3D 12 adapters reporting 4 GB or less dedicated memory. Saved manual choices take priority.
+### Ford Mustang GT — Showroom Reflections
+*Follow the showroom lights across the hood and front fender. The enhanced view combines clearcoat paint, cubemap highlights and Aether GI with ray-traced reflections.*
 
-**Graphics preset** changes visual effects independently of resolution, upscaling, motion blur, OEM paint and the optional texture pack. **Medium** enables materials, per-pixel lighting, filtering, tone mapping and sharpening. **High** is the default and adds environment lighting, shadows, ambient occlusion and bloom. **Ultra** adds screen-space reflections, sun shafts and depth of field. Ray tracing remains a manual option under **Materials and lighting**. Adjusting individual effects can produce a **Custom** mix. Choose **Original** to switch off enhancements, then turn **Enhanced graphics** back on to restore your mix.
-
-## Before & After (`Ctrl+G`)
-
-*(Drag full-width interactive comparison sliders on **[panoskarabelas.com/ports/sega-gt-online](https://panoskarabelas.com/ports/sega-gt-online/)**.)*
-
-### Car Showroom — PBR Metallic Paint & Floor Reflections
-*Clear-coat PBR car paint, live IBL, CORTAO ambient occlusion, and grounded screen-space reflections.*
-
-| Original (`Ctrl+G` off) | Enhanced (`Ctrl+G` on) |
+| Upgrades off (`Ctrl+G`) | Upgrades on (`Ctrl+G`) |
 | :---: | :---: |
-| ![Mitsubishi Lancer Evolution VI showroom with upgrades off](docs/media/compare-showroom-off.png) | ![Mitsubishi Lancer Evolution VI showroom with upgrades on](docs/media/compare-showroom-on.png) |
+| ![Red Ford Mustang GT in the showroom with upgrades off](docs/media/compare-showroom-off.png) | ![Red Ford Mustang GT with the room reflected in its clearcoat](docs/media/compare-showroom-on.png) |
 
-### Optical Depth of Field — Linear-HDR Circular Bokeh
-*Thin-lens circular bokeh focused on your car, keeping nearby rivals and tarmac tack-sharp while softly blurring the background.*
+### Ford GT — Depth of Field at Blue Steel Speedway
+*The same frozen frame in Photo Mode, with Aether GI enabled in both shots. At f/4, the GT's racing stripes stay sharp as the trackside signs fall out of focus.*
 
 | Depth of Field Off | Depth of Field On |
 | :---: | :---: |
-| ![Buffalo Hill with depth of field off](docs/media/compare-dof-off.png) | ![Buffalo Hill with depth of field on](docs/media/compare-dof-on.png) |
+| ![Gold Ford GT with the trackside signs in focus](docs/media/compare-dof-off.png) | ![Gold Ford GT at f/4 with the trackside signs blurred](docs/media/compare-dof-on.png) |
 
-### In-Game — Sun Shafts, Cascaded Shadows & GT7 Tone Mapping
-*Volumetric sun shafts, cascaded track & car shadows, 2K PBR tarmac, and 16-bit HDR GT7 highlight tone mapping.*
+### Nissan Skyline GT-R — Sunset at Iron City Circuit
+*Compare the light on the R34's rear glass, the shadows along the pit wall and the road surface. Both shots use the same stationary chase camera.*
 
-| Original (`Ctrl+G` off) | Enhanced (`Ctrl+G` on) |
+| Upgrades off (`Ctrl+G`) | Upgrades on (`Ctrl+G`) |
 | :---: | :---: |
-| ![Toyota Celica 1600GT in-game with upgrades off](docs/media/compare-race-off.png) | ![Toyota Celica 1600GT in-game with upgrades on](docs/media/compare-race-on.png) |
+| ![Blue Nissan Skyline GT-R on the Iron City starting straight with upgrades off](docs/media/compare-race-off.png) | ![Blue Nissan Skyline GT-R reflecting the sunset with Aether GI and enhanced shadows](docs/media/compare-race-on.png) |
 
 ---
 
@@ -64,25 +56,25 @@ Open a group to see its detailed controls, or search across all groups with **Ct
 ### Photo Mode (`P` / `L3+R3`)
 *Freeze any 3D race, replay, showroom, or garage scene with 6-DoF Free Cam & Orbit Car, 18°–90° focal length, ±45° roll, optical thin-lens bokeh DoF, 6 real-time color grading presets, composition grids, cinematic letterbox, and clean HUD-less lossless PNG capture.*
 
-![Photo Mode in Sega GT Online showing Orbit Car framing, Rule of Thirds grid, and real-time color grading controls](docs/media/photo-mode.png)
+![Photo Mode framing the Ford GT with Orbit Car, a rule-of-thirds grid and the Cinematic filter](docs/media/photo-mode.png)
 
 ### Widescreen Racing, Hood Camera & Radial Wheel Blur
 | **16:9 Widescreen & 4× HD Fonts**<br>Unlocked up to 1000 FPS with auto-anchored HUD & 60 Hz Xbox physics | **Hood Camera & High-Res Mirror**<br>Chassis-mounted hood view with cascaded shadows & 1×–8× mirror scale |
 | :---: | :---: |
-| ![Lotus Exige overtaking Toyota MR2 in 16:9 widescreen](docs/media/race-action.png) | ![Chassis-mounted hood camera with shadows and volumetric sunlight](docs/media/hood-camera.png) |
+| ![Dodge Viper GTS/R alongside a blue Subaru Impreza on Wild Country Circuit](docs/media/race-action.png) | ![Wild Country Circuit at 144 km/h from the Viper's hood with two cars in the mirror](docs/media/hood-camera.png) |
 
 | **Curved Radial Wheel Motion Blur**<br>Depth-aware camera/object blur + curved blur on spinning wheel spokes | **Restored Online Upgrade Parts**<br>All 7 Xbox Live parts integrated into Career with clean motorsport tiers |
 | :---: | :---: |
-| ![Toyota Celica 1600GT in motion with curved radial wheel motion blur](docs/media/radial-wheel-motion-blur.png) | ![Parts Shop showing restored online upgrades and cleaned-up tier names](docs/media/online-upgrade-parts.png) |
+| ![Spinning wheels on an orange Honda NSX Type S at 149 km/h on Iron City Circuit](docs/media/radial-wheel-motion-blur.png) | ![GT Spec tires in the Parts Shop with grip and stability ratings](docs/media/online-upgrade-parts.png) |
 
 ### Mods, Cut Cars & Localization
-| **Handpick 6-Car Grids**<br>Choose every Quick Battle rival, paint, Light Tuned setup, or Garage build | **11 Cut Disc Cars Restored**<br>Optional *Unreleased & Unfinished* maker unlocking cut Xbox disc models |
+| **Handpick 6-Car Grids**<br>Choose every Quick Battle rival, paint, Light Tuned setup, or Garage build | **11 Cut Disc Cars Restored**<br>Nine cars under *Unreleased & Unfinished* and two at Opel |
 | :---: | :---: |
-| ![6-car grid picker in Quick Battle Single Race](docs/media/handpick-opponents.png) | ![11 cut models in Car Maker Select](docs/media/unreleased-cars.png) |
+| ![6-car grid picker in Quick Battle Single Race](docs/media/handpick-opponents.png) | ![The X category in Car Maker Select shows nine cut models alongside the restored Opel dealership](docs/media/unreleased-cars.png) |
 
 | **Greek Localization & 4× HD Fonts**<br>Full Greek translation alongside all 6 original European languages | **Optional HD Texture Pack (1.25 GB)**<br>~500 PBR track/showroom/garage/tire surfaces + 2,368 core BC7/BC5 UI sprites |
 | :---: | :---: |
-| ![Greek localization in SEGA GT 2002 career menu](docs/media/language-greek.png) | ![HD UI panels, logos, and license badges from the optional HD texture pack](docs/media/hd-textures-showcase.png) |
+| ![Official Races selected in the Greek career menu](docs/media/language-greek.png) | ![Ford GT Concept in Car Select with the HD texture pack enabled](docs/media/hd-textures-showcase.png) |
 
 ---
 
@@ -101,7 +93,7 @@ Open a group to see its detailed controls, or search across all groups with **Ct
 | :--- | :--- |
 | **PBR & lighting** | Clear-coat metallic car paint, inferred PBR materials, per-pixel track lighting, dynamic headlights, and live environment IBL |
 | **OEM Factory Car Paints** | All 813 paint slots across 175 cars upgraded to authentic manufacturer colors with per-paint PBR finishes (Solid Gloss, Classic Enamel, Metallic, Pearlescent, Deep Metallic, Polished Alloy, Race Gloss) and live Car Shop color name & finish labels beside the swatch (`Graphics → OEM car paints`) |
-| **AO & GI** | Independent CORTAO ambient occlusion and optional experimental [Spartan RTGI](docs/lighting.md) with adaptive screen probes and ray-traced reflections (Direct3D 12, DXR 1.1) |
+| **AO & GI** | Independent CORTAO ambient occlusion and optional experimental [Aether GI](docs/lighting.md) with multi-bounce diffuse lighting, adaptive screen probes and ray-traced reflections (Direct3D 12, DXR 1.1) |
 | **Shadows & SSR** | Cascaded sun shadows, dedicated player-car shadow map, headlight shadows, contact shadows, and screen-space reflections |
 | **Post-processing** | Volumetric sun shafts, 16-bit HDR + GT7 tone mapping, auto-exposure, bloom, radial wheel motion blur, optical circular bokeh DoF, and FidelityFX CAS |
 | **HD Texture Pack (optional)** | Curated PBR surfaces (all track roads, curbs, shoulders, grass, gravel, snow, showroom, garage, tires) and 2,368 remastered core UI/HUD/menus in BC7/BC5 |

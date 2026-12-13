@@ -89,7 +89,7 @@ struct RtgiFrameParams
     std::array<RtgiHeadlight, 6> headlights{};
 };
 
-// Spartan screen-probe GI and world-space radiance cache on DXR 1.1.
+// Aether GI screen probes and world-space radiance cache on DXR 1.1.
 class RtgiSystem
 {
 public:

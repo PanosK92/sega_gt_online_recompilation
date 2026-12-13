@@ -1,25 +1,36 @@
-# Lighting and Spartan RTGI
+# Lighting and Aether GI
 
-Choose **Graphics > Materials and lighting > Spartan RTGI (WIP)** on Windows with
+Choose **Graphics > Materials and lighting > Aether GI (WIP)** on Windows with
 Direct3D 12 and DXR 1.1. Keep PBR on for the specular and surface buffers used
-by ray-traced reflections. RTGI replaces screen-space reflections. If DXR is
-unavailable, the renderer skips ray-traced lighting.
+by ray-traced reflections. Aether GI replaces screen-space reflections. If DXR is
+unavailable, the renderer skips ray-traced lighting. The option remains off by
+default and uses the existing `graphics.path_traced_gi` setting.
 
-**Ambient occlusion** controls CORTAO independently of **Shadows** and RTGI.
+**Ambient occlusion** controls CORTAO independently of **Shadows** and Aether GI.
 The former combined screen-space lighting option migrates to ambient occlusion.
 The original graphics toggle bypasses the enhancements.
 
 ## Diffuse transport
 
-The shader source is adapted from Spartan Engine revision
-`0893b07ae7cb8cfd59c79a7427fcaa6ac87a4c8e` in
+The [Aether GI implementation in Spartan Engine](https://github.com/PanosK92/SpartanEngine/blob/61eb7ca9d393d8a8ce9156cbbeca4764fd630057/docs/rendering.md#how-aether-works)
+at revision `61eb7ca9d393d8a8ce9156cbbeca4764fd630057` is the source for the shaders in
 [`src/render/shaders/spartan`](../src/render/shaders/spartan/).
 Its [license](../src/render/shaders/spartan/license.md) is also bundled as
 `licenses/spartan/rtgi.md`.
 
 - `rtgi.cpp` places probes on 16-pixel tiles with 8-pixel subdivisions at
-  discontinuities. Each probe traces 64 rays in races and 128 in parked views.
-  Reprojection reads the previous unblurred atlas and previous probe records.
+  discontinuities. Each update traces one ray in each of 64 directions.
+  Samples move within eight strata over time. Stationary probes can reuse
+  the unblurred atlas between updates. Adaptive probes search a 5×5 region
+  of the previous frame's grid for a match.
+- A rotating subset of probes traces an extra diffuse bounce. One in eight
+  seeds low-confidence cells and one in 32 refreshes populated cells. A hit
+  can reuse light gathered at earlier hits, so the number of bounces depends
+  on scene coverage and time. Emissive hits have a separate brightness limit.
+- Filtered probes and reflections both update the world-space radiance cache.
+  Each 8×8 reflection tile rotates through one sample per frame. Visible hits
+  with sufficient history refresh direct light. Other hits can trace a diffuse
+  ray to gather indirect light from surfaces outside the view.
 - Three spatial passes filter radiance before conversion to nine spherical
   harmonic coefficients. Integration combines nearby probes, cache and sky
   fallback, and short-range visibility. Full-resolution here means the game's
@@ -29,20 +40,23 @@ Its [license](../src/render/shaders/spartan/license.md) is also bundled as
   the three spatial passes. The three edge-aware filters
   use strides 1, 2 and 4. The final alpha is 1 plus filtered sky visibility,
   with zero reserved for invalid pixels. The RGB result already includes the
-  Lambertian division by pi. All three composite paths use unit RTGI gain.
+  Lambertian division by pi. All three composite paths use unit gain.
 - `bindings.hlsli` converts Xbox AO depth, view normals, motion and jitter.
   `surface.hlsli` uses the game's world-space acceleration structures,
   per-triangle material averages, stage sky, lights and headlights. Secondary
-  rays lack Spartan's full textured hit materials. Reflections retain the
-  game's own shader and read the same world-space radiance cache.
+  rays use those averages in place of Spartan's full textured hit materials.
+  The reflection shader keeps the game's specular sampling and screen detail
+  separate from the light it writes to the cache.
 
 The camera projection used by reflection hits and probe history includes
 both the Xbox viewport offset and the current temporal jitter. Motion vectors
 exclude jitter, so reprojection adds the previous minus current jitter once.
 Sky visibility uses a smooth transition near the trace limit because the
 probe stores an average hit distance. It attenuates diffuse lighting only.
-The reflection pass preserves bright environment highlights when ray hits
-lack the corresponding light source.
+Reflection rays test sky visibility until a cache cell has measured enough
+of its surroundings. A hit contributes premultiplied radiance so bilinear
+filtering across a miss fades to the cubemap once. Parked scenes trace the
+room and car without the previous course's acceleration structure.
 
 ## Material routing
 
@@ -61,13 +75,24 @@ does not identify a showroom floor. Rooms use their fixed environment cube.
 Course specular IBL uses the world-space sky dome filtered by roughness,
 leaving per-car texture transforms local to the reflection draws.
 
-
-The coloured metallic base remains in the paint shader. Only the clearcoat
-is replaced by scalar-weighted ray or screen reflections. Studio highlights
-and the environment share one Fresnel weight. The reflection pass uses a
-stable spatial sampling pattern because it has no temporal resolve.
+The Xbox combiner mixes a cubemap with body colour. On unmasked painted
+panels the finish determines clearcoat coverage independently of that blend.
+Explicit texture masks still limit coverage. The base layer keeps its metallic
+tint. The coat applies Fresnel to incoming environment light, while the second
+cube contains highlights already reflected by the paint. Showroom light cards
+are absent from the opaque ray geometry, so the resolve preserves their
+contribution when a ray hits a darker surface behind them. The spatial
+sampling pattern stays fixed because reflections have no temporal resolve.
 
 ## Garage lighting check
+
+Quick Battle draws the room and floor to a different colour target from
+the car. Collect them together until presentation and trace the parked
+scene against the car's depth image. Skip the duplicate floor mask pass.
+In a fresh session with Aether GI enabled, enter the Ford showroom before
+starting a race. The first successful dispatch should report a parked scene,
+a nonzero dynamic triangle count and reflections on. Pause the turntable
+with U, hide menus with I, then compare the hood and doors using Ctrl+G.
 
 Compare the hood and bumper of the career hub CR-X (model 151, paint 2).
 The bumper uses a separate draw. A reflection texture alone should never

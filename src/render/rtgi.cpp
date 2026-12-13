@@ -43,6 +43,12 @@ constexpr uint32_t kPassesPerFrame = 13u; // 2 placement, trace, 4 filter, integ
 constexpr uint32_t kDescriptorsPerFrame = kDescriptorsPerPass * kPassesPerFrame;
 constexpr uint32_t kTotalHeapDescriptors = kDescriptorsPerFrame * kFrameRing;
 
+constexpr uint32_t adaptive_grid_words(uint32_t uniform_count)
+{
+    // Allocator, four 8x8 slots per tile for each of two frames, then their packed grid dimensions.
+    return 1u + 2u * (4u * uniform_count) + 2u;
+}
+
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4324) // D3D12 CBV requires 256-byte alignment padding
@@ -191,7 +197,7 @@ struct RtgiSystem::Impl
 {
     SDL_GPUDevice* gpu = nullptr;
     bool is_supported = false;
-    std::string status = "RTGI unavailable";
+    std::string status = "Aether GI unavailable";
 
 #ifdef _WIN32
     NativeCompute run_compute = nullptr;
@@ -268,39 +274,39 @@ struct RtgiSystem::Impl
     {
         if (!gpu)
         {
-            status = "RTGI unavailable: null GPU device";
+            status = "Aether GI unavailable: null GPU device";
             return;
         }
         const char* driver = SDL_GetGPUDeviceDriver(gpu);
         if (!driver || SDL_strcmp(driver, "direct3d12") != 0)
         {
-            status = "RTGI unavailable: DXR 1.1 currently requires Direct3D 12 backend";
+            status = "Aether GI unavailable: DXR 1.1 currently requires Direct3D 12 backend";
             return;
         }
         HMODULE mod = GetModuleHandleW(L"SDL3.dll");
         if (!mod)
         {
-            status = "RTGI unavailable: SDL3.dll not loaded";
+            status = "Aether GI unavailable: SDL3.dll not loaded";
             return;
         }
         auto get_dev = reinterpret_cast<NativeDevice>(GetProcAddress(mod, "SDL_SGT_GetD3D12Device_v1"));
         run_compute = reinterpret_cast<NativeCompute>(GetProcAddress(mod, "SDL_SGT_RunD3D12Compute_v1"));
         if (!get_dev || !run_compute)
         {
-            status = "RTGI unavailable: SDL D3D12 native compute bridge missing";
+            status = "Aether GI unavailable: SDL D3D12 native compute bridge missing";
             return;
         }
         auto* base_dev = static_cast<ID3D12Device*>(get_dev(gpu));
         if (!base_dev || FAILED(base_dev->QueryInterface(IID_PPV_ARGS(&device5))) || !device5)
         {
-            status = "RTGI unavailable: ID3D12Device5 not supported";
+            status = "Aether GI unavailable: ID3D12Device5 not supported";
             return;
         }
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 opts5{};
         if (FAILED(device5->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &opts5, sizeof(opts5))) ||
             opts5.RaytracingTier < D3D12_RAYTRACING_TIER_1_1)
         {
-            status = "RTGI unavailable: GPU/driver lacks DXR 1.1 inline RayQuery";
+            status = "Aether GI unavailable: GPU/driver lacks DXR 1.1 inline RayQuery";
             return;
         }
         if (!create_pipelines_and_persistent_resources())
@@ -308,7 +314,7 @@ struct RtgiSystem::Impl
             return;
         }
         is_supported = true;
-        status = "Spartan RTGI + RT Reflections ready (DXR 1.1 screen probes)";
+        status = "Aether GI + RT Reflections ready (DXR 1.1 multi-bounce screen probes)";
     }
 
     ~Impl()
@@ -396,13 +402,13 @@ struct RtgiSystem::Impl
         auto serialize_rs = d3d12_mod ? reinterpret_cast<SerializeRootSigFn>(GetProcAddress(d3d12_mod, "D3D12SerializeRootSignature")) : nullptr;
         if (!serialize_rs || FAILED(serialize_rs(&rs_desc, D3D_ROOT_SIGNATURE_VERSION_1, &sig_blob, &err_blob)))
         {
-            status = "RTGI unavailable: failed to serialize D3D12 root signature";
+            status = "Aether GI unavailable: failed to serialize D3D12 root signature";
             return false;
         }
         if (FAILED(device5->CreateRootSignature(0, sig_blob->GetBufferPointer(), sig_blob->GetBufferSize(),
                                                 IID_PPV_ARGS(&root_sig))))
         {
-            status = "RTGI unavailable: failed to create D3D12 root signature";
+            status = "Aether GI unavailable: failed to create D3D12 root signature";
             return false;
         }
 
@@ -412,7 +418,7 @@ struct RtgiSystem::Impl
             const auto code = sgt::render::cached_shader_bytecode(path);
             if (!code || code->empty())
             {
-                status = std::string("RTGI unavailable: missing shader ") + shader_name + ".comp.dxil";
+                status = std::string("Aether GI unavailable: missing shader ") + shader_name + ".comp.dxil";
                 return false;
             }
             D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
@@ -421,7 +427,7 @@ struct RtgiSystem::Impl
             desc.CS.BytecodeLength = code->size();
             if (FAILED(device5->CreateComputePipelineState(&desc, IID_PPV_ARGS(&out_pso))))
             {
-                status = std::string("RTGI unavailable: failed to create PSO for ") + shader_name;
+                status = std::string("Aether GI unavailable: failed to create PSO for ") + shader_name;
                 return false;
             }
             return true;
@@ -444,7 +450,7 @@ struct RtgiSystem::Impl
         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         if (FAILED(device5->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&srv_uav_heap))))
         {
-            status = "RTGI unavailable: failed to create descriptor heap";
+            status = "Aether GI unavailable: failed to create descriptor heap";
             return false;
         }
         desc_inc = device5->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -457,13 +463,13 @@ struct RtgiSystem::Impl
                                           D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
         if (!hash_buffer || !hash_clear_upload)
         {
-            status = "RTGI unavailable: failed to allocate radiance hash grid";
+            status = "Aether GI unavailable: failed to allocate radiance hash grid";
             return false;
         }
         void* hash_zero = nullptr;
         if (FAILED(hash_clear_upload->Map(0, nullptr, &hash_zero)) || !hash_zero)
         {
-            status = "RTGI unavailable: failed to map radiance cache reset buffer";
+            status = "Aether GI unavailable: failed to map radiance cache reset buffer";
             return false;
         }
         std::memset(hash_zero, 0, size_t(hash_bytes));
@@ -503,7 +509,7 @@ struct RtgiSystem::Impl
             if (!cb_resources[i] || !dyn_vb_upload[i] || !dyn_ib_upload[i] || !tri_attrs_dyn_upload[i] ||
                 !tlas[i] || !tlas_scratch[i] || !tlas_instances_upload[i] || !inst_meta_upload[i])
             {
-                status = "RTGI unavailable: failed to allocate ring-buffered DXR resources";
+                status = "Aether GI unavailable: failed to allocate ring-buffered DXR resources";
                 return false;
             }
             void* p = nullptr;
@@ -666,7 +672,7 @@ struct RtgiSystem::Impl
             return create_buffer(device5.Get(), bytes, D3D12_HEAP_TYPE_DEFAULT,
                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         };
-        adaptive_grid = buffer((1u + 4u * uniform_count) * sizeof(uint32_t));
+        adaptive_grid = buffer(adaptive_grid_words(uniform_count) * sizeof(uint32_t));
         if (!adaptive_grid) return false;
         for (auto& data : probes)
         {
@@ -956,7 +962,7 @@ struct RtgiSystem::Impl
 
             write_buffer_uav(self.device5.Get(), self.probes[curr].Get(), count_probes, kProbeBytes, cpu_at(10));
             write_buffer_uav(self.device5.Get(), self.hash_buffer.Get(), kCacheWords, 4, cpu_at(11));
-            write_buffer_uav(self.device5.Get(), self.adaptive_grid.Get(), 1 + uniform_count * 4, 4, cpu_at(12));
+            write_buffer_uav(self.device5.Get(), self.adaptive_grid.Get(), adaptive_grid_words(uniform_count), sizeof(uint32_t), cpu_at(12));
             write_tex2d_uav(self.device5.Get(), output, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(13));
             write_buffer_uav(self.device5.Get(), self.probes[prev].Get(), count_probes, kProbeBytes, cpu_at(14));
 
@@ -1076,6 +1082,11 @@ struct RtgiSystem::Impl
 
         const uint32_t full_gx = (self.out_w + 7u) / 8u;
         const uint32_t full_gy = (self.out_h + 7u) / 8u;
+        // Finish the integration pass's cache reads before reflection hits update the same cells.
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        barrier.UAV.pResource = self.hash_buffer.Get();
+        cmd->ResourceBarrier(1, &barrier);
         cmd->SetPipelineState(self.pso_reflect.Get());
         cmd->Dispatch(full_gx, full_gy, 1);
 
@@ -1098,7 +1109,10 @@ struct RtgiSystem::Impl
         if (!is_supported || !command || !scene_color || !ao_geometry || !ao_w || !ao_h)
             return nullptr;
 
-        const bool use_static = (static_vert_count > 0 && static_index_count >= 3 && static_blas != nullptr);
+        // The last course can remain resident after leaving a race. Parked
+        // scenes supply both the room and the car through the dynamic mesh.
+        const bool parked = params.sky_sun_side[3] > 0.5f;
+        const bool use_static = !parked && static_vert_count > 0 && static_index_count >= 3 && static_blas != nullptr;
         uint32_t dyn_verts = 0;
         uint32_t dyn_indices = 0;
         uint32_t dyn_tris = 0;
@@ -1259,7 +1273,7 @@ struct RtgiSystem::Impl
 #else
     explicit Impl(SDL_GPUDevice* d) : gpu(d)
     {
-        status = "RTGI unavailable on non-Windows backend";
+        status = "Aether GI unavailable on non-Windows backend";
     }
 
     void set_static_course(const RtStaticCourseMesh*) {}
@@ -1279,7 +1293,7 @@ RtgiSystem::RtgiSystem(SDL_GPUDevice* device) : impl(std::make_unique<Impl>(devi
 RtgiSystem::~RtgiSystem() = default;
 
 bool RtgiSystem::supported() const { return impl && impl->is_supported; }
-const char* RtgiSystem::status_message() const { return impl ? impl->status.c_str() : "RTGI uninitialized"; }
+const char* RtgiSystem::status_message() const { return impl ? impl->status.c_str() : "Aether GI uninitialized"; }
 unsigned RtgiSystem::width() const
 {
 #ifdef _WIN32

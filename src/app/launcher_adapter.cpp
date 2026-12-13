@@ -159,8 +159,8 @@ const Presentation presentation[]{
     {"graphics", "hd_textures", graphics_section, L"HD PBR textures", "High-resolution car and track textures"},
     {"graphics", "shadows", graphics_section, L"Shadows (WIP)", "Dynamic car, headlight and track shadows"},
     {"graphics", "gtao", graphics_section, L"Ambient occlusion", "CORTAO darkens creases and contact points"},
-    {"graphics", "path_traced_gi", graphics_section, L"Spartan RTGI (WIP)", "Ray-traced lighting and reflections (Direct3D 12, DXR 1.1)"},
-    {"graphics", "ssr", graphics_section, L"Screen-space reflections (WIP)", "Spartan RTGI replaces these with ray-traced reflections"},
+    {"graphics", "path_traced_gi", graphics_section, L"Aether GI (WIP)", "Multi-bounce global illumination and ray-traced reflections (Direct3D 12, DXR 1.1)"},
+    {"graphics", "ssr", graphics_section, L"Screen-space reflections (WIP)", "Aether GI replaces these with ray-traced reflections"},
     {"graphics", "volumetric_lighting", graphics_section, L"Volumetric lighting", "Sun shafts during races"},
     {"graphics", "gran_turismo_7_tonemapping", graphics_section, L"Tone mapping", "GT7 highlight curve and auto exposure"},
     {"graphics", "bloom", graphics_section, L"Bloom", "Soft glow on lights and highlights"},
@@ -1065,11 +1065,11 @@ int verify_launcher()
     control_by_key("path_traced_gi").value = "true";
     ui.refresh(view, nullptr);
     if (!control_by_key("ssr").hidden || control_by_key("gtao").hidden)
-        throw std::runtime_error("RTGI should only replace screen-space reflections");
+        throw std::runtime_error("Aether GI should only replace screen-space reflections");
     control_by_key("path_traced_gi").value = "false";
     ui.refresh(view, nullptr);
     if (control_by_key("ssr").hidden || control_by_key("ssr").value != "true")
-        throw std::runtime_error("RTGI did not restore the preferred reflection setting");
+        throw std::runtime_error("Aether GI did not restore the preferred reflection setting");
 #endif
     control_by_key("shadows").value = "false";
     ui.refresh(view, nullptr);
@@ -1294,7 +1294,7 @@ int verify_launcher()
     if (!rtgi_mutex.graphics.path_traced_gi || rtgi_mutex.graphics.ssr ||
         !rtgi_mutex.graphics.gtao ||
         !rtgi_mutex.graphics.dynamic_reflections)
-        throw std::runtime_error("Spartan RTGI must disable SSR and preserve ambient occlusion");
+        throw std::runtime_error("Aether GI must disable SSR and preserve ambient occlusion");
     imported.close();
     std::ifstream baseline(saved_path, std::ios::binary);
     const std::string valid_text{std::istreambuf_iterator<char>(baseline), std::istreambuf_iterator<char>()};

@@ -755,7 +755,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     if (rtgi_requested && !rtgi)
     {
         rtgi = std::make_unique<sgt::host::RtgiSystem>(device);
-        if (!rtgi_logged_status)
+        if (!rtgi_logged_status && !rtgi->supported())
         {
             log << rtgi->status_message() << "\n" << std::flush;
             rtgi_logged_status = true;
@@ -1491,6 +1491,13 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                                        rp,
                                        dyn_mesh);
             rtgi_refl_output = rtgi->reflection_output();
+            if (!rtgi_logged_status && rtgi_output)
+            {
+                log << rtgi->status_message() << " (" << (parked ? "parked" : "race")
+                    << ", " << (dyn_mesh ? dyn_mesh->tri_attrs.size() : 0) << " dynamic triangles, reflections "
+                    << (rtgi_refl_output ? "on" : "off") << ").\n" << std::flush;
+                rtgi_logged_status = true;
+            }
             mark_pass("03b_rtgi_probes");
         }
         if (ao && !cortao_output && (filter == &contact_apply || filter == &ao_apply))

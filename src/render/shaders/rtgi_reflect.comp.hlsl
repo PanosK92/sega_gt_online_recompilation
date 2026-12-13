@@ -2,7 +2,7 @@
 // chrome trim, wheels, and glossy showroom/garage floors.
 // Runs at full AO resolution with fast early-out on matte surfaces (~85% of pixels skipped).
 // Uses smooth per-pixel interpolated normals from ssrSurface (bound at t5) and the shared
-// DXR 1.1 TLAS + Spartan multi-bounce radiance cache + hybrid screen-space HD radiance.
+// DXR 1.1 TLAS + Aether GI multi-bounce radiance cache + hybrid screen-space HD radiance.
 #include "rtgi_common.hlsli"
 
 RaytracingAccelerationStructure gSceneTlas : register(t0, space0);
@@ -15,8 +15,11 @@ Texture2D<float4> gVelocity : register(t6, space0);
 Texture2D<float4> gPbrSpec : register(t7, space0);
 RWTexture2D<float4> gRtReflOut : register(u3, space0);
 
-SamplerState gLinearClamp : register(s0, space0);
+SamplerState sampler_bilinear_clamp : register(s0, space0);
 SamplerState gPointClamp : register(s1, space0);
+
+#include "spartan/rt_gi_common.hlsl"
+#include "spartan/surface.hlsli"
 
 float3 rtgiDecodeOctNormal(float2 e)
 {
@@ -24,20 +27,6 @@ float3 rtgiDecodeOctNormal(float2 e)
     if (v.z < 0.0)
         v.xy = (1.0 - abs(v.yx)) * float2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
     return rtgiSafeNormalize(v, float3(0, 1, 0));
-}
-
-bool rtgiReflShadowRay(float3 origin, float3 dir, float maxT)
-{
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = dir;
-    ray.TMin = 0.05;
-    ray.TMax = maxT;
-
-    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(gSceneTlas, RAY_FLAG_NONE, 0xFFu, ray);
-    q.Proceed();
-    return q.CommittedStatus() != COMMITTED_NOTHING;
 }
 
 // Importance-sample a GGX microfacet half-vector around worldN.
@@ -49,86 +38,85 @@ float3 rtgiSampleGgxHalf(float3 worldN, float roughness, float2 u)
     float cosTheta = sqrt(saturate((1.0 - u.y) / max(1.0 + (a2 - 1.0) * u.y, 1e-5)));
     float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
     float3 t, bt;
-    rtgiBuildBasis(worldN, t, bt);
+    rt_gi_build_basis(worldN, t, bt);
     return rtgiSafeNormalize(t * (sinTheta * cos(phi)) + bt * (sinTheta * sin(phi)) + worldN * cosTheta, worldN);
 }
 
-float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiveBoost, float3 camPos)
+// Adapted from Spartan Engine's reflection shading (c) 2015-2026 Panos Karabelas.
+// The triangle stream supplies diffuse albedo, emission and a world normal.
+// Until a cell has enough samples, test the sky instead of lighting enclosed hits.
+float3 rtgiReflectionLighting(RaySurface hit, bool secondary, out float3 direct)
 {
-    float3 directIrr = 0.0;
+    float confidence, openness;
+    float3 cachedDirect;
+    float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, openness, cachedDirect);
+    bool noLights = sunDirStrength.w <= 0.01f && (frameFlags.w & 0xffffu) == 0u;
+    if (secondary && confidence >= 0.85f && (any(cachedDirect > 0.0f) || noLights))
+        direct = cachedDirect;
+    else
+        direct = direct_light(hit.position, hit.normal);
 
-    // 1. Primary sun with exact RT shadow ray.
-    if (sunDirStrength.w > 0.01)
+    float3 indirect = cached;
+    if (confidence < 1.0f)
     {
-        float3 L = sunDirStrength.xyz;
-        float NoL = dot(hitN, L);
-        if (NoL > 0.01)
-        {
-            if (!rtgiReflShadowRay(hitPos + hitN * 0.06, L, 220.0))
-                directIrr += sunColorShadow.rgb * NoL;
-        }
+        if (confidence < 0.5f)
+            openness = sky_visibility(hit.position, hit.normal);
+        indirect = lerp(rtgiSampleSky(hit.normal) * openness, cached, confidence);
+    }
+    return hit.emission + hit.albedo * (direct + indirect);
+}
+
+// See spartan/license.md. Screen probes supply filtered irradiance for visible
+// hits. Off-screen surfaces need another diffuse ray to keep converging.
+void rtgiFeedReflectionCache(RaySurface hit, uint2 pixel, float3 direct, bool onScreen)
+{
+    float confidence, openness;
+    float3 cachedDirect;
+    radiance_cache_lookup(hit.position, hit.normal, 0.0f, confidence, openness, cachedDirect);
+    // The low six frame bits already select a lane. Rotate the converged
+    // 1-in-8 refresh once per sweep so every row stays eligible.
+    uint sweep = frameFlags.x >> 6u;
+    if (confidence >= 0.85f && ((pixel.x * 7u + pixel.y * 13u + sweep) & 7u) != 0u)
+        return;
+
+    if (onScreen && confidence >= 0.35f)
+    {
+        radiance_cache_update_direct(hit.position, hit.normal, 0.0f, direct);
+        return;
     }
 
-    // 2. Local showroom / tunnel / track lights.
-    uint localCount = frameFlags.w & 255u;
-    for (uint li = 0u; li < localCount && li < 4u; ++li)
+    uint seed = (pixel.x * 1973u + pixel.y * 9277u + frameFlags.x * 26699u) | 1u;
+    float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
+    float3 t, b;
+    rt_gi_build_basis(hit.normal, t, b);
+    float radius = sqrt(xi.x);
+    float phi = xi.y * RTGI_TWO_PI;
+    float3 bounce = normalize(t * (radius * cos(phi)) + b * (radius * sin(phi)) + hit.normal * sqrt(max(0.0f, 1.0f - xi.x)));
+
+    RayDesc ray = {hit.position + hit.normal * 0.01f, 0.001f, bounce, 32.0f};
+    RaySurface farEnd = ray_surface_trace(ray);
+    float3 incoming;
+    if (farEnd.hit)
     {
-        RtLocalLight lt = localLights[li];
-        float3 toLight = lt.posRange.xyz - hitPos;
-        float distSq = dot(toLight, toLight);
-        float range = max(lt.posRange.w, 1.0);
-        if (distSq < range * range && distSq > 1e-4)
-        {
-            float dist = sqrt(distSq);
-            float3 L = toLight / dist;
-            float NoL = dot(hitN, L);
-            if (NoL > 0.01)
-            {
-                float atten = 1.0 / max(lt.dirAtten.w + lt.attenExtra.x * dist + lt.attenExtra.y * distSq, 0.25);
-                float r2 = saturate(dist / range);
-                float smoothFade = saturate(1.0 - r2 * r2 * r2 * r2);
-                float spotFactor = 1.0;
-                if (lt.colorType.w > 1.5)
-                {
-                    float cosAng = dot(-L, normalize(lt.dirAtten.xyz));
-                    spotFactor = smoothstep(0.35, 0.85, cosAng);
-                }
-                if (spotFactor > 0.01)
-                    directIrr += lt.colorType.rgb * (NoL * atten * smoothFade * spotFactor);
-            }
-        }
+        float3 farDirect;
+        incoming = rtgiReflectionLighting(farEnd, true, farDirect);
     }
+    else
+        incoming = rtgiSampleSky(bounce);
+    bool emissive = farEnd.hit && any(farEnd.emission > 1e-4f);
+    if (!emissive)
+        incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 2.0f, 4.0f);
+    radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, farEnd.hit ? 0.0f : 1.0f, direct, emissive);
+}
 
-    // 3. Car headlights.
-    uint hlCount = (frameFlags.w >> 8u) & 255u;
-    for (uint hi = 0u; hi < hlCount && hi < 6u; ++hi)
-    {
-        RtHeadlight hl = headlights[hi];
-        float3 toHit = hitPos - hl.posHalfSep.xyz;
-        float distSq = dot(toHit, toHit);
-        if (distSq > 0.25 && distSq < 65.0 * 65.0)
-        {
-            float dist = sqrt(distSq);
-            float3 dir = toHit / dist;
-            float cone = dot(dir, hl.fwdIntensity.xyz);
-            if (cone > 0.55)
-            {
-                float NoL = saturate(dot(hitN, -dir));
-                float coneFall = smoothstep(0.55, 0.94, cone);
-                float distFall = 1.0 / (1.0 + dist * 0.14 + distSq * 0.012);
-                directIrr += float3(1.15, 1.02, 0.82) * (hl.fwdIntensity.w * coneFall * distFall * NoL);
-            }
-        }
-    }
+float3 rtgiShadeReflHit(RaySurface hit, float3 camPos, uint2 pixel, bool feedCache)
+{
+    float3 hitPos = hit.position;
+    float3 direct;
+    float3 worldOut = rtgiReflectionLighting(hit, false, direct);
+    bool onScreen = false;
 
-    // 4. Multi-bounce indirect light from Spartan cache + live sky fill.
-    float confidence;
-    float3 cachedIndirect = radiance_cache_lookup_bounced_smooth(hitPos, hitN, confidence);
-    float3 indirect = lerp(rtgiSampleSky(hitN), cachedIndirect, saturate(confidence));
-    float3 worldOut = albedo * (directIrr * RTGI_INV_PI + indirect + emissiveBoost);
-
-    // 5. Hybrid On-Screen HD Radiance: if the reflection hit lies on-screen and matches depth,
-    // blend up to 92% crisp rendered scene color (logos, 2K textures, brake lights, car liveries!).
+    // Recover rendered texture detail for visible hits that agree with the depth buffer.
     float4 clipPos = float4(
         dot(float4(hitPos, 1.0), viewProjRow0),
         dot(float4(hitPos, 1.0), viewProjRow1),
@@ -149,12 +137,15 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
             {
                 float3 screenViewPos = rtgiViewPosFromGeom((float2(samplePx) + 0.5) * invSizes.xy, hitGeom.w);
                 float3 screenWorldPos = rtgiViewToWorldPos(screenViewPos);
+                // Clip w also includes the Xbox projection scale. Compare both depths in view space.
+                float hitViewZ = dot(hitPos - camPos, camForward.xyz);
+                onScreen = abs(screenViewPos.z - hitViewZ) < hitViewZ * 0.08f + 0.15f;
                 float posErr = length(screenWorldPos - hitPos);
                 float hitDistFromCam = length(hitPos - camPos);
                 float tol = max(0.32, hitDistFromCam * 0.04);
                 if (posErr < tol)
                 {
-                    float3 screenLin = decodeSRGBFastHdr(max(gSceneColor.SampleLevel(gLinearClamp, hitUV, 0).rgb, 0.0));
+                    float3 screenLin = decodeSRGBFastHdr(max(gSceneColor.SampleLevel(sampler_bilinear_clamp, hitUV, 0).rgb, 0.0));
                     float edgeFade = saturate(min(min(hitUV.x, hitUV.y), min(1.0 - hitUV.x, 1.0 - hitUV.y)) * 16.0);
                     float depthMatch = saturate(1.0 - posErr / tol);
                     worldOut = lerp(worldOut, screenLin, edgeFade * depthMatch * 0.92);
@@ -162,6 +153,10 @@ float3 rtgiShadeReflHit(float3 hitPos, float3 hitN, float3 albedo, float emissiv
             }
         }
     }
+
+    // Only the physical light enters the cache, never the composited screen color.
+    if (feedCache)
+        rtgiFeedReflectionCache(hit, pixel, direct, onScreen);
 
     float peak = max(worldOut.r, max(worldOut.g, worldOut.b));
     if (peak > 8.0) worldOut *= 8.0 / peak;
@@ -174,6 +169,17 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     uint2 px = dispatchThreadId.xy;
     uint2 fullSize = uint2(sizes.xy);
     if (any(px >= fullSize)) return;
+
+    // Rotate one cache sample per 8x8 tile. The game traces and shades in
+    // one pass, so swap those lanes into one group per 64x64 block. Swap
+    // only in-bounds pairs to cover the partial blocks at the image edges.
+    uint2 slot = uint2(frameFlags.x, frameFlags.x >> 3u) & 7u;
+    uint2 tile = (px >> 3u) & 7u;
+    uint2 lane = px & 7u;
+    uint2 partner = (px & ~63u) | (lane << 3u) | tile;
+    if ((all(tile == slot) || all(lane == slot)) && all(partner < fullSize))
+        px = partner;
+    bool feedCache = all((px & 7u) == slot);
 
     float2 uv = (float2(px) + 0.5) * invSizes.xy;
     if (mirrorRect.z > mirrorRect.x && all(uv >= mirrorRect.xy) && all(uv <= mirrorRect.zw))
@@ -243,39 +249,14 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     ray.TMin = 0.12;
     ray.TMax = (skySunSide.w > 0.5) ? 45.0 : 165.0;
 
-    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(gSceneTlas, RAY_FLAG_NONE, 0xFFu, ray);
-    q.Proceed();
-
-    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    RaySurface hit = ray_surface_trace(ray);
+    if (hit.hit)
     {
-        float hitT = q.CommittedRayT();
-        float3 hitPos = ray.Origin + R * hitT;
-        uint instId = q.CommittedInstanceID();
-        uint primIdx = q.CommittedPrimitiveIndex();
-        RtInstanceMeta meta = gInstanceMeta[instId];
-        RtTriangleAttr attr = gTriAttrs[meta.triAttrOffset + primIdx];
-
-        float3 hitN = attr.normal;
-        if ((meta.flags & 1u) == 0u)
-        {
-            float3x4 o2w = q.CommittedObjectToWorld3x4();
-            hitN = float3(
-                dot(o2w[0].xyz, attr.normal),
-                dot(o2w[1].xyz, attr.normal),
-                dot(o2w[2].xyz, attr.normal));
-        }
-        hitN = rtgiSafeNormalize(hitN, -R);
-        if (dot(hitN, R) > 0.0) hitN = -hitN;
-
-        float4 packed = rtgiUnpackRgba8(attr.packedAlbedo);
-        float3 albedo = saturate(packed.rgb * meta.albedoTint.rgb);
-        float emissive = packed.a + meta.albedoTint.a;
-
-        float3 reflRad = rtgiShadeReflHit(hitPos, hitN, albedo, emissive, camPos);
+        float3 reflRad = rtgiShadeReflHit(hit, camPos, px, feedCache);
         // Smooth range fade into live sky/horizon cubemap at max trace distance.
-        float distFade = 1.0 - smoothstep(ray.TMax * 0.78, ray.TMax, hitT);
-        gRtReflOut[px] = float4(reflRad, distFade);
+        float distFade = 1.0 - smoothstep(ray.TMax * 0.78, ray.TMax, hit.hit_distance);
+        // Premultiply before the full-resolution resolve interpolates hits with misses.
+        gRtReflOut[px] = float4(reflRad * distFade, distFade);
     }
     else
     {

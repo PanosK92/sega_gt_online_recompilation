@@ -562,6 +562,11 @@ float4 shade(float4 position, float4 color, float3 uvq, float3 env1, float3 env2
                                 alphaTest.w == 14 || alphaTest.w == 25 || alphaTest.w == 36;
             envMask = additiveCube ? 1.0 : saturate(dotFactor.a + dotFactor.b);
         }
+        // On painted panels the Xbox combiner mixes the body colour with a
+        // cube. The finish already sets the physical reflectance and coat
+        // coverage. Keep explicit mask textures in the separate path above.
+        if ((lightingOptions.x & 32768u) != 0u)
+            envMask = 1.0;
 #endif
         float litAlpha = 1;
         float3 pbrLin = pbrShadeLit(eyePos, eyeNormal, color, secondaryColor, texel.rgb, hasTexAlbedo,

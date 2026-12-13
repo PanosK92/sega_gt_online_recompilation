@@ -4609,7 +4609,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         }
     }
     if (use_rtgi && fixed && !hud_overlay_pass && depth_target && draw_depth.enable_depth_write && !mirror_active && !count_visibility &&
-        !points && !projected_texture && !preview && !translucent_particle && !active_split_vp && current_camera.valid &&
+        !points && !projected_texture && !preview && !translucent_particle && !showroom_floor_mask_pass &&
+        !active_split_vp && current_camera.valid &&
         !surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480 &&
         (!blend.enable_blend || alpha_test || showroom_floor_tile_pass) && count >= 3)
     {
@@ -4624,6 +4625,14 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             if (record_interp && interp.current)
             {
                 dst_rt = &interp.current->rt_dynamic_mesh;
+            }
+            else if (showroom_scene)
+            {
+                // The room, car and floor share a world but alternate colour
+                // targets. Keep the whole frame's geometry and associate it
+                // with the parked car depth image used by filter_scene.
+                if (indexed_car && original_material && lighting)
+                    rt_dynamic_target = color_target;
             }
             else if (rt_dynamic_target != color_target)
             {
@@ -4851,7 +4860,18 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                             }
                         }
                     };
-                    if (packed_normal && !normal_vertices.empty())
+                    if (direct && direct->data && !direct->static_vb)
+                    {
+                        // Immediate packed strips can bypass the CPU vertex vectors.
+                        const size_t stride = direct->normal ? sizeof(NormalVertex) : sizeof(ColorVertex);
+                        emit_raw([&](size_t i)
+                        {
+                            std::array<float, 3> position;
+                            std::memcpy(position.data(), direct->data + i * stride, sizeof(position));
+                            return position;
+                        }, direct->count);
+                    }
+                    else if (packed_normal && !normal_vertices.empty())
                         emit_raw([&](size_t i) { return normal_vertices[i].position; }, normal_vertices.size());
                     else if (packed_color && !color_vertices.empty())
                         emit_raw([&](size_t i) { return color_vertices[i].position; }, color_vertices.size());

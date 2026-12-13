@@ -54,11 +54,11 @@ void main(uint3 thread_id : SV_DispatchThreadID)
 
     float3 eval_normal = sample_n;
     // lumen-style plane-validated spatial screen jitter: breaks up 16x16 probe tile seams on coplanar surfaces
+    float2 bn_px     = rtgiQuasiRand2(thread_id.xy, 0u, 0u);
     float2 jitter_px = 0.0f;
     {
         float  eff_jitter = lerp(0.22f, 0.12f, saturate((cam_dist - 5.0f) / 5.0f)) * float(rt_gi_tile_size);
-        float2 bn         = rtgiQuasiRand2(thread_id.xy, 0u, 0u);
-        float2 cand_off   = (bn * 2.0f - 1.0f) * eff_jitter;
+        float2 cand_off   = (bn_px * 2.0f - 1.0f) * eff_jitter;
         int2   jit_px     = clamp(int2(round(float2(thread_id.xy) + cand_off)), int2(0, 0), int2(active_res) - 1);
         float  jit_depth  = read_depth(jit_px);
         if (jit_depth > 0.0f)
@@ -97,9 +97,22 @@ void main(uint3 thread_id : SV_DispatchThreadID)
             float w_bi = (dx == 0 ? (1.0f - frac_tile.x) : frac_tile.x) * (dy == 0 ? (1.0f - frac_tile.y) : frac_tile.y);
             float w_gb = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p);
             float w    = w_gb * max(w_bi, 0.02f);
-            if (w > 1e-4f)
+            bool strict_match = w > 1e-4f;
+            if (!strict_match)
             {
-                float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
+                // Strict weights can only increase. Once the fallback is ruled out, skip its atlas lookup.
+                if (weight_sum >= 0.01f || !rt_gi_probe_is_valid(p) || dot(guide_n, p.normal) <= 0.15f)
+                    continue;
+                float3 diff  = pos - p.position;
+                float  p_err = max(abs(dot(diff, guide_n)), abs(dot(diff, p.normal)));
+                w = exp2(-p_err * rcp(max(0.25f, cam_dist * 0.12f))) * max(w_bi, 0.02f);
+                if (w <= 1e-4f)
+                    continue;
+            }
+
+            float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
+            if (strict_match)
+            {
                 irrad_sum  += irr * w;
                 weight_sum += w;
                 if (w > best_weight)
@@ -108,17 +121,10 @@ void main(uint3 thread_id : SV_DispatchThreadID)
                     best_probe  = p_idx;
                 }
             }
-            else if (rt_gi_probe_is_valid(p) && dot(guide_n, p.normal) > 0.15f)
+            else
             {
-                float3 diff   = pos - p.position;
-                float  p_err  = max(abs(dot(diff, guide_n)), abs(dot(diff, p.normal)));
-                float  w_fb   = exp2(-p_err * rcp(max(0.25f, cam_dist * 0.12f))) * max(w_bi, 0.02f);
-                if (w_fb > 1e-4f)
-                {
-                    float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
-                    fb_irrad_sum  += irr * w_fb;
-                    fb_weight_sum += w_fb;
-                }
+                fb_irrad_sum  += irr * w;
+                fb_weight_sum += w;
             }
         }
     }
@@ -247,6 +253,10 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         {
             fallback = near_irrad / near_wsum;
         }
+        else if (cache_conf >= 1.0f)
+        {
+            fallback = cache_bounced;
+        }
         else
         {
             float3 sky_fallback = rtgiSampleSky(sample_n) * lerp(1.0f, cache_open, cache_conf);
@@ -264,7 +274,6 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         float3 ref_t, ref_b;
         rt_gi_build_basis(guide_n, ref_t, ref_b);
 
-        float2 bn_px        = rtgiQuasiRand2(thread_id.xy, 0u, 0u);
         // short 4-frame periodic R2 sequence eliminates 10-28 frame low-frequency temporal crawling on corrugated/detailed surfaces
         float2 r2_seq       = rt_gi_r2(frameFlags.x & 3u);
         float2 base_u       = frac(bn_px + r2_seq);
@@ -273,8 +282,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
 
         static const float k_contact_radius = 1.6f;
-        // Cover all four strata per frame near parked cars. Keep the race budget unchanged.
-        const uint ray_count = cam_dist < 18.0f ? (skySunSide.w > 0.5f ? 4u : 2u) : 1u;
+        const uint ray_count = cam_dist < 18.0f ? 2u : 1u;
         const uint frame_bit = frameFlags.x & 1u;
         const uint frame_off = frameFlags.x & 3u;
         float occ_sum = 0.0f;

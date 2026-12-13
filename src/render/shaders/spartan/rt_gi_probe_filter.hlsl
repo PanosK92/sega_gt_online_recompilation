@@ -17,7 +17,8 @@ Commercial use requires written permission and negotiated payment terms.
 //     interior [1..6]x[1..6] = sh3-convolved tangent-space upper-hemisphere irradiance for normal-mapped surfaces
 
 groupshared float4 gs_rad[64];
-groupshared float3 gs_local_dir[64];
+groupshared float  gs_luma[64];
+groupshared float  gs_weighted_basis[64][9];
 groupshared float  gs_solid_w[64];
 groupshared float3 gs_sh[9];
 groupshared float4 gs_exact_irrad;
@@ -247,6 +248,9 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float3 rem_avg     = (rad_sum - max1_rad * max1_w) / rem_w;
             float  rem_luma    = luminance(rem_avg);
             float  trim        = smoothstep(rem_luma * 2.0f + paper_white * 0.15f, rem_luma * 3.5f + paper_white * 0.40f, max1_luma);
+            // Preserve finite, temporally averaged light from small panels. A bright
+            // direction can legitimately be present in only one neighboring probe.
+            trim *= smoothstep(1.0f, 4.0f, max1_luma);
             if (trim > 0.0f)
             {
                 float drop = max1_w * trim;
@@ -268,10 +272,17 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float  len_ld      = length(local_d);
     local_d            = len_ld > 1e-4f ? (local_d / len_ld) : float3(0.0f, 0.0f, 1.0f);
 
-    gs_rad[lane]       = float4(center_rad, center_open);
-    gs_local_dir[lane] = local_d;
+    gs_luma[lane] = luminance(center_rad);
     // bounded solid-angle weight prevents grazing-angle noise blowup while preserving upper hemisphere solid angle 2*PI
-    gs_solid_w[lane]   = rcp(max(local_d.z, 0.22f));
+    float solid_w = rcp(max(local_d.z, 0.22f));
+    gs_solid_w[lane] = solid_w;
+
+    // Project each direction once, then let each coefficient lane read its own weight.
+    float basis[9];
+    rt_gi_sh3_basis(local_d, basis);
+    [unroll]
+    for (uint i = 0u; i < 9u; i++)
+        gs_weighted_basis[lane][i] = basis[i] * solid_w;
 
     GroupMemoryBarrierWithGroupSync();
 
@@ -288,7 +299,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             if (ox == 0 && oy == 0)
                 continue;
             int2 oc = clamp(int2(local_id.xy) + int2(ox, oy), int2(0, 0), int2(7, 7));
-            n_luma_sum += luminance(gs_rad[uint(oc.y) * 8u + uint(oc.x)].rgb);
+            n_luma_sum += gs_luma[uint(oc.y) * 8u + uint(oc.x)];
             n_cnt      += 1.0f;
         }
     }
@@ -297,11 +308,12 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // neighbor-relative angular cap: multi-cell windows have high ang_mean and pass at full daylight energy,
     // while isolated 1-cell bulb/LED/1-over-r2 spikes surrounded by dark walls are suppressed cleanly
     float  ang_cap     = min(6.0f, max(ang_mean * 3.5f + paper_white * 0.30f, paper_white * 0.90f));
-    float3 clamped_r   = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
+    // After spatial filtering a single direction may still contain an entire
+    // local area light. Keep the stricter angular limit for distant sky samples.
+    ang_cap = max(ang_cap, 4.0f * (1.0f - center_open));
+    float3 clamped_r = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
-    GroupMemoryBarrierWithGroupSync();
-
-    gs_rad[lane].rgb  = clamped_r;
+    gs_rad[lane] = float4(clamped_r, center_open);
 
     GroupMemoryBarrierWithGroupSync();
 
@@ -320,9 +332,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         [loop]
         for (uint k = 0u; k < 64u; k++)
         {
-            float y[9];
-            rt_gi_sh3_basis(gs_local_dir[k], y);
-            sh_acc += gs_rad[k].rgb * (y[lane] * gs_solid_w[k] * dw_scale);
+            sh_acc += gs_rad[k].rgb * (gs_weighted_basis[k][lane] * dw_scale);
         }
         gs_sh[lane] = sh_acc;
     }
@@ -364,16 +374,9 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
 
     // cleanly clamp all border texels from [1..6] x [1..6] so bilinear sampling has zero seam and zero corner bleeding
-    if (!is_interior)
-    {
-        uint sx = clamp(local_id.x, 1u, 6u);
-        uint sy = clamp(local_id.y, 1u, 6u);
-        gs_irrad[local_id.y][local_id.x] = gs_irrad[sy][sx];
-    }
-
-    GroupMemoryBarrierWithGroupSync();
-
-    tex_uav[atlas_px] = validate_output(gs_irrad[local_id.y][local_id.x]);
+    uint sx = clamp(local_id.x, 1u, 6u);
+    uint sy = clamp(local_id.y, 1u, 6u);
+    tex_uav[atlas_px] = validate_output(gs_irrad[sy][sx]);
 
     // multi-bounce feedback: smoothly jittered uniform-probe irradiance write into the world radiance cache so all
     // visible 0.25m floor/wall/ceiling cells converge cleanly from 3-pass filtered probes instead of noisy 1-spp rays

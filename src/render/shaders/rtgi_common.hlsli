@@ -6,6 +6,10 @@
 static const float RTGI_PI = 3.14159265359;
 static const float RTGI_INV_PI = 0.31830988618;
 static const float RTGI_TWO_PI = 6.28318530718;
+static const float PI = RTGI_PI;
+static const float PI2 = RTGI_TWO_PI;
+static const float FLT_MIN = 1.17549435e-38f;
+
 struct RtTriangleAttr
 {
     float3 normal;       // Local-space (dynamic) or world-space (static track) unit geometric normal
@@ -95,15 +99,6 @@ float2 rtgiQuasiRand2(uint2 pixel, uint frame, uint sampleIdx)
     float b1 = frac(52.9829189 * frac(dot(fp.yx + float2(37.0, 17.0), float2(0.06711056, 0.00583715))));
     float t = float((frame * 4u + sampleIdx) & 4095u);
     return float2(frac(b0 + t * 0.7548776662466927), frac(b1 + t * 0.5698402909980532));
-}
-
-void rtgiBuildBasis(float3 n, out float3 t, out float3 bt)
-{
-    float signZ = n.z >= 0.0 ? 1.0 : -1.0;
-    float a = -1.0 / (signZ + n.z);
-    float b = n.x * n.y * a;
-    t = float3(1.0 + signZ * n.x * n.x * a, signZ * b, -signZ * n.x);
-    bt = float3(b, signZ + n.y * n.y * a, -n.y);
 }
 
 // Reconstruct positive-Z view position from full-res pixel coordinate and ao_geometry.w.

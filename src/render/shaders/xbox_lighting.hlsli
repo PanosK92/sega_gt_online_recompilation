@@ -600,8 +600,8 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
     float specAo = specularOcclusion(NoV, hdAo, rough);
     float coatSpecAo = clearCoat > 0.001 ? specularOcclusion(NoV, hdAo, coatRough) : 1.0;
 
-    float3 prefilteredBase = 0;
-    float3 prefilteredCoat = 0;
+    float3 prefilteredBase = envLin;
+    float3 prefilteredCoat = envLin;
 #if defined(XBOX_STAGE_IBL_BOUND) && defined(XBOX_STAGE_ENV_CUBE_BOUND)
     // Both rooms and courses now provide a world-space prefiltered environment.
     if (useStageIbl && stageIblData.prefilterMaxMip > 0.0)
@@ -637,14 +637,13 @@ float3 pbrShadeLit(float3 eyePos, float3 eyeNormal, float4 vColor, float4 vSecon
         float3 hiLin = decodeSRGBFast(hiCube);
         if (coatedPaint)
         {
-            // The room cube and highlight map describe the same studio lights.
-            // Apply the coat Fresnel once, keeping coloured flakes in the base lobe.
-            float3 coatLight = max(lerp(envLin, prefilteredCoat, smoothstep(0.08, 0.30, coatRough)),
-                                   hiLin);
+            // The second cube stores additive highlights already reflected by
+            // the paint. Apply Fresnel only to the incident environment.
+            float3 coatLight = lerp(envLin, prefilteredCoat, smoothstep(0.08, 0.30, coatRough));
             float3 baseEnv = lerp(envLin, prefilteredBase, smoothstep(0.08, 0.30, rough));
             float3 baseRefl = baseEnv * baseBrdf * coatTrans_v * envMask * specAo;
             float coatWeight = coatBrdf * coatSpecAo;
-            float3 coatRefl = coatLight * coatWeight;
+            float3 coatRefl = max(coatLight * coatWeight, hiLin * clearCoat * coatSpecAo);
             envRefl = baseRefl + coatRefl;
             // The scalar reflection target cannot preserve the tint of the base lobe.
             ssrFallbackRefl = coatRefl;

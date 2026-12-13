@@ -1,10 +1,6 @@
 // Sega GT's DXR scene, AO geometry and motion buffers in Spartan's conventions.
 #include "../rtgi_common.hlsli"
 
-static const float PI = RTGI_PI;
-static const float PI2 = RTGI_TWO_PI;
-static const float FLT_MIN = 1.17549435e-38f;
-
 cbuffer ProbePass : register(b1)
 {
     uint2 grid_size;
@@ -75,7 +71,9 @@ float3 get_position(float depth, float2 uv)
 float4 previous_clip(float3 position)
 {
     float4 p = float4(position, 1.0f);
-    return float4(dot(p, previousClipX), dot(p, previousClipY), 1.0f, dot(p, previousClipW));
+    // Xbox clip w includes the projection scale. Match the geometry buffer's
+    // reciprocal view depth after the homogeneous divide.
+    return float4(dot(p, previousClipX), dot(p, previousClipY), length(previousClipW.xyz), dot(p, previousClipW));
 }
 
 float4 motion_at(uint2 pixel)

@@ -1,4 +1,4 @@
-// Full-resolution bilateral upsample and diffuse lighting integration for Spartan RTGI.
+// Full-resolution bilateral upsample and diffuse lighting integration for Aether GI.
 #include "srgb.hlsli"
 
 Texture2D<float4> scene : register(t0, space2);
@@ -121,7 +121,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     float rough = specBuf.a;
 
     // Separate specular/IBL from the pre-AO diffuse color so AO darkening in crevices
-    // does not suppress diffuse albedo recovery where 1-bounce fill belongs most.
+    // does not suppress diffuse albedo recovery where indirect light matters most.
     float3 specIbl = (rough > 0.001) ? min(max(specBuf.rgb, 0), preAoLin) : float3(0, 0, 0);
     float3 diffuseLit = max(preAoLin - specIbl, 0);
 

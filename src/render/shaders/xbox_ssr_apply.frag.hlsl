@@ -137,7 +137,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         if (rtRoughFade <= 0.002 || rtDistFade <= 0.002) return color;
 
         float4 centerRt = rtRefl.SampleLevel(rtReflLinear, uv, 0);
-        float3 rtSum = centerRt.rgb * (2.0 * centerRt.a);
+        float3 rtSum = centerRt.rgb * 2.0;
         float alphaSum = centerRt.a * 2.0;
         float wSum = 2.0;
 
@@ -159,7 +159,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
                 if (tapZ > 0.0 && abs(tapZ - z) < zTol)
                 {
                     float4 tapRt = rtRefl.SampleLevel(rtReflLinear, tapUV, 0);
-                    rtSum += tapRt.rgb * tapRt.a;
+                    rtSum += tapRt.rgb;
                     alphaSum += tapRt.a;
                     wSum += 1.0;
                 }
@@ -175,11 +175,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         float3 clampedFallback = min(fallbackRefl, sceneLin);
         // Replace the sampled environment using the same material weight.
         float3 rtRadiance = hitLin * ssrWeight;
-        // The authored light cards are absent from the ray-tracing geometry.
-        // Retain those highlights when a ray finds a darker surface behind
-        // them. Use incident radiance so this also works on dark paint.
+        // Showroom light cards live in the cubemap, outside the opaque
+        // ray-tracing geometry. Keep their contribution, including dim cards
+        // on curved panels, without adding a second copy of the room.
         float3 incident = fallbackRefl / max(ssrWeight, 1e-4);
-        float highlight = smoothstep(0.35, 1.0, dot(incident, float3(0.2126, 0.7152, 0.0722)));
+        float highlight = parked ? 1.0 : smoothstep(0.35, 1.0, dot(incident, float3(0.2126, 0.7152, 0.0722)));
         rtRadiance = lerp(rtRadiance, max(rtRadiance, clampedFallback), highlight);
         float3 finalLin = max(sceneLin + confidence * (rtRadiance - clampedFallback), 0.0);
         return float4(encodeSRGB(finalLin), color.a);
