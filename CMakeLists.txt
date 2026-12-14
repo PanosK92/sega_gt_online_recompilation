@@ -207,13 +207,42 @@ set(SHADER_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders")
 set(SHADER_OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(COMPILED_SHADERS)
 
+# Only CI sets this flag, after an exact match for the shader sources,
+# build rules and compilers. Rebuild missing or incomplete output pairs.
+function(shader_outputs base)
+    set(outputs "${base}.spv")
+    if(WIN32)
+        list(PREPEND outputs "${base}.dxil")
+    endif()
+    set(shader_files ${outputs} PARENT_SCOPE)
+    set(shader_cached FALSE PARENT_SCOPE)
+    if(NOT SGT_CI_REUSE_SHADERS)
+        return()
+    endif()
+    foreach(output IN LISTS outputs)
+        if(NOT EXISTS "${output}")
+            return()
+        endif()
+        file(SIZE "${output}" size)
+        if(size EQUAL 0)
+            return()
+        endif()
+    endforeach()
+    set(shader_cached TRUE PARENT_SCOPE)
+endfunction()
+
 function(compile_shader OUTPUT_NAME STAGE SOURCE_FILE)
     cmake_parse_arguments(ARG "" "PROFILE" "DXC_EXTRA;GLSL_EXTRA;DEFINES;DEPENDS;SPV_FORMATS" ${ARGN})
+    set(OUT_BASE "${SHADER_OUT_DIR}/${OUTPUT_NAME}.${STAGE}")
+    shader_outputs("${OUT_BASE}")
+    set(COMPILED_SHADERS ${COMPILED_SHADERS} ${shader_files} PARENT_SCOPE)
+    if(shader_cached)
+        return()
+    endif()
     set(DEFINES_ARGS)
     foreach(DEF ${ARG_DEFINES})
         list(APPEND DEFINES_ARGS "-D${DEF}")
     endforeach()
-    set(OUT_BASE "${SHADER_OUT_DIR}/${OUTPUT_NAME}.${STAGE}")
     set(SPV_POST_CMD)
     set(EXTRA_DEPENDS)
     if(ARG_SPV_FORMATS)
@@ -222,7 +251,7 @@ function(compile_shader OUTPUT_NAME STAGE SOURCE_FILE)
     endif()
     if(WIN32)
         add_custom_command(
-            OUTPUT "${OUT_BASE}.dxil" "${OUT_BASE}.spv"
+            OUTPUT ${shader_files}
             COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_OUT_DIR}"
             COMMAND "${DXC_EXECUTABLE}" -T ${ARG_PROFILE} ${ARG_DXC_EXTRA} -E main -O3 ${DEFINES_ARGS} -Fo "${OUT_BASE}.dxil" "${SOURCE_FILE}"
             COMMAND "${GLSLANG_EXECUTABLE}" -D -V ${ARG_GLSL_EXTRA} ${DEFINES_ARGS} -S ${STAGE} -e main --hlsl-iomap --auto-sampled-textures -o "${OUT_BASE}.spv" "${SOURCE_FILE}"
@@ -230,17 +259,15 @@ function(compile_shader OUTPUT_NAME STAGE SOURCE_FILE)
             DEPENDS "${SOURCE_FILE}" ${ARG_DEPENDS} ${EXTRA_DEPENDS}
             VERBATIM
         )
-        set(COMPILED_SHADERS ${COMPILED_SHADERS} "${OUT_BASE}.dxil" "${OUT_BASE}.spv" PARENT_SCOPE)
     else()
         add_custom_command(
-            OUTPUT "${OUT_BASE}.spv"
+            OUTPUT ${shader_files}
             COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_OUT_DIR}"
             COMMAND "${GLSLANG_EXECUTABLE}" -D -V ${ARG_GLSL_EXTRA} ${DEFINES_ARGS} -S ${STAGE} -e main --hlsl-iomap --auto-sampled-textures -o "${OUT_BASE}.spv" "${SOURCE_FILE}"
             ${SPV_POST_CMD}
             DEPENDS "${SOURCE_FILE}" ${ARG_DEPENDS} ${EXTRA_DEPENDS}
             VERBATIM
         )
-        set(COMPILED_SHADERS ${COMPILED_SHADERS} "${OUT_BASE}.spv" PARENT_SCOPE)
     endif()
 endfunction()
 
@@ -415,15 +442,19 @@ if(WIN32)
     function(compile_rt_compute_shader OUTPUT_NAME SOURCE_FILE)
         cmake_parse_arguments(ARG "" "" "DEPENDS" ${ARGN})
         set(OUT_BASE "${SHADER_OUT_DIR}/${OUTPUT_NAME}.comp")
+        shader_outputs("${OUT_BASE}")
+        set(COMPILED_SHADERS ${COMPILED_SHADERS} ${shader_files} PARENT_SCOPE)
+        if(shader_cached)
+            return()
+        endif()
         add_custom_command(
-            OUTPUT "${OUT_BASE}.dxil" "${OUT_BASE}.spv"
+            OUTPUT ${shader_files}
             COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_OUT_DIR}"
             COMMAND "${DXC_EXECUTABLE}" -T cs_6_5 -E main -O3 -Fo "${OUT_BASE}.dxil" "${SOURCE_FILE}"
             COMMAND "${DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -T cs_6_5 -E main -O3 -Fo "${OUT_BASE}.spv" "${SOURCE_FILE}"
             DEPENDS "${SOURCE_FILE}" ${ARG_DEPENDS}
             VERBATIM
         )
-        set(COMPILED_SHADERS ${COMPILED_SHADERS} "${OUT_BASE}.dxil" "${OUT_BASE}.spv" PARENT_SCOPE)
     endfunction()
 
     set(SPARTAN_DIR "${SHADER_SRC_DIR}/spartan")

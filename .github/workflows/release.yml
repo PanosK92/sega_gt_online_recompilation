@@ -128,7 +128,6 @@ jobs:
       - name: Install Python build dependencies
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip
           python -m pip install "capstone==${{ env.CAPSTONE_VERSION }}"
 
       - name: Cache shader compilers (glslang + DXC)
@@ -217,26 +216,60 @@ jobs:
           path: |
             .local/dlss-sdk
             .local/fsr-sdk
+            .local/fsr-fg-sdk
             .local/xess-sdk
-          key: upscalers-${{ hashFiles('tools/fetch-*.cmake') }}
+          key: upscalers-v2-${{ hashFiles('tools/fetch-*.cmake') }}
 
-      - name: Configure and build Release standalone EXE
+      - name: Configure Windows release
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $pythonExe = (Get-Command python).Source
           cmake -S . -B .local\build-ci -G "${{ steps.vs.outputs.generator }}" -A x64 `
-            -DSGT_PUBLISH=OFF `
+            -DSGT_PUBLISH=OFF -DSGT_CI_TRANSLATION_CACHE=ON `
             "-DPython3_EXECUTABLE=$pythonExe" `
             "-DSGT_VERSION=${{ needs.prepare.outputs.version }}"
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
 
+      # Cache only the compiled archive and its matching MSVC symbols. The
+      # private build inputs and generated source stay on the runner.
+      - name: Cache Windows Xbox translation
+        id: translation
+        uses: actions/cache@v4
+        with:
+          path: |
+            .local/build-ci/translation-cache/*/translated.lib
+            .local/build-ci/translation-cache/*/translated.pdb
+          key: translation-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.local/build-ci/translation-key.txt') }}
+
+      - name: Cache Windows shaders
+        id: shaders
+        uses: actions/cache@v4
+        with:
+          path: .local/build-ci/shaders
+          key: shaders-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/render/shaders/**', 'third_party/cortao/*.h', 'third_party/fidelityfx/*.h', 'tools/set_spv_image_formats.py', '.local/ci-tools/**') }}
+
+      - name: Apply Windows build caches
+        if: steps.translation.outputs.cache-hit == 'true' || steps.shaders.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          cmake -S . -B .local\build-ci `
+            "-DSGT_CI_REUSE_TRANSLATION=${{ steps.translation.outputs.cache-hit == 'true' }}" `
+            "-DSGT_CI_REUSE_SHADERS=${{ steps.shaders.outputs.cache-hit == 'true' }}"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake cache configuration failed' }
+
+      - name: Build Release standalone EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           cmake --build .local\build-ci --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw 'CMake build failed' }
 
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           $asset = "dist/sega_gt_online_windows.exe"
           Copy-Item -LiteralPath .local\build-ci\Release\sega_gt_online.exe -Destination $asset -Force
+          $check = Start-Process -FilePath $asset -ArgumentList '--verify-launcher' -WindowStyle Hidden -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw 'Windows launcher verification failed' }
           $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
           Set-Content -Path dist/SHA256SUMS.windows.txt -Value "$sha  sega_gt_online_windows.exe" -Encoding ASCII
           Write-Output "Built $asset (SHA-256: $sha)"
@@ -245,6 +278,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dist-windows
+          compression-level: 0
           path: |
             dist/sega_gt_online_windows.exe
             dist/SHA256SUMS.windows.txt
@@ -358,14 +392,41 @@ jobs:
           sed -i 's/\r$//' tools/build-sdl-linux.sh
           bash tools/build-sdl-linux.sh
 
-      - name: Configure and build Release Linux standalone binary
+      - name: Configure Linux release
         shell: bash
         run: |
           set -euo pipefail
           cmake -S . -B .local/build-ci-linux -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DSGT_PUBLISH=OFF \
+            -DSGT_PUBLISH=OFF -DSGT_CI_TRANSLATION_CACHE=ON \
             -DSGT_VERSION="${{ needs.prepare.outputs.version }}"
+
+      - name: Cache Linux Xbox translation
+        id: translation
+        uses: actions/cache@v4
+        with:
+          path: .local/build-ci-linux/translation-cache/*/libtranslated.a
+          key: translation-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.local/build-ci-linux/translation-key.txt') }}
+
+      - name: Cache Linux shaders
+        id: shaders
+        uses: actions/cache@v4
+        with:
+          path: .local/build-ci-linux/shaders
+          key: shaders-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/render/shaders/**', 'third_party/cortao/*.h', 'third_party/fidelityfx/*.h', 'tools/set_spv_image_formats.py', '.local/glslang-*-linux/**') }}
+
+      - name: Apply Linux build caches
+        if: steps.translation.outputs.cache-hit == 'true' || steps.shaders.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          cmake -S . -B .local/build-ci-linux \
+            -DSGT_CI_REUSE_TRANSLATION=${{ steps.translation.outputs.cache-hit == 'true' }} \
+            -DSGT_CI_REUSE_SHADERS=${{ steps.shaders.outputs.cache-hit == 'true' }}
+
+      - name: Build Release Linux standalone binary
+        shell: bash
+        run: |
+          set -euo pipefail
           cmake --build .local/build-ci-linux --parallel
 
           mkdir -p dist
