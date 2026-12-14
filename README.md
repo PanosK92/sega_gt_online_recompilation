@@ -76,6 +76,20 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | :---: | :---: |
 | ![Official Races selected in the Greek career menu](docs/media/language-greek.png) | ![Ford GT Concept in Car Select with the HD texture pack enabled](docs/media/hd-textures-showcase.png) |
 
+### Christmas mode · Holiday Drive
+
+Remember the candy canes over the starting straight? [Official Xbox Magazine Demo Disc 14](https://hiddenpalace.org/Official_Xbox_Magazine_Demo_Disc_14) included *Sega GT 2002: Holiday Drive*. The European *Sega GT Online* disc still has the decorated track, both custom liveries and A.K.I.O.’s original selection artwork.
+
+Turn on **Mods → Cars and parts → Christmas mode**, restart the game and open **Quick Battle → Single Race**. Pick one of the three cars, then choose **Green Castle Pass Reverse**, the first course in the list, to race at **Christmas Fort Raceway**. The other tracks are still available.
+
+| **Christmas Fort Raceway** | **A.K.I.O.** |
+| :---: | :---: |
+| ![Mustang approaching the candy-cane arch on Christmas Fort Raceway](docs/media/holiday-drive-race.png) | ![A.K.I.O. selected with its restored badge and thumbnail](docs/media/holiday-drive-akio.png) |
+| **Ford Mustang GT390 · Wind** | **Dodge Charger R/T · Dragon** |
+| ![The blue and white Wind livery on the Mustang GT390](docs/media/holiday-drive-wind.png) | ![The orange and black Dragon livery on the Charger R/T](docs/media/holiday-drive-dragon.png) |
+
+Christmas mode is off by default. When enabled, it applies both liveries throughout the game and takes priority over **Handpick opponents**. You can drive all three cars without a Career save. The European disc is missing the demo music loop, so the game plays `race08.adx` from its regular soundtrack.
+
 ---
 
 ## Videos
