@@ -341,7 +341,6 @@ void present(Field& f, int index)
         f.choices = {"1", "2", "4", "8"};
     if (f.key == "resolution_multiplier")
     {
-        f.dropdown = true;
         f.choices = {"auto"};
         for (unsigned scale = 1; scale <= max_resolution_multiplier; ++scale)
             f.choices.push_back(std::to_string(scale));
@@ -353,7 +352,10 @@ void present(Field& f, int index)
     else if (f.value == "true" || f.value == "false")
         f.kind = Kind::toggle;
     else if (!f.choices.empty())
+    {
         f.kind = Kind::choice;
+        f.dropdown = f.choices.size() >= 3;
+    }
     else if (f.key == "steering_deadzone" || f.key == "steering_linearity" ||
              f.key == "feedback_gain" || f.key == "race_extra_laps" ||
              f.key == "camera_fov" || f.key == "camera_speed_fov" ||
@@ -619,6 +621,8 @@ std::wstring segment_label(const Field& f, const std::string& value)
         return value == "direct3d12" ? L"Direct3D 12" : value == "vulkan" ? L"Vulkan" : L"Auto";
     if (f.key == "window_mode")
         return value == "borderless" ? L"Borderless Windowed" : value == "fullscreen" ? L"Fullscreen" : L"Windowed";
+    if (f.key == "ai_difficulty")
+        return value == "auto" ? L"Auto" : value == "1" ? L"1 (Easy)" : value == "5" ? L"5 (Hard)" : wide(value);
     if (f.key == "aspect_ratio")
         return value == "0" ? L"4:3" : value == "1" ? L"16:9" : L"21:9";
     if (value == "auto" && f.section == "graphics") return L"Auto";
@@ -807,7 +811,6 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             { return (find(effect.key).value == "true") == (level >= effect.minimum); }))
             preset.value = preset.choices[level];
     }
-    preset.label = preset.value == "custom" ? L"Graphics preset (Custom)" : L"Graphics preset";
     if (original) preset.summary = L"Original effects. Turn enhancements back on to restore your previous mix.";
     else if (preset.value == "medium") preset.summary = L"Improved materials, lighting and sharpness with fewer effects.";
     else if (preset.value == "high") preset.summary = L"Adds environment lighting, shadows, ambient occlusion and bloom.";
@@ -844,7 +847,7 @@ void organize_settings(std::vector<Field>& fields)
     preset.label = L"Graphics preset";
     preset.help = "Choose an effects preset or adjust individual effects below. Original keeps your previous settings. Resolution and upscaling are independent.";
     preset.choices = {"original", "medium", "high", "ultra"};
-    preset.transient = preset.live = preset.wide = true;
+    preset.transient = preset.live = preset.dropdown = true;
     preset.rank = -1;
     fields.push_back(std::move(preset));
 
@@ -1056,6 +1059,12 @@ int verify_launcher()
             launch_settings({"graphics.resolution_multiplier=" + resolution.value}).graphics.resolution_multiplier != n)
             throw std::runtime_error("Render resolution dropdown does not match the renderer");
     }
+    const auto& difficulty = control_by_key("ai_difficulty");
+    const auto& language = control_by_key("language");
+    if (!difficulty.dropdown || difficulty.choices != std::vector<std::string>{"auto", "1", "2", "3", "4", "5"} ||
+        !language.dropdown || !std::equal(language.choices.begin(), language.choices.end(),
+                                         xbox_languages.begin(), xbox_languages.end()))
+        throw std::runtime_error("AI difficulty or language dropdown lost an option");
     auto& rivals = control_by_key("randomize_career_rivals");
     if (visible_setting(view, rivals, false) || !visible_setting(view, rivals, true))
         throw std::runtime_error("Collapsed rival settings must remain searchable");
@@ -1217,6 +1226,7 @@ int verify_launcher()
             throw std::runtime_error("Play command changed launcher field " + field.key);
     }
     const auto parsed = launch_settings(overrides);
+    if (parsed.graphics.gameplay.ai_difficulty != 4) throw std::runtime_error("Launcher lost the selected AI difficulty");
     if (parsed.console_language != 7) throw std::runtime_error("Launcher lost the selected game language");
     if (!parsed.graphics.gameplay.speedometer_mph) throw std::runtime_error("Launcher lost the MPH speedometer setting");
     if (parsed.graphics.gameplay.race_extra_laps != 20) throw std::runtime_error("Launcher lost the extra race laps setting");
