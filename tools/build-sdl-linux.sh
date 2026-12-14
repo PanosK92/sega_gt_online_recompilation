@@ -35,6 +35,7 @@ for patch in \
     patch_sdl_dlss.py \
     patch_sdl_descriptors.py \
     patch_sdl_tracking.py \
+    patch_sdl_audio.py \
     patch_sdl_frame_generation.py; do
     "${PYTHON}" "${SCRIPT_DIR}/${patch}" "${SOURCE}"
 done
