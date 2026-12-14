@@ -101,6 +101,9 @@ add_custom_command(OUTPUT "${generated}/translation.stamp"
         --callback-table 0x4ffc0:0x4ffd4
         # Network race settings dispatch six draw phases from 0x59a1f.
         --callback-table 0x59ae4:0x59afc
+        # Course 18 installs these interfaces at 0x62304. Its cleanup
+        # callback at 0x624d0 runs as the Holiday Drive countdown ends.
+        --callback-table 0x2b39d4:0x2b39ec
         # Ordinary post-finish replay director (0x18910) and its camera interface.
         --callback-table 0x29af30:0x29af60
         # Post-race replay draw thunk 0x122960 adjusts this and dispatches to 0x121ee0.

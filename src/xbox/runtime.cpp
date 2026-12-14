@@ -428,6 +428,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     reset_xbox_clock();
     std::multimap<int64_t, uint32_t> timers;
     XboxVirtualMemory virtual_memory;
+    const bool christmas_mode = input && input->qol && input->qol->christmas_mode;
+    if (christmas_mode) XboxQol::install_christmas_mode(c);
     // Keep the guest shop, tuned rankings (0x56c90) and decade eligibility
     // consistent with saved cars even when their dealership is later hidden.
     // Several unfinished spec rows share the placeholder year 91.
@@ -2834,6 +2836,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     };
     FastDispatchTable* fast_dispatch_ptr = nullptr;
     const auto dispatch_observers = [&] {
+        if (christmas_mode) XboxQol::observe_christmas_mode(c);
         if (graphics)
         {
             // Sync host aspect ratio once per vblank (or at game entry) so hot dispatch has zero overhead.
@@ -3495,6 +3498,9 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         cpu.r[1] = 0u;
         return cpu.pop32();
     });
+    if (christmas_mode)
+        for (uint32_t pc : {0x9b0beu, 0x9b0deu, 0x87e8fu, 0x8af3cu, 0x8d280u, 0x8d28cu, 0x8db49u})
+            fast_dispatch.add_tag(pc, 1);
     if (graphics) fast_dispatch.add_tag(0x2078f0, 2);
     if (graphics)
     {

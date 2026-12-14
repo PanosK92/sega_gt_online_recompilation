@@ -112,6 +112,7 @@ add_executable(sega_gt_online
     src/qol/xbox_qol.cpp
     src/qol/showroom_garage.cpp
     src/qol/custom_single_race.cpp
+    src/qol/christmas_mode.cpp
     src/qol/online_parts_mod.cpp
     src/qol/career_mods.cpp
     src/qol/parts_dyno_overlay.cpp

@@ -190,6 +190,7 @@ const Presentation presentation[]{
     {"game", "career_prize_multiplier", mods_section, L"Career prize multiplier", "Multiply Career Official and Event race cash prizes (1x-3x)"},
     {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose opponent cars and cosmetics in Single Race"},
     {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cars under Opel and X. Likely placeholder prices are rebalanced to fit the Career economy. Six cars also join shuffled grids."},
+    {"game", "christmas_mode", mods_section, L"Christmas mode", nullptr},
     {"game", "unrestricted_upgrades", mods_section, L"Unrestricted upgrades", "Remove per-car Parts Shop locks (Weight Reduction, Bolt-on Turbo, Bugatti Veyron)"},
     {"game", "remove_speed_limit", mods_section, L"Remove speed limit", "Remove the original 268 MPH (432 km/h) hard-coded top speed cap"},
     {"game", "disable_parts_degradation", mods_section, L"No parts & tire wear", "Disable parts/tire wear and in-race failures to keep peak 100% performance"},
@@ -888,8 +889,8 @@ void organize_settings(std::vector<Field>& fields)
           {"quick_race_retry", "ps5_controller", "save_backup_rotation"});
     group(mods_section, "race_rules", L"Race rules", L"Laps, grid size, winnings and opponent selection",
           {"race_extra_laps", "career_grid_size", "career_prize_multiplier", "custom_single_race_opponents"});
-    group(mods_section, "restored_content", L"Cars and parts", L"Restored Xbox Live rewards, unreleased cars and custom paint",
-          {"enable_online_prize_cars", "enable_online_upgrade_parts", "enable_unused_cars", "custom_paint_studio"});
+    group(mods_section, "restored_content", L"Cars and parts", L"Xbox Live rewards, unreleased cars, Christmas mode and custom paint",
+          {"enable_online_prize_cars", "enable_online_upgrade_parts", "enable_unused_cars", "christmas_mode", "custom_paint_studio"});
     group(mods_section, "career_randomizer", L"Career randomizer", L"Prices, prizes, events, rivals, starting cash and seed",
           {"randomize_car_prices", "randomize_prize_cars", "randomize_official_events", "randomize_career_rivals", "random_starter_car", "starting_cash", "randomizer_seed"});
     group(mods_section, "cheats", L"Unlocks and cheats", L"Shop access, upgrades, speed limits, wear and race shortcuts",
@@ -1065,6 +1066,10 @@ int verify_launcher()
         !language.dropdown || !std::equal(language.choices.begin(), language.choices.end(),
                                          xbox_languages.begin(), xbox_languages.end()))
         throw std::runtime_error("AI difficulty or language dropdown lost an option");
+    const auto& christmas = control_by_key("christmas_mode");
+    if (christmas.kind != Kind::toggle || christmas.initial != "false" || !christmas.restart ||
+        christmas.live || christmas.category != mods_section || christmas.group != "restored_content")
+        throw std::runtime_error("Christmas mode must be an opt-in, restart-only Cars and parts mod");
     auto& rivals = control_by_key("randomize_career_rivals");
     if (visible_setting(view, rivals, false) || !visible_setting(view, rivals, true))
         throw std::runtime_error("Collapsed rival settings must remain searchable");
@@ -1229,6 +1234,7 @@ int verify_launcher()
     if (parsed.graphics.gameplay.ai_difficulty != 4) throw std::runtime_error("Launcher lost the selected AI difficulty");
     if (parsed.console_language != 7) throw std::runtime_error("Launcher lost the selected game language");
     if (!parsed.graphics.gameplay.speedometer_mph) throw std::runtime_error("Launcher lost the MPH speedometer setting");
+    if (!parsed.graphics.gameplay.christmas_mode) throw std::runtime_error("Launcher lost Christmas mode");
     if (parsed.graphics.gameplay.race_extra_laps != 20) throw std::runtime_error("Launcher lost the extra race laps setting");
     if (parsed.graphics.gameplay.camera_fov != 85 || parsed.graphics.gameplay.camera_speed_fov != 15 ||
         std::abs(parsed.graphics.gameplay.camera_chase_distance - 3.0f) > 0.01f ||

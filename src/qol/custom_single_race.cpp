@@ -5,6 +5,7 @@
 
 void XboxQol::observe_custom_single_race(Cpu& c, std::ostream& log)
 {
+    if (christmas_mode) return; // Holiday Drive uses its own Single Race car selection.
     bool enabled = false;
     {
         std::lock_guard guard(lock);

@@ -56,6 +56,7 @@ struct GameplaySettings
     bool car_shop_turntable = true;
     bool hide_car_scene_ui_on_idle = true;
     bool enable_unused_cars = false;
+    bool christmas_mode = false;
     bool enable_online_prize_cars = true;
     bool enable_online_upgrade_parts = true;
     bool shop_car_comparison = true;

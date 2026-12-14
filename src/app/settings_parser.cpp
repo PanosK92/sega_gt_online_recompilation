@@ -43,6 +43,7 @@ constexpr BoolGameplayKey gameplay_bool_keys[]{
     {"grounded_road_markings", &GameplaySettings::grounded_road_markings},
     {"save_backup_rotation", &GameplaySettings::save_backup_rotation},
     {"enable_unused_cars", &GameplaySettings::enable_unused_cars},
+    {"christmas_mode", &GameplaySettings::christmas_mode},
     {"enable_online_prize_cars", &GameplaySettings::enable_online_prize_cars},
     {"enable_online_upgrade_parts", &GameplaySettings::enable_online_upgrade_parts},
     {"hide_car_scene_ui_on_idle", &GameplaySettings::hide_car_scene_ui_on_idle},

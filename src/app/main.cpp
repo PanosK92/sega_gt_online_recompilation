@@ -223,6 +223,7 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
                                SDL_getenv("SGT_VERIFY_CAREER") || SDL_getenv("SGT_CAPTURE_MENU") ||
                                SDL_getenv("SGT_QUIT_AFTER_MS");
     XboxQol xbox_qol(renderer.get(), automated_run);
+    xbox_qol.christmas_mode = graphics.gameplay.christmas_mode;
     host::PhotoMode photo_mode(renderer.get(), automated_run);
     host::PaintStudio paint_studio;
     paint_studio.attach_renderer(renderer.get());
