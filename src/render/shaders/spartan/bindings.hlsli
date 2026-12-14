@@ -10,7 +10,6 @@ cbuffer ProbePass : register(b1)
 
 RaytracingAccelerationStructure gSceneTlas : register(t0);
 StructuredBuffer<RtTriangleAttr> gTriAttrs : register(t1);
-StructuredBuffer<RtInstanceMeta> gInstanceMeta : register(t2);
 Texture2D<float4> geometry : register(t4);
 Texture2D<float4> old_geometry : register(t5);
 Texture2D<float4> velocity_map : register(t6);

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -38,9 +39,13 @@ constexpr uint32_t kProbeBytes = 32u;
 constexpr uint32_t kMaxDynamicVerts = 131072u;
 constexpr uint32_t kMaxDynamicTris = 98304u;
 constexpr uint32_t kMaxDynamicIndices = kMaxDynamicTris * 3u;
-constexpr uint32_t kDescriptorsPerPass = 15u; // 10 SRVs + 5 UAVs
+// The low 24 bits of the DXR instance ID hold the first triangle attribute.
+constexpr uint32_t kStaticAttrOffset = kFrameRing * kMaxDynamicTris;
+static_assert(kStaticAttrOffset < (1u << 24));
+constexpr uint32_t kSceneDescriptors = 11u; // t0..1, t3..7, u0..2, u4
+constexpr uint32_t kDescriptorsPerPass = 3u; // t8, t9, u3
 constexpr uint32_t kPassesPerFrame = 13u; // 2 placement, trace, 4 filter, integrate, temporal, 3 denoise, reflections
-constexpr uint32_t kDescriptorsPerFrame = kDescriptorsPerPass * kPassesPerFrame;
+constexpr uint32_t kDescriptorsPerFrame = 2u * kSceneDescriptors + kDescriptorsPerPass * kPassesPerFrame;
 constexpr uint32_t kTotalHeapDescriptors = kDescriptorsPerFrame * kFrameRing;
 
 constexpr uint32_t adaptive_grid_words(uint32_t uniform_count)
@@ -87,16 +92,6 @@ struct alignas(256) RtgiConstantsGpu
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
-
-struct RtInstanceMetaGpu
-{
-    uint32_t tri_attr_offset = 0;
-    uint32_t flags = 1;
-    float pad0 = 0.0f;
-    float pad1 = 0.0f;
-    std::array<float, 4> albedo_tint{1.0f, 1.0f, 1.0f, 0.0f};
-};
-static_assert(sizeof(RtInstanceMetaGpu) == 32, "RtInstanceMetaGpu must match HLSL layout");
 
 DXGI_FORMAT resolve_srv_format(DXGI_FORMAT fmt)
 {
@@ -259,7 +254,7 @@ struct RtgiSystem::Impl
     ComPtr<ID3D12Resource> static_blas;
     ComPtr<ID3D12Resource> static_blas_scratch;
 
-    // Combined triangle attributes buffer: [0..static_tri_count-1] static, followed by kFrameRing dynamic slices.
+    // Fixed dynamic slices followed by the variable-size course, so every base fits in InstanceID.
     ComPtr<ID3D12Resource> tri_attrs_buffer;
     ComPtr<ID3D12Resource> tri_attrs_static_upload;
     uint32_t tri_attrs_static_cap = 0;
@@ -269,9 +264,9 @@ struct RtgiSystem::Impl
 
     // Dynamic mesh per-frame ring buffers + dynamic BLAS + TLAS.
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_vb_upload;
-    std::array<std::array<float, 3>*, kFrameRing> dyn_vb_mapped{};
+    std::array<void*, kFrameRing> dyn_vb_mapped{};
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_ib_upload;
-    std::array<uint32_t*, kFrameRing> dyn_ib_mapped{};
+    std::array<void*, kFrameRing> dyn_ib_mapped{};
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_blas;
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_blas_scratch;
 
@@ -279,8 +274,6 @@ struct RtgiSystem::Impl
     std::array<ComPtr<ID3D12Resource>, kFrameRing> tlas_scratch;
     std::array<ComPtr<ID3D12Resource>, kFrameRing> tlas_instances_upload;
     std::array<D3D12_RAYTRACING_INSTANCE_DESC*, kFrameRing> tlas_instances_mapped{};
-    std::array<ComPtr<ID3D12Resource>, kFrameRing> inst_meta_upload;
-    std::array<RtInstanceMetaGpu*, kFrameRing> inst_meta_mapped{};
 
     unsigned out_w = 0;
     unsigned out_h = 0;
@@ -379,25 +372,17 @@ struct RtgiSystem::Impl
 
     bool create_pipelines_and_persistent_resources()
     {
-        // Root signature:
-        //   [0] Root CBV (b0, space0)
-        //   [1] Descriptor Table: SRVs t0..t9 (10 descriptors)
-        //   [2] Descriptor Table: UAVs u0..u4 (5 descriptors)
-        //   [3] Probe grid and phase (b1)
-        //   Static Samplers: s0 = Linear Clamp, s1 = Point Clamp
-        D3D12_DESCRIPTOR_RANGE srv_range{};
-        srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        srv_range.NumDescriptors = 10;
-        srv_range.BaseShaderRegister = 0;
-        srv_range.RegisterSpace = 0;
-        srv_range.OffsetInDescriptorsFromTableStart = 0;
-
-        D3D12_DESCRIPTOR_RANGE uav_range{};
-        uav_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-        uav_range.NumDescriptors = 5;
-        uav_range.BaseShaderRegister = 0;
-        uav_range.RegisterSpace = 0;
-        uav_range.OffsetInDescriptorsFromTableStart = 0;
+        // Bind the scene once for all diffuse passes. Only the two inputs and
+        // the output change between dispatches. Reflections use their own scene
+        // table because t5 holds the specular surface instead of the old depth.
+        const D3D12_DESCRIPTOR_RANGE scene_ranges[]{
+            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 3, 0, 2},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 3, 0, 0, 7},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 4, 0, 10}};
+        const D3D12_DESCRIPTOR_RANGE pass_ranges[]{
+            {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 8, 0, 0},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3, 0, 2}};
 
         D3D12_ROOT_PARAMETER params[4]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -406,13 +391,11 @@ struct RtgiSystem::Impl
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        params[1].DescriptorTable.NumDescriptorRanges = 1;
-        params[1].DescriptorTable.pDescriptorRanges = &srv_range;
+        params[1].DescriptorTable = {UINT(std::size(scene_ranges)), scene_ranges};
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
         params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        params[2].DescriptorTable.NumDescriptorRanges = 1;
-        params[2].DescriptorTable.pDescriptorRanges = &uav_range;
+        params[2].DescriptorTable = {UINT(std::size(pass_ranges)), pass_ranges};
         params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
         params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -526,16 +509,28 @@ struct RtgiSystem::Impl
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO tlas_info{};
         device5->GetRaytracingAccelerationStructurePrebuildInfo(&tlas_in, &tlas_info);
 
-        // Pre-allocate ring-buffered CBs, dynamic geometry upload buffers, dynamic BLAS, TLAS, and instance metadata.
+        // Building a BLAS fetches indexed vertices repeatedly. Stream them
+        // into mapped VRAM on ReBAR devices, keeping ordinary uploads as fallback.
+        const bool gpu_upload = SDL_GetBooleanProperty(SDL_GetGPUDeviceProperties(gpu), "sgt.d3d12.gpu_upload_heap", false) &&
+            !SDL_getenv("SGT_FORCE_NO_GPU_UPLOAD_HEAP");
+        const auto geometry_buffer = [&](uint64_t bytes, void*& mapped)
+        {
+            const D3D12_RANGE no_reads{0, 0};
+            for (const auto heap : {D3D12_HEAP_TYPE_GPU_UPLOAD, D3D12_HEAP_TYPE_UPLOAD})
+            {
+                if (!gpu_upload && heap == D3D12_HEAP_TYPE_GPU_UPLOAD) continue;
+                auto buffer = create_buffer(device5.Get(), bytes, heap, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+                if (buffer && SUCCEEDED(buffer->Map(0, &no_reads, &mapped))) return buffer;
+            }
+            return ComPtr<ID3D12Resource>{};
+        };
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO dyn_info{};
         for (uint32_t i = 0; i < kFrameRing; ++i)
         {
             cb_resources[i] = create_buffer(device5.Get(), sizeof(RtgiConstantsGpu), D3D12_HEAP_TYPE_UPLOAD,
                                             D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-            dyn_vb_upload[i] = create_buffer(device5.Get(), uint64_t(kMaxDynamicVerts) * sizeof(std::array<float, 3>),
-                                             D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-            dyn_ib_upload[i] = create_buffer(device5.Get(), uint64_t(kMaxDynamicIndices) * sizeof(uint32_t),
-                                             D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+            dyn_vb_upload[i] = geometry_buffer(uint64_t(kMaxDynamicVerts) * sizeof(std::array<float, 3>), dyn_vb_mapped[i]);
+            dyn_ib_upload[i] = geometry_buffer(uint64_t(kMaxDynamicIndices) * sizeof(uint32_t), dyn_ib_mapped[i]);
             tri_attrs_dyn_upload[i] = create_buffer(device5.Get(), uint64_t(kMaxDynamicTris) * sizeof(RtTriangleAttr),
                                                     D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
             tlas[i] = create_buffer(device5.Get(), (std::max<uint64_t>)(tlas_info.ResultDataMaxSizeInBytes, 65536ull),
@@ -546,11 +541,9 @@ struct RtgiSystem::Impl
                                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             tlas_instances_upload[i] = create_buffer(device5.Get(), 4ull * sizeof(D3D12_RAYTRACING_INSTANCE_DESC),
                                                      D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-            inst_meta_upload[i] = create_buffer(device5.Get(), 4ull * sizeof(RtInstanceMetaGpu),
-                                                D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
 
             if (!cb_resources[i] || !dyn_vb_upload[i] || !dyn_ib_upload[i] || !tri_attrs_dyn_upload[i] ||
-                !tlas[i] || !tlas_scratch[i] || !tlas_instances_upload[i] || !inst_meta_upload[i])
+                !tlas[i] || !tlas_scratch[i] || !tlas_instances_upload[i])
             {
                 status = "Aether GI unavailable: failed to allocate ring-buffered DXR resources";
                 return false;
@@ -585,16 +578,10 @@ struct RtgiSystem::Impl
             void* p = nullptr;
             cb_resources[i]->Map(0, nullptr, &p);
             cb_mapped[i] = static_cast<RtgiConstantsGpu*>(p);
-            dyn_vb_upload[i]->Map(0, nullptr, &p);
-            dyn_vb_mapped[i] = static_cast<std::array<float, 3>*>(p);
-            dyn_ib_upload[i]->Map(0, nullptr, &p);
-            dyn_ib_mapped[i] = static_cast<uint32_t*>(p);
             tri_attrs_dyn_upload[i]->Map(0, nullptr, &p);
             tri_attrs_dyn_mapped[i] = static_cast<RtTriangleAttr*>(p);
             tlas_instances_upload[i]->Map(0, nullptr, &p);
             tlas_instances_mapped[i] = static_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(p);
-            inst_meta_upload[i]->Map(0, nullptr, &p);
-            inst_meta_mapped[i] = static_cast<RtInstanceMetaGpu*>(p);
         }
 
         // Initial combined triangle-attributes buffer (0 static tris + kFrameRing * kMaxDynamicTris dynamic slices).
@@ -609,7 +596,7 @@ struct RtgiSystem::Impl
         }
         if (tri_attrs_buffer && !wait_for_resources()) return false;
         tri_attrs_static_cap = (std::max)(required_static_tris, 65536u);
-        const uint64_t total_tris = uint64_t(tri_attrs_static_cap) + uint64_t(kFrameRing) * kMaxDynamicTris;
+        const uint64_t total_tris = uint64_t(tri_attrs_static_cap) + kStaticAttrOffset;
         tri_attrs_buffer = create_buffer(device5.Get(), total_tris * sizeof(RtTriangleAttr),
                                          D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -797,6 +784,55 @@ struct RtgiSystem::Impl
         bool clear_hash = false;
     };
 
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu_at(uint32_t index) const
+    {
+        auto handle = srv_uav_heap->GetCPUDescriptorHandleForHeapStart();
+        handle.ptr += SIZE_T(index) * desc_inc;
+        return handle;
+    }
+
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu_at(uint32_t index) const
+    {
+        auto handle = srv_uav_heap->GetGPUDescriptorHandleForHeapStart();
+        handle.ptr += UINT64(index) * desc_inc;
+        return handle;
+    }
+
+    void bind_scene(ID3D12GraphicsCommandList4* cmd, uint32_t slot, uint32_t base,
+                    ID3D12Resource* scene, ID3D12Resource* geometry, ID3D12Resource* previous,
+                    ID3D12Resource* velocity, ID3D12Resource* specular)
+    {
+        const uint32_t tiles = grid_w * grid_h;
+        const uint32_t count = tiles + adaptive_capacity;
+        auto* dev = device5.Get();
+        write_tlas_srv(dev, tlas[slot]->GetGPUVirtualAddress(), cpu_at(base));
+        write_buffer_srv(dev, tri_attrs_buffer.Get(), kStaticAttrOffset + tri_attrs_static_cap, sizeof(RtTriangleAttr), cpu_at(base + 1));
+        write_tex2d_srv(dev, scene, cpu_at(base + 2));
+        write_tex2d_srv(dev, geometry, cpu_at(base + 3));
+        write_tex2d_srv(dev, previous, cpu_at(base + 4));
+        write_tex2d_srv(dev, velocity, cpu_at(base + 5));
+        write_tex2d_srv(dev, specular, cpu_at(base + 6));
+        write_buffer_uav(dev, probes[history_slot].Get(), count, kProbeBytes, cpu_at(base + 7));
+        write_buffer_uav(dev, hash_buffer.Get(), kCacheWords, 4, cpu_at(base + 8));
+        write_buffer_uav(dev, adaptive_grid.Get(), adaptive_grid_words(tiles), sizeof(uint32_t), cpu_at(base + 9));
+        write_buffer_uav(dev, probes[history_slot ^ 1u].Get(), count, kProbeBytes, cpu_at(base + 10));
+
+        ID3D12DescriptorHeap* heaps[]{srv_uav_heap.Get()};
+        cmd->SetDescriptorHeaps(1, heaps);
+        cmd->SetComputeRootSignature(root_sig.Get());
+        cmd->SetComputeRootConstantBufferView(0, cb_resources[slot]->GetGPUVirtualAddress());
+        cmd->SetComputeRootDescriptorTable(1, gpu_at(base));
+    }
+
+    void bind_pass(ID3D12GraphicsCommandList4* cmd, uint32_t base,
+                   ID3D12Resource* input, ID3D12Resource* input2, ID3D12Resource* output)
+    {
+        write_tex2d_srv(device5.Get(), input, cpu_at(base));
+        write_tex2d_srv(device5.Get(), input2, cpu_at(base + 1));
+        write_tex2d_uav(device5.Get(), output, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(base + 2));
+        cmd->SetComputeRootDescriptorTable(2, gpu_at(base));
+    }
+
     static bool SDLCALL dispatch_callback(void*, void* raw_cmd, void** resources, Uint32 count, void* userdata)
     {
         if (count < 6 || !raw_cmd || !userdata) return false;
@@ -814,7 +850,7 @@ struct RtgiSystem::Impl
         auto* res_full_out = static_cast<ID3D12Resource*>(resources[5]);
 
         const uint32_t slot = ctx.ring;
-        const uint32_t dyn_attr_offset = self.tri_attrs_static_cap + slot * kMaxDynamicTris;
+        const uint32_t dyn_attr_offset = slot * kMaxDynamicTris;
 
         // 1. Optional Spartan spatial hash clear on course/scene transitions.
         if (ctx.clear_hash)
@@ -877,7 +913,7 @@ struct RtgiSystem::Impl
 
             if (self.tri_attrs_static_dirty && self.static_tri_count > 0)
             {
-                cmd->CopyBufferRegion(self.tri_attrs_buffer.Get(), 0,
+                cmd->CopyBufferRegion(self.tri_attrs_buffer.Get(), uint64_t(kStaticAttrOffset) * sizeof(RtTriangleAttr),
                                       self.tri_attrs_static_upload.Get(), 0,
                                       uint64_t(self.static_tri_count) * sizeof(RtTriangleAttr));
                 self.tri_attrs_static_dirty = false;
@@ -921,19 +957,14 @@ struct RtgiSystem::Impl
             desc.Transform[0][0] = 1.0f;
             desc.Transform[1][1] = 1.0f;
             desc.Transform[2][2] = 1.0f;
-            desc.InstanceID = inst_count;
+            desc.InstanceID = attr_offset;
             desc.InstanceMask = 0xFFu;
             desc.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
             desc.AccelerationStructure = blas_va;
-
-            auto& meta = self.inst_meta_mapped[slot][inst_count];
-            meta.tri_attr_offset = attr_offset;
-            meta.flags = 1u; // Already world-space normals.
-            meta.albedo_tint = {1.0f, 1.0f, 1.0f, 0.0f};
             ++inst_count;
         };
         if (ctx.use_static && self.static_blas)
-            add_instance(self.static_blas->GetGPUVirtualAddress(), 0u);
+            add_instance(self.static_blas->GetGPUVirtualAddress(), kStaticAttrOffset);
         if (ctx.use_dynamic && self.dyn_blas[slot])
             add_instance(self.dyn_blas[slot]->GetGPUVirtualAddress(), dyn_attr_offset);
         if (inst_count == 0) return false;
@@ -955,58 +986,20 @@ struct RtgiSystem::Impl
             cmd->ResourceBarrier(1, &uav);
         }
 
-        // 6. Bind our shader-visible descriptor heap and root signature.
-        ID3D12DescriptorHeap* heaps[1]{self.srv_uav_heap.Get()};
-        cmd->SetDescriptorHeaps(1, heaps);
-        cmd->SetComputeRootSignature(self.root_sig.Get());
-        cmd->SetComputeRootConstantBufferView(0, self.cb_resources[slot]->GetGPUVirtualAddress());
-
+        const uint32_t scene_base = slot * kDescriptorsPerFrame;
+        self.bind_scene(cmd.Get(), slot, scene_base, res_scene, res_ao_geom, res_old_geom, res_velocity, res_pbr_spec);
         const uint32_t curr = self.history_slot;
         const uint32_t prev = curr ^ 1u;
         const uint32_t uniform_count = self.grid_w * self.grid_h;
         const uint32_t count_probes = uniform_count + self.adaptive_capacity;
         const uint32_t atlas_rows = (count_probes + self.grid_w - 1u) / self.grid_w;
-        const uint32_t total_tri_attrs = self.tri_attrs_static_cap + kFrameRing * kMaxDynamicTris;
 
         uint32_t pass_index = 0;
         const auto dispatch = [&](ID3D12PipelineState* pipeline, uint32_t phase, uint32_t gx, uint32_t gy,
                                   ID3D12Resource* input, ID3D12Resource* input2, ID3D12Resource* output)
         {
-            const uint32_t base = slot * kDescriptorsPerFrame + pass_index++ * kDescriptorsPerPass;
-            auto cpu_base = self.srv_uav_heap->GetCPUDescriptorHandleForHeapStart();
-            auto gpu_base = self.srv_uav_heap->GetGPUDescriptorHandleForHeapStart();
-            cpu_base.ptr += SIZE_T(base) * self.desc_inc;
-            gpu_base.ptr += UINT64(base) * self.desc_inc;
-
-            const auto cpu_at = [&](uint32_t idx)
-            {
-                D3D12_CPU_DESCRIPTOR_HANDLE h = cpu_base;
-                h.ptr += SIZE_T(idx) * self.desc_inc;
-                return h;
-            };
-
-            // SRVs t0..t9
-            write_tlas_srv(self.device5.Get(), self.tlas[slot]->GetGPUVirtualAddress(), cpu_at(0));
-            write_buffer_srv(self.device5.Get(), self.tri_attrs_buffer.Get(), total_tri_attrs, sizeof(RtTriangleAttr), cpu_at(1));
-            write_buffer_srv(self.device5.Get(), self.inst_meta_upload[slot].Get(), 4u, sizeof(RtInstanceMetaGpu), cpu_at(2));
-            write_tex2d_srv(self.device5.Get(), res_scene, cpu_at(3));
-            write_tex2d_srv(self.device5.Get(), res_ao_geom, cpu_at(4));
-            write_tex2d_srv(self.device5.Get(), res_old_geom, cpu_at(5));
-            write_tex2d_srv(self.device5.Get(), res_velocity, cpu_at(6));
-            write_tex2d_srv(self.device5.Get(), res_pbr_spec, cpu_at(7));
-            write_tex2d_srv(self.device5.Get(), input ? input : res_scene, cpu_at(8));
-            write_tex2d_srv(self.device5.Get(), input2 ? input2 : res_scene, cpu_at(9));
-
-            write_buffer_uav(self.device5.Get(), self.probes[curr].Get(), count_probes, kProbeBytes, cpu_at(10));
-            write_buffer_uav(self.device5.Get(), self.hash_buffer.Get(), kCacheWords, 4, cpu_at(11));
-            write_buffer_uav(self.device5.Get(), self.adaptive_grid.Get(), adaptive_grid_words(uniform_count), sizeof(uint32_t), cpu_at(12));
-            write_tex2d_uav(self.device5.Get(), output, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(13));
-            write_buffer_uav(self.device5.Get(), self.probes[prev].Get(), count_probes, kProbeBytes, cpu_at(14));
-
-            D3D12_GPU_DESCRIPTOR_HANDLE uav_gpu = gpu_base;
-            uav_gpu.ptr += UINT64(10u) * self.desc_inc;
-            cmd->SetComputeRootDescriptorTable(1, gpu_base);
-            cmd->SetComputeRootDescriptorTable(2, uav_gpu);
+            const uint32_t base = scene_base + kSceneDescriptors + pass_index++ * kDescriptorsPerPass;
+            self.bind_pass(cmd.Get(), base, input ? input : res_scene, input2 ? input2 : res_scene, output);
             const uint32_t constants[] = {self.grid_w, self.grid_h, self.adaptive_capacity, phase};
             cmd->SetComputeRoot32BitConstants(3, 4, constants, 0);
             cmd->SetPipelineState(pipeline);
@@ -1077,45 +1070,9 @@ struct RtgiSystem::Impl
         auto* res_refl_out = static_cast<ID3D12Resource*>(resources[4]);
 
         const uint32_t slot = ctx.ring;
-        const uint32_t total_tri_attrs = self.tri_attrs_static_cap + kFrameRing * kMaxDynamicTris;
-
-        ID3D12DescriptorHeap* heaps[1]{self.srv_uav_heap.Get()};
-        cmd->SetDescriptorHeaps(1, heaps);
-        cmd->SetComputeRootSignature(self.root_sig.Get());
-        cmd->SetComputeRootConstantBufferView(0, self.cb_resources[slot]->GetGPUVirtualAddress());
-
-        const uint32_t base = slot * kDescriptorsPerFrame + (kPassesPerFrame - 1) * kDescriptorsPerPass;
-        auto cpu_base = self.srv_uav_heap->GetCPUDescriptorHandleForHeapStart();
-        auto gpu_base = self.srv_uav_heap->GetGPUDescriptorHandleForHeapStart();
-        cpu_base.ptr += SIZE_T(base) * self.desc_inc;
-        gpu_base.ptr += UINT64(base) * self.desc_inc;
-
-        const auto cpu_at = [&](uint32_t idx)
-        {
-            D3D12_CPU_DESCRIPTOR_HANDLE h = cpu_base;
-            h.ptr += SIZE_T(idx) * self.desc_inc;
-            return h;
-        };
-
-        // SRVs t0..t9 (t5 = gSsrSurface)
-        write_tlas_srv(self.device5.Get(), self.tlas[slot]->GetGPUVirtualAddress(), cpu_at(0));
-        write_buffer_srv(self.device5.Get(), self.tri_attrs_buffer.Get(), total_tri_attrs, sizeof(RtTriangleAttr), cpu_at(1));
-        write_buffer_srv(self.device5.Get(), self.inst_meta_upload[slot].Get(), 4u, sizeof(RtInstanceMetaGpu), cpu_at(2));
-        write_tex2d_srv(self.device5.Get(), res_scene, cpu_at(3));
-        write_tex2d_srv(self.device5.Get(), res_ao_geom, cpu_at(4));
-        write_tex2d_srv(self.device5.Get(), res_ssr_surf, cpu_at(5));
-        write_tex2d_srv(self.device5.Get(), res_ao_geom, cpu_at(6));
-        write_tex2d_srv(self.device5.Get(), res_pbr_spec, cpu_at(7));
-        write_tex2d_srv(self.device5.Get(), res_scene, cpu_at(8));
-        write_tex2d_srv(self.device5.Get(), res_scene, cpu_at(9));
-        for (uint32_t index : {10u, 11u, 12u, 14u})
-            write_buffer_uav(self.device5.Get(), self.hash_buffer.Get(), kCacheWords, 4, cpu_at(index));
-        write_tex2d_uav(self.device5.Get(), res_refl_out, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(13));
-
-        D3D12_GPU_DESCRIPTOR_HANDLE uav_gpu = gpu_base;
-        uav_gpu.ptr += UINT64(10u) * self.desc_inc;
-        cmd->SetComputeRootDescriptorTable(1, gpu_base);
-        cmd->SetComputeRootDescriptorTable(2, uav_gpu);
+        const uint32_t base = (slot + 1) * kDescriptorsPerFrame - kSceneDescriptors - kDescriptorsPerPass;
+        self.bind_scene(cmd.Get(), slot, base, res_scene, res_ao_geom, res_ssr_surf, res_ao_geom, res_pbr_spec);
+        self.bind_pass(cmd.Get(), base + kSceneDescriptors, res_scene, res_scene, res_refl_out);
 
         const uint32_t full_gx = (self.out_w + 7u) / 8u;
         const uint32_t full_gy = (self.out_h + 7u) / 8u;

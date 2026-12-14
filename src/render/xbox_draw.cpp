@@ -542,7 +542,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         ? (((draw_raster.cull_mode == SDL_GPU_CULLMODE_BACK) == (draw_raster.front_face == SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE)) ? 1u : 2u)
         : 0u;
     const bool opaque_no_discard = (!alpha_test || alpha_compare == SDL_GPU_COMPAREOP_ALWAYS) && !points;
-    const auto pipeline_for = [&](bool normal_input, bool wheel_mask = false, bool expanded = false, bool baseline = false, bool table = false, bool refl_table = false, bool spec_rt = false, bool velocity_out = false, bool ssr_rt = false, bool spec_write = false, bool ssr_write = false) -> SDL_GPUGraphicsPipeline*
+    const auto pipeline_for = [&](bool normal_input, bool wheel_mask = false, bool expanded = false, bool baseline = false, bool table = false, bool refl_table = false, bool spec_rt = false, bool velocity_out = false, bool ssr_rt = false, bool spec_write = false, bool ssr_write = false, bool guest_depth = false) -> SDL_GPUGraphicsPipeline*
     {
         auto key = pipeline_key;
         const bool color_input = packed_color && !expanded;
@@ -562,6 +562,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             draw_depth.enable_depth_test && draw_depth.enable_depth_write &&
             !hw_depth_bias && !linear_w_course_bias && !vs_const_depth_bias && !showroom_floor_pass &&
             (table || (refl_table && !material.masked_texture)) && !baseline && !wheel_mask;
+        const bool depth_only = guest_depth && table_opaque_ez;
+        if (depth_only) key[2] |= 1u << 2;
         const uint32_t hw_cull_op = table_opaque_ez ? table_cull_op : 0u;
         if (table)
         {
@@ -629,7 +631,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         std::string resolved_fragment = fragment_name;
         if (velocity_out && !wheel_mask && !baseline && !spec_write) resolved_fragment += "_vel";
         else if (!table && !refl_table && !wheel_mask && !baseline && spec_write) resolved_fragment += "_ao";
-        if (table_opaque_ez) resolved_fragment += "_opaque";
+        if (depth_only) resolved_fragment = "xbox_shadow_depth";
+        else if (table_opaque_ez) resolved_fragment += "_opaque";
         const unsigned fs_samplers = table ? 16 : refl_table ? (material.masked_texture ? 7 : 6) : wheel_mask ? 0 : material.sampler_count;
         const unsigned fs_uniforms = draw_table_vs ? 0 : (relight ? 2 : 1);
         const unsigned fs_storage = (table || refl_table) ? 3 : 0;
@@ -637,7 +640,12 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         SDL_GPUColorTargetDescription color{};
         color.format = color_format;
         color.blend_state = blend;
-        if (count_visibility)
+        if (depth_only)
+        {
+            color.blend_state.enable_color_write_mask = true;
+            color.blend_state.color_write_mask = 0;
+        }
+        else if (count_visibility)
         {
             // Count every fragment that survives the guest alpha and depth tests, including overlaps.
             color.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
@@ -2616,7 +2624,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     const bool check_detail = check_purchase && material.detail_modulate && !detail_verified && !mirror_active && !count_visibility;
     auto& verified_late_pair = material.planar_reflections ? verified_late_planar_pair : verified_late_cube_pair;
     const bool check_late_reflection_pair = check_purchase && material.late_reflection_pair && !verified_late_pair && !mirror_active && !count_visibility;
-    const bool check_detail_reflections = check_scenes && material.detail_reflections && !verified_detail_reflections && !mirror_active && !count_visibility;
+    // A recorded draw may never write the guest colour target. Comparing it
+    // twice would stall every frame without ever validating the replay.
+    const bool check_detail_reflections = check_scenes && material.detail_reflections && !verified_detail_reflections &&
+        !mirror_active && !count_visibility && (!interp_recording_active() || live_draw_during_interp);
     const bool check_planar_pair = material.planar_pair && !verified_planar_pair && check_watch;
     auto& verified_showroom = material.planar_pair_before_texture ? verified_planar_pair_before_texture : material.three_planar ? verified_three_planar : material.reflected_base ? verified_showroom_reflected_base : verified_showroom_draw;
     const bool check_showroom = (material.pair_before_texture || material.reflected_base) && !verified_showroom && check_purchase;
@@ -3156,9 +3167,19 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         SDL_CopyGPUTextureToTexture(copy_pass, &from, &to, snapshot.width, snapshot.height, 1, false);
         SDL_EndGPUCopyPass(copy_pass);
     }
-    std::vector<uint8_t> interp_dyn_vb_scratch;
-    if (record_interp && !static_vb && !packed_normal && !packed_color)
-        interp_dyn_vb_scratch.reserve(upload_count * vertex_stride);
+    uint32_t recorded_vb_offset = 0;
+    uint8_t* recorded_vertices = nullptr;
+    if (record_interp && !static_vb)
+    {
+        auto& buffer = interp.current->dynamic_vb;
+        recorded_vb_offset = uint32_t((buffer.size() + 15u) & ~size_t(15u));
+        const size_t size = upload_count * vertex_stride;
+        buffer.resize(recorded_vb_offset + size);
+        if (packed_normal || packed_color)
+            std::memcpy(buffer.data() + recorded_vb_offset, packed, size);
+        else
+            recorded_vertices = buffer.data() + recorded_vb_offset;
+    }
     const auto pack_vertex = [&](const Vertex& source, unsigned corner) {
         DrawVertex vertex{};
         vertex.position = source[0];
@@ -3202,13 +3223,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         }
         // Assemble cached values locally and stream each byte into mapped memory once.
         const size_t stride_bytes = attribute_count * 16;
-        if (record_interp && !static_vb && !packed_normal && !packed_color)
+        if (recorded_vertices)
         {
-            const size_t base = interp_dyn_vb_scratch.size();
-            interp_dyn_vb_scratch.resize(base + stride_bytes);
-            std::memcpy(interp_dyn_vb_scratch.data() + base, &vertex, offsetof(DrawVertex, taps));
-            if (material.four_tap) std::memcpy(interp_dyn_vb_scratch.data() + base + offsetof(DrawVertex, taps), vertex.taps.data(), sizeof(vertex.taps));
-            else if (second_uv) std::memcpy(interp_dyn_vb_scratch.data() + base + offsetof(DrawVertex, taps), vertex.taps.data(), sizeof(vertex.taps[0]));
+            std::memcpy(recorded_vertices, &vertex, stride_bytes);
+            recorded_vertices += stride_bytes;
         }
         if (!skip_guest_gpu)
         {
@@ -3456,7 +3474,14 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     const auto draw = [&](SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_Rect bounds, SDL_Rect scissor,
                           bool reference = false, bool use_range = false, SDL_GPUGraphicsPipeline* override_pipeline = nullptr, bool replay_group = false, bool indirect = false) {
         const bool replay_table = replay_group && indirect && reference_texture_count;
+        // Recorded colour is produced by replay, including materialized surface
+        // reads. Keep the same vertex transform, depth and culling for flare
+        // queries. Only opaque early-Z pipelines can omit fragment shading.
+        const bool guest_depth = record_interp && interp.enabled && course_scene && pass == mesh_pass &&
+            use_range && !feedback && before.empty() && (texture_table || reflection_table);
         const auto pipeline = override_pipeline ? override_pipeline : reference ? pipeline_for(false, false, true) :
+            guest_depth ? pipeline_for(packed_normal, false, false, false, texture_table, reflection_table,
+                                       false, false, false, false, false, true) :
             (texture_table || reflection_table) && pass != mesh_pass && !replay_table ? pipeline_for(packed_normal) : get_textured_pipeline();
         const bool table = texture_table && pass == mesh_pass && (!override_pipeline || (!capture_baseline && (capture_pbr_spec || capture_velocity))) && !reference;
         const bool refl_table = reflection_table && pass == mesh_pass && (!override_pipeline || (!capture_baseline && (capture_pbr_spec || capture_velocity))) && !reference;
@@ -4003,7 +4028,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     if (record_interp)
     {
         auto& rec = *interp.current;
-        XboxInterpDrawOp op{};
+        interp_recorded_draw_index = uint32_t(rec.draws.size());
+        auto& op = rec.draws.emplace_back();
         op.color_target = color_target;
         op.depth_target = depth_target;
         op.color_format = color_format;
@@ -4078,23 +4104,9 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         }
         else
         {
-            const size_t align = 16;
-            const size_t pad = (align - (rec.dynamic_vb.size() % align)) % align;
-            if (pad) rec.dynamic_vb.resize(rec.dynamic_vb.size() + pad, 0);
             op.dynamic_vb = true;
-            op.vb_offset = uint32_t(rec.dynamic_vb.size());
+            op.vb_offset = recorded_vb_offset;
             op.first_vertex = 0;
-            if (packed_normal || packed_color)
-            {
-                const size_t pbytes = upload_count * vertex_stride;
-                const size_t old_sz = rec.dynamic_vb.size();
-                rec.dynamic_vb.resize(old_sz + pbytes);
-                std::memcpy(rec.dynamic_vb.data() + old_sz, packed, pbytes);
-            }
-            else
-            {
-                rec.dynamic_vb.insert(rec.dynamic_vb.end(), interp_dyn_vb_scratch.begin(), interp_dyn_vb_scratch.end());
-            }
         }
 
         op.indexed = indexed_polygon || any_indexed_strip;
@@ -4125,16 +4137,23 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         // Uniform capture.
         if (op.uses_draw_table)
         {
-            op.light_offset = uint32_t(rec.lights.size());
             op.light_count = active_lights;
-            for (unsigned l = 0; l < active_lights; ++l)
+            if (active_lights)
             {
-                XboxInterpShaderLight isl{};
-                std::memcpy(&isl, &shader_lights[l], sizeof(isl));
-                rec.lights.push_back(isl);
+                // Match the live draw table. A stable offset lets replay reuse
+                // the transformed lights across consecutive material draws.
+                if (rec.light_revision != shader_lights_revision)
+                {
+                    rec.light_revision = shader_lights_revision;
+                    rec.light_offset = uint32_t(rec.lights.size());
+                    rec.lights.resize(rec.lights.size() + active_lights);
+                    static_assert(sizeof(XboxInterpShaderLight) == sizeof(ShaderLight));
+                    std::memcpy(rec.lights.data() + rec.light_offset, shader_lights.data(), active_lights * sizeof(ShaderLight));
+                }
+                op.light_offset = rec.light_offset;
             }
             op.draw_entry_index = uint32_t(rec.draw_entries.size());
-            XboxInterpDrawTableEntry entry{};
+            auto& entry = rec.draw_entries.emplace_back();
             entry.size_scale = constants.size_scale;
             entry.bias = {constants.bias[0], constants.bias[1], constants.origin[0], constants.origin[1]};
             if (fixed || preview || projected_texture)
@@ -4245,10 +4264,9 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             entry.prev_uv_row1 = constants.prev_uv_row1;
             entry.prev_w_row = constants.prev_w_row;
             entry.motion_jitter = constants.motion_jitter;
-            rec.draw_entries.push_back(entry);
             if (rec_refl_table)
             {
-                XboxInterpDrawTableEntry extra{};
+                auto& extra = rec.draw_entries.emplace_back();
                 std::memcpy(extra.size_scale.data(), &constants.texmat[1][12], 16);
                 std::memcpy(extra.bias.data(), &constants.texmat[2][0], 16);
                 std::memcpy(&extra.composite[0], &constants.texmat[2][4], 48);
@@ -4261,7 +4279,6 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 std::memcpy(&extra.model[12], fragment[9].data(), 16);
                 extra.array_enabled = {uint32_t(constants.reflect_options[0]), uint32_t(constants.reflect_options[1]),
                                        uint32_t(constants.reflect_options[2]), uint32_t(constants.reflect_options[3])};
-                rec.draw_entries.push_back(extra);
             }
         }
         else
@@ -4355,8 +4372,6 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         op.size_scale = {constants.size_scale[0], constants.size_scale[1]};
         op.raster_origin = {constants.origin[0], constants.origin[1]};
 
-        interp_recorded_draw_index = uint32_t(rec.draws.size());
-        rec.draws.push_back(op);
         rec.ops.push_back({XboxInterpOpKind::Draw, interp_recorded_draw_index});
     }
     if (!record_interp && use_motion_blur && wheel && wheel->history && wheel_id > 0 && wheel_id <= 64 &&
@@ -4762,6 +4777,14 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                             lx * w[1] + ly * w[5] + lz * w[9] + w[13],
                             lx * w[2] + ly * w[6] + lz * w[10] + w[14]};
                     }
+                    // Allocate the whole indexed draw once. Compact in place
+                    // when a strip has degenerate triangles or invalid indices.
+                    const size_t first_index = dst_rt->indices.size();
+                    dst_rt->indices.resize(first_index + tri_count * 3u);
+                    dst_rt->tri_attrs.resize(rt_chunk_first_tri + tri_count);
+                    auto* indices = dst_rt->indices.data() + first_index;
+                    auto* attrs = dst_rt->tri_attrs.data() + rt_chunk_first_tri;
+                    size_t written = 0;
                     for (size_t t = 0; t < tri_count; ++t)
                     {
                         const uint32_t i0 = idx_ptr[t * 3u], i1 = idx_ptr[t * 3u + 1u], i2 = idx_ptr[t * 3u + 2u];
@@ -4777,10 +4800,15 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
                         if (!(nlen > 1e-6f)) continue;
                         const float inv_n = 1.0f / nlen;
-                        dst_rt->indices.push_back(base_v + i0);
-                        dst_rt->indices.push_back(base_v + i1);
-                        dst_rt->indices.push_back(base_v + i2);
-                        dst_rt->tri_attrs.push_back({nx * inv_n, ny * inv_n, nz * inv_n, packed_albedo});
+                        indices[written * 3u] = base_v + i0;
+                        indices[written * 3u + 1u] = base_v + i1;
+                        indices[written * 3u + 2u] = base_v + i2;
+                        attrs[written++] = {nx * inv_n, ny * inv_n, nz * inv_n, packed_albedo};
+                    }
+                    if (written < tri_count)
+                    {
+                        dst_rt->indices.resize(first_index + written * 3u);
+                        dst_rt->tri_attrs.resize(rt_chunk_first_tri + written);
                     }
                 };
 

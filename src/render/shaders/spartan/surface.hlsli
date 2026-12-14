@@ -19,8 +19,8 @@ RaySurface ray_surface_trace(RayDesc ray)
     query.Proceed();
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return hit;
 
-    RtInstanceMeta meta = gInstanceMeta[query.CommittedInstanceID()];
-    RtTriangleAttr attr = gTriAttrs[meta.triAttrOffset + query.CommittedPrimitiveIndex()];
+    // InstanceID is the BLAS's base in the combined triangle buffer.
+    RtTriangleAttr attr = gTriAttrs[query.CommittedInstanceID() + query.CommittedPrimitiveIndex()];
     hit.hit = true;
     hit.hit_distance = query.CommittedRayT();
     hit.position = ray.Origin + ray.Direction * hit.hit_distance;
@@ -28,8 +28,8 @@ RaySurface ray_surface_trace(RayDesc ray)
     hit.front_face = dot(hit.normal, ray.Direction) <= 0.0f;
     if (!hit.front_face) hit.normal = -hit.normal;
     float4 packed = rtgiUnpackRgba8(attr.packedAlbedo);
-    hit.albedo = saturate(packed.rgb * meta.albedoTint.rgb);
-    hit.emission = hit.albedo * (packed.a + meta.albedoTint.a);
+    hit.albedo = packed.rgb;
+    hit.emission = hit.albedo * packed.a;
     return hit;
 }
 

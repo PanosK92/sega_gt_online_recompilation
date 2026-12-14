@@ -72,6 +72,24 @@ dynamic acceleration structures for each frame slot once. Reuse mesh
 capacity across draws and upload unchanged poses directly from the recording.
 The intermediate pose buffer is only needed when a chunk moves.
 
+During interpolated races the guest needs depth for flare visibility.
+Opaque draw-table passes that support early depth testing keep the original
+transform and culling but shade pixels only on replay. Alpha-tested surfaces
+still run their material shader. Each recording reuses unchanged lights
+and writes dynamic vertices straight to its vertex buffer. Scene verification
+skips colour readbacks for recorded detail reflections because only the
+replay is guaranteed to produce that colour.
+
+For indexed meshes, reserve one range per draw and compact the surviving
+triangles in place. On D3D12 devices with GPU upload heaps, stream moving
+vertices and indices into mapped video memory so the acceleration structure
+builder can read them locally. Allocation or mapping failure falls back to
+ordinary uploads. Set `SGT_FORCE_NO_GPU_UPLOAD_HEAP=1` to test this path.
+Each DXR instance ID holds its first triangle's attribute index. Fixed
+frame slices come before the course so the base fits in 24 bits regardless
+of course size. The diffuse passes share one scene descriptor table and
+reflections bind another.
+
 For a Windows comparison, set `SGT_VERIFY_SCENES=1`, `SGT_PROFILE_GRID=1`
 and `SGT_LOG_TELEMETRY=1`. Start the first Career Official Race on Speed
 Ring 2002 with a 16-car grid. Accelerate from GO. The game log reports
@@ -86,6 +104,23 @@ from 130.5 to 25.5 ms. These are individual runs with the same Cappuccino
 and class-based rival randomization, so opponent models varied. The CPU
 figure includes simulation work between presents. Heavy grids can still
 exceed the 16.7 ms simulation budget.
+
+For the follow-up comparison against v1.70, the Supra and 15 opponents
+were the same in every run. Use `--set game.randomizer_seed=291730`
+and `--set game.randomize_career_rivals=any`. Both builds skipped the
+recorded detail-reflection readback. The hardware and graphics settings
+were the same as above. A second 3D application shared the GPU during all
+six runs, so absolute times depend on its workload.
+
+| Speed Ring 2002, median of three starts per build | v1.70 | Optimized |
+| --- | ---: | ---: |
+| Median render interval | 31.5 ms | 23.3 ms |
+| 95th percentile render interval | 36.3 ms | 31.0 ms |
+| Game thread per rendered frame | 27.4 ms | 21.1 ms |
+| GPU per rendered frame | 19.9 ms | 15.1 ms |
+
+GPU time uses the median of the last eight half-second telemetry windows
+around the four-second grid sample. CPU and GPU work overlap.
 
 ## Material routing
 

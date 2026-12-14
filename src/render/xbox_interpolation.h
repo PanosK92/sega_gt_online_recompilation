@@ -311,6 +311,8 @@ struct XboxFrameRecording
 
     std::vector<XboxInterpDrawTableEntry> draw_entries;
     std::vector<XboxInterpShaderLight> lights;
+    uint64_t light_revision = 0;
+    uint32_t light_offset = 0;
     std::vector<uint8_t> vertex_uniforms;
     std::vector<std::array<std::array<float, 4>, 10>> fragment_uniforms;
     std::vector<uint8_t> dynamic_vb;
@@ -364,6 +366,8 @@ struct XboxFrameRecording
         quads.clear();
         draw_entries.clear();
         lights.clear();
+        light_revision = 0;
+        light_offset = 0;
         vertex_uniforms.clear();
         fragment_uniforms.clear();
         dynamic_vb.clear();

@@ -7,7 +7,6 @@
 
 RaytracingAccelerationStructure gSceneTlas : register(t0, space0);
 StructuredBuffer<RtTriangleAttr> gTriAttrs : register(t1, space0);
-StructuredBuffer<RtInstanceMeta> gInstanceMeta : register(t2, space0);
 Texture2D<float4> gSceneColor : register(t3, space0);
 Texture2D<float4> gAoGeometry : register(t4, space0);
 Texture2D<float4> gSsrSurface : register(t5, space0); // Smooth octNormal.rg, ssrWeight.b, signedRoughness.a

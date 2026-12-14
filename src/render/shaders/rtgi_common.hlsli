@@ -12,16 +12,8 @@ static const float FLT_MIN = 1.17549435e-38f;
 
 struct RtTriangleAttr
 {
-    float3 normal;       // Local-space (dynamic) or world-space (static track) unit geometric normal
+    float3 normal;       // World-space geometric normal
     uint packedAlbedo;   // R8G8B8A8_UNORM: linear RGB albedo in .rgb, emissive/material class in .a
-};
-
-struct RtInstanceMeta
-{
-    uint triAttrOffset;  // Offset into gTriAttrs for this BLAS
-    uint flags;          // bit 0: world-space static track, bit 1: car, bit 2: player car, bit 3: emissive
-    float2 pad0;
-    float4 albedoTint;   // rgb = linear tint multiplier, a = extra emissive boost
 };
 
 struct RtLocalLight
