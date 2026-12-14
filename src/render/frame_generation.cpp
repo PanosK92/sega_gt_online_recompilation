@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -29,6 +31,8 @@ using SwapchainCreateHook = void*(SDLCALL*)(void*, void*, void*, void*, void*, v
 using SwapchainResizeHook = void(SDLCALL*)(void*);
 using SwapchainDestroyHook = bool(SDLCALL*)(void*);
 using SetSwapchainHooksFn = void(SDLCALL*)(SwapchainCreateHook, SwapchainResizeHook, SwapchainResizeHook, SwapchainDestroyHook);
+using BeforePresentHook = void(SDLCALL*)(void*);
+using SetBeforePresentFn = void(SDLCALL*)(BeforePresentHook);
 using NativeComputeCallback = bool(SDLCALL*)(void*, void*, void**, Uint32, void*);
 using RunFrameGenPrepareFn = bool(SDLCALL*)(SDL_GPUCommandBuffer*, SDL_GPUTexture**, Uint32, NativeComputeCallback, void*);
 using GetTextureResourceFn = void*(SDLCALL*)(SDL_GPUTexture*);
@@ -57,6 +61,7 @@ bool g_load_attempted = false;
 ffxFunctions g_ffx = {};
 
 SetSwapchainHooksFn g_set_hooks = nullptr;
+SetBeforePresentFn g_set_before_present = nullptr;
 RunFrameGenPrepareFn g_run_prepare = nullptr;
 GetTextureResourceFn g_get_texture_resource = nullptr;
 
@@ -137,6 +142,7 @@ bool resolve_sdl_exports_locked()
         return false;
     }
     g_set_hooks = reinterpret_cast<SetSwapchainHooksFn>(GetProcAddress(sdl, "SDL_SGT_SetD3D12SwapchainHooks_v1"));
+    g_set_before_present = reinterpret_cast<SetBeforePresentFn>(GetProcAddress(sdl, "SDL_SGT_SetD3D12BeforePresent_v1"));
     g_run_prepare = reinterpret_cast<RunFrameGenPrepareFn>(GetProcAddress(sdl, "SDL_SGT_RunD3D12FrameGenPrepare_v1"));
     g_get_texture_resource = reinterpret_cast<GetTextureResourceFn>(GetProcAddress(sdl, "SDL_SGT_GetD3D12TextureResource_v1"));
     return g_set_hooks && g_run_prepare && g_get_texture_resource;
@@ -169,6 +175,80 @@ ffxReturnCode_t frame_generation_callback(ffxDispatchDescFrameGeneration* params
     return result;
 }
 
+// The frame-generation swapchain waits for composition of the previous
+// real image inside Present. Signal at the end of that work so the game
+// can sleep while the presentation thread is still preparing it.
+std::mutex g_composition_mutex;
+std::condition_variable g_composed;
+uint64_t g_composed_id = 0;
+uint64_t g_pending_id = 0;
+
+ffxReturnCode_t compose_frame(ffxCallbackDescFrameGenerationPresent* frame, void*)
+{
+    if (!frame || !frame->commandList || !frame->currentBackBuffer.resource || !frame->outputSwapChainBuffer.resource ||
+        frame->currentUI.resource || frame->outputSwapChainBuffer.state != FFX_API_RESOURCE_STATE_PRESENT ||
+        (frame->currentBackBuffer.state != FFX_API_RESOURCE_STATE_PRESENT &&
+         frame->currentBackBuffer.state != FFX_API_RESOURCE_STATE_UNORDERED_ACCESS))
+    {
+        return FFX_API_RETURN_ERROR_PARAMETER;
+    }
+
+    // We supply a HUD-less color input for interpolation. The final HUD is
+    // already in the back buffer, with no separate UI plane to composite.
+    auto* commands = static_cast<ID3D12GraphicsCommandList*>(frame->commandList);
+    auto* source = static_cast<ID3D12Resource*>(frame->currentBackBuffer.resource);
+    auto* target = static_cast<ID3D12Resource*>(frame->outputSwapChainBuffer.resource);
+    const auto state = frame->currentBackBuffer.state == FFX_API_RESOURCE_STATE_UNORDERED_ACCESS
+        ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_PRESENT;
+    D3D12_RESOURCE_BARRIER copy[2]{};
+    copy[0].Transition = {source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, state, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    copy[1].Transition = {target, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST};
+    commands->ResourceBarrier(2, copy);
+    commands->CopyResource(target, source);
+    for (auto& barrier : copy)
+    {
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+    }
+    commands->ResourceBarrier(2, copy);
+    if (!frame->isGeneratedFrame)
+    {
+        {
+            std::lock_guard<std::mutex> lock(g_composition_mutex);
+            g_composed_id = frame->frameID;
+        }
+        g_composed.notify_one();
+    }
+    return FFX_API_RETURN_OK;
+}
+
+void SDLCALL on_before_present(void* swapchain)
+{
+    uint64_t previous;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_generation_enabled || static_cast<IDXGISwapChain3*>(g_swapchain_fg) != swapchain)
+        {
+            return;
+        }
+        previous = g_pending_id;
+        g_pending_id = g_frame_id;
+    }
+    if (!previous)
+    {
+        return;
+    }
+
+    // SDL already queued the current frame. Sleep until the presenter has
+    // recorded the previous real copy. FSR still enforces its own fences.
+    std::unique_lock<std::mutex> lock(g_composition_mutex);
+    if (g_composed_id && !g_composed.wait_for(lock, std::chrono::milliseconds(32),
+                                             [previous] { return g_composed_id == previous; }))
+    {
+        // Resume waiting only after the next callback if a frame was dropped.
+        g_composed_id = 0;
+    }
+}
+
 void configure_locked(bool enabled, ID3D12Resource* hudless, const SDL_Rect& rect)
 {
     if (!g_context_fg || !g_swapchain_fg)
@@ -184,6 +264,7 @@ void configure_locked(bool enabled, ID3D12Resource* hudless, const SDL_Rect& rec
     ffxConfigureDescFrameGeneration config = {};
     config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
     config.swapChain = g_swapchain_fg;
+    config.presentCallback = enabled && g_set_before_present ? compose_frame : nullptr;
     config.frameGenerationCallback = enabled ? frame_generation_callback : nullptr;
     config.frameGenerationCallbackUserContext = enabled ? &g_context_fg : nullptr;
     config.frameGenerationEnabled = enabled;
@@ -200,7 +281,11 @@ void configure_locked(bool enabled, ID3D12Resource* hudless, const SDL_Rect& rec
     {
         g_generation_enabled = enabled;
     }
-    else if (!g_logged_dispatch_error)
+    if (!enabled || result != FFX_API_RETURN_OK)
+    {
+        g_pending_id = 0;
+    }
+    if (result != FFX_API_RETURN_OK && !g_logged_dispatch_error)
     {
         std::printf("FSR 3.1 frame generation configure failed: %u.\n", static_cast<unsigned>(result));
         g_logged_dispatch_error = true;
@@ -325,6 +410,11 @@ void* SDLCALL on_swapchain_create(void* device, void* command_queue, void* facto
     g_device = static_cast<ID3D12Device*>(device);
     g_swapchain_fg = swapchain;
     g_frame_id = 0;
+    g_pending_id = 0;
+    {
+        std::lock_guard<std::mutex> composition_lock(g_composition_mutex);
+        g_composed_id = 0;
+    }
     g_prepared_this_frame = false;
     g_generation_enabled = false;
     update_swapchain_desc_locked(swapchain);
@@ -439,6 +529,10 @@ bool install_hooks()
         return false;
     }
     g_set_hooks(on_swapchain_create, on_swapchain_before_resize, on_swapchain_after_resize, on_swapchain_destroy);
+    if (g_set_before_present)
+    {
+        g_set_before_present(on_before_present);
+    }
     return true;
 #else
     return false;
@@ -449,6 +543,10 @@ void uninstall_hooks()
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_set_before_present)
+    {
+        g_set_before_present(nullptr);
+    }
     if (g_set_hooks)
     {
         g_set_hooks(nullptr, nullptr, nullptr, nullptr);

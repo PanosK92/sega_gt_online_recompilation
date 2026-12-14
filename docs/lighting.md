@@ -278,6 +278,32 @@ rose from 14.7 to 17.1 ms and the 95th percentile render interval rose
 from 19.3 to 27.4 ms. The table includes that pair. Both six-car
 pairs improved.
 
+### Frame generation under GPU load
+
+On D3D12, SDL submits the frame before waiting for the FSR presenter
+to record its copy of the previous real frame. The presentation thread
+can sleep during that wait. FSR still checks its fences. The HUD is
+already in the back buffer, so both real and generated frames use the
+same resource copy as the SDK's default path without a separate UI plane.
+
+Two pairs of 16-car starts used the same settings and seed as above,
+with another workload using the GPU. The order reversed for the second
+pair. These results cover GPU contention separately from the earlier
+light-load comparison.
+
+| Mean per real frame | Before | After |
+| --- | ---: | ---: |
+| Game thread | 13.4 ms | 14.2 ms |
+| Presentation thread | 8.4 ms | 2.1 ms |
+| Total CPU | 21.7 ms | 16.3 ms |
+| Median render interval | 20.9 ms | 22.2 ms |
+| 95th percentile render interval | 25.7 ms | 27.2 ms |
+
+Both pairs used less CPU time. GPU time averaged 17.9 and 19.2 ms
+respectively. The first pair delivered frames more slowly and the second
+slightly faster. The six-car check also completed with frame generation
+active. GPU load and interpolation mode differed between those two runs.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions

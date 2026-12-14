@@ -311,4 +311,25 @@ __declspec(dllexport) bool SDLCALL SDL_SGT_RunD3D12FrameGenPrepare_v1(
 
     d3d_path.write_text(d3d)
 
+# SDL has submitted the back buffer here. Keep the optional hook separate
+# from v1 so older SDL builds can still use frame generation.
+if "SDL_SGT_SetD3D12BeforePresent_v1" not in d3d:
+    anchor = "static SGTSwapchainDestroyHook g_sgt_swapchain_destroy = NULL;"
+    present = "        res = IDXGISwapChain_Present("
+    assert d3d.count(anchor) == 1 and d3d.count(present) == 1, "Unexpected D3D12 present path"
+    d3d = d3d.replace(anchor, anchor + """
+typedef void (SDLCALL *SGTBeforePresentHook)(void *swapchain);
+static SGTBeforePresentHook g_sgt_before_present = NULL;
+
+__declspec(dllexport) void SDLCALL SDL_SGT_SetD3D12BeforePresent_v1(SGTBeforePresentHook hook)
+{
+    g_sgt_before_present = hook;
+}
+""")
+    d3d = d3d.replace(present, """        if (g_sgt_before_present) {
+            g_sgt_before_present(windowData->swapchain);
+        }
+""" + present)
+    d3d_path.write_text(d3d)
+
 print("SDL Vulkan + D3D12 frame generation bridges ready")
