@@ -200,6 +200,7 @@ private:
         bool garage_sort = false;
         bool remember_menus = false;
         bool custom_single_race_opponents = false;
+        bool enable_online_prize_cars = true;
         bool enable_online_upgrade_parts = true;
         bool unrestricted_upgrades = false;
         bool remove_speed_limit = false;
@@ -341,6 +342,7 @@ private:
     std::array<bool, 175> randomizer_starter_buyable{};
     bool randomizer_prices_backed_up = false;
     std::array<uint16_t, 175> randomizer_orig_prices{};
+    bool online_prices_applied = false;
     bool randomizer_prices_patched = false;
     std::string randomizer_prices_applied_seed;
     bool randomizer_prizes_backed_up = false;

@@ -178,7 +178,7 @@ const Presentation presentation[]{
     {"game", "hood_camera", camera_section, L"Hood camera", "Add hood view to camera cycle"},
     {"game", "skip_intro", gameplay_section, L"Skip intro", "Jump straight to the title screen"},
     {"game", "ai_difficulty", gameplay_section, L"AI difficulty", "Auto per event, or 1 (easy) to 5 (hard)"},
-    {"game", "enable_online_prize_cars", gameplay_section, L"Online prize cars", "Unlock 9 Xbox Live prize cars in their retail shops"},
+    {"game", "enable_online_prize_cars", gameplay_section, L"Online prize cars", "Unlock 9 Xbox Live prize cars at their original dealers. Likely placeholder prices are rebalanced to fit the Career economy."},
     {"game", "enable_online_upgrade_parts", gameplay_section, L"Online upgrade parts", "Rebalance 7 Xbox Live parts into Career Races with clearer names and descriptions"},
     {"game", "quick_race_retry", gameplay_section, L"Quick retry", "Retry offline races from results"},
     {"game", "modern_controls", gameplay_section, L"Modern controls", "GT7 gamepad layout (RT gas, LT brake/reverse)"},

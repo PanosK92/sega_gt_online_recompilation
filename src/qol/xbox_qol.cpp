@@ -194,6 +194,7 @@ XboxQol::XboxQol(SDL_Renderer* renderer, bool automated)
     if (renderer)
     {
         settings.custom_single_race_opponents = host::renderer_qol(renderer, "custom_single_race_opponents");
+        settings.enable_online_prize_cars = host::renderer_enable_online_prize_cars(renderer);
         settings.enable_online_upgrade_parts = host::renderer_enable_online_upgrade_parts(renderer);
         settings.unrestricted_upgrades = host::renderer_unrestricted_upgrades(renderer);
         settings.remove_speed_limit = host::renderer_remove_speed_limit(renderer);
@@ -240,6 +241,7 @@ void XboxQol::sample_host(const std::array<uint8_t, 18>& port0_report, bool wind
         settings.garage_sort = host::renderer_qol(renderer, "garage_sorting_favourites");
         settings.remember_menus = host::renderer_qol(renderer, "remember_menu_selections");
         settings.custom_single_race_opponents = host::renderer_qol(renderer, "custom_single_race_opponents");
+        settings.enable_online_prize_cars = host::renderer_enable_online_prize_cars(renderer);
         settings.enable_online_upgrade_parts = host::renderer_enable_online_upgrade_parts(renderer);
         settings.unrestricted_upgrades = host::renderer_unrestricted_upgrades(renderer);
         settings.remove_speed_limit = host::renderer_remove_speed_limit(renderer);
