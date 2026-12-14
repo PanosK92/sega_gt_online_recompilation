@@ -746,6 +746,33 @@ struct HitBox
     bool is_slider = false;
 };
 
+struct Dropdown
+{
+    static constexpr float row_h = 30.f;
+    SDL_FRect rect{};
+    int field_index = -1, first = 0, rows = 0, cursor = -1;
+
+    void open(const HitBox& button, const Field& f, float top, float bottom)
+    {
+        field_index = button.field_index;
+        const auto& b = button.rect;
+        const int count = int(f.choices.size());
+        const float above = b.y - top - 4.f, below = bottom - (b.y + b.h) - 4.f;
+        const bool up = below < count * row_h && above > below;
+        rows = std::clamp(int((up ? above : below) / row_h), 1, count);
+        const float h = rows * row_h;
+        rect = {b.x, up ? b.y - 4.f - h : b.y + b.h + 4.f, b.w, h};
+        const auto it = std::find(f.choices.begin(), f.choices.end(), f.value);
+        cursor = it == f.choices.end() ? 0 : int(it - f.choices.begin());
+        first = std::clamp(cursor - rows / 2, 0, count - rows);
+    }
+
+    int item_at(float x, float y) const
+    {
+        return pt_in(rect, x, y) ? first + std::min(rows - 1, int((y - rect.y) / row_h)) : -1;
+    }
+};
+
 } // namespace
 
 int run(const Config& config)
@@ -791,6 +818,7 @@ int run(const Config& config)
         int hovered_field = -1;
         int dragging_slider = -1;
         SDL_FRect dragging_slider_rect{};
+        Dropdown dropdown;
         bool dirty = false;
         uint64_t dirty_since_ms = 0;
         bool confirm_cleanup = false;
@@ -877,6 +905,22 @@ int run(const Config& config)
             status_color = k_warn;
         };
 
+        auto choose = [&](Field& f, int index)
+        {
+            f.value = f.choices[index];
+            if (config.refresh) config.refresh(fields, &f);
+            mark_dirty();
+        };
+
+        auto dropdown_button = [&](const Field& f, const SDL_FRect& card)
+        {
+            float width = 86.f;
+            for (const auto& choice : f.choices)
+                width = std::max(width, text.measure(utf8(config.segment_label(f, choice)), 12, true) + 36.f);
+            width = std::min(width, card.w * 0.56f);
+            return SDL_FRect{card.x + card.w - width - 14.f, card.y + 10.f, width, 30.f};
+        };
+
         auto update_slider_from_mouse = [&](int idx, const SDL_FRect& bar, float mx)
         {
             auto& f = fields[idx];
@@ -932,6 +976,7 @@ int run(const Config& config)
                 child.poll(activity_lines, msg, exited, code);
                 if (exited)
                 {
+                    dropdown = {};
                     status_text = msg;
                     status_color = code == 0 ? k_good : k_danger;
                     // Reload settings in case calibration changed wheel bindings.
@@ -1014,10 +1059,11 @@ int run(const Config& config)
             {
                 const int fi = visible[vi];
                 const auto& f = fields[fi];
+                const bool segments = f.kind == Kind::choice && !f.dropdown;
                 int span = 1;
-                if (f.wide || (f.kind == Kind::choice && f.choices.size() > 4))
+                if (f.wide || (segments && f.choices.size() > 4))
                     span = cols;
-                else if (f.kind == Kind::choice && f.choices.size() >= 3)
+                else if (segments && f.choices.size() >= 3)
                     span = std::min(2, cols);
                 if (col > 0 && col + span > cols)
                 {
@@ -1027,7 +1073,7 @@ int run(const Config& config)
                 }
                 const float w = col_w * float(span) + gap * float(span - 1);
                 float h = 80.f;
-                if (f.kind == Kind::choice && f.choices.size() > 3)
+                if (segments && f.choices.size() > 3)
                     h = 100.f;
                 const float x = content_x + pad + float(col) * (col_w + gap);
                 card_rects[vi] = {x, y, w, h};
@@ -1036,7 +1082,11 @@ int run(const Config& config)
                 {
                     hits.push_back({{x + w - 64.f, y + 24.f, 48.f, 26.f}, fi, -1, false});
                 }
-                else if (f.kind == Kind::choice)
+                else if (f.kind == Kind::choice && f.dropdown)
+                {
+                    hits.push_back({dropdown_button(f, card_rects[vi]), fi});
+                }
+                else if (segments)
                 {
                     const int n = int(f.choices.size());
                     const bool stacked = n > 3;
@@ -1095,6 +1145,45 @@ int run(const Config& config)
                 if (ev.type == SDL_EVENT_QUIT)
                 {
                     running = false;
+                }
+                else if (dropdown.field_index >= 0)
+                {
+                    // The menu owns input until dismissed, including clicks outside its bounds.
+                    auto& f = fields[dropdown.field_index];
+                    const int count = int(f.choices.size());
+                    if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST || ev.type == SDL_EVENT_WINDOW_RESIZED ||
+                        (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) || !field_enabled(f))
+                    {
+                        dropdown = {};
+                    }
+                    else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+                    {
+                        const int index = dropdown.item_at(ev.button.x, ev.button.y);
+                        if (ev.button.button == SDL_BUTTON_LEFT && index >= 0)
+                            choose(f, index);
+                        dropdown = {};
+                    }
+                    else if (ev.type == SDL_EVENT_MOUSE_MOTION)
+                    {
+                        dropdown.cursor = dropdown.item_at(ev.motion.x, ev.motion.y);
+                    }
+                    else if (ev.type == SDL_EVENT_MOUSE_WHEEL && ev.wheel.y != 0.f)
+                    {
+                        const int step = ev.wheel.y > 0.f ? -1 : 1;
+                        dropdown.first = std::clamp(dropdown.first + step, 0, count - dropdown.rows);
+                        dropdown.cursor = dropdown.item_at(ev.wheel.mouse_x, ev.wheel.mouse_y);
+                    }
+                    else if (ev.type == SDL_EVENT_KEY_DOWN && (ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN))
+                    {
+                        const int step = ev.key.key == SDLK_UP ? -1 : 1;
+                        dropdown.cursor = dropdown.cursor < 0 ? dropdown.first : std::clamp(dropdown.cursor + step, 0, count - 1);
+                        dropdown.first = std::clamp(dropdown.first, dropdown.cursor - dropdown.rows + 1, dropdown.cursor);
+                    }
+                    else if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_RETURN && dropdown.cursor >= 0)
+                    {
+                        choose(f, dropdown.cursor);
+                        dropdown = {};
+                    }
                 }
                 else if (ev.type == SDL_EVENT_MOUSE_WHEEL)
                 {
@@ -1248,11 +1337,14 @@ int run(const Config& config)
                                     if (config.refresh) config.refresh(fields, &f);
                                     mark_dirty();
                                 }
+                                else if (f.kind == Kind::choice && f.dropdown)
+                                {
+                                    hovered_field = hb.field_index;
+                                    dropdown.open(hb, f, header_h, float(win_h) - footer_h);
+                                }
                                 else if (f.kind == Kind::choice && hb.choice_index >= 0)
                                 {
-                                    f.value = f.choices[hb.choice_index];
-                                    if (config.refresh) config.refresh(fields, &f);
-                                    mark_dirty();
+                                    choose(f, hb.choice_index);
                                 }
                                 else if (f.kind == Kind::slider && hb.is_slider)
                                 {
@@ -1405,6 +1497,28 @@ int run(const Config& config)
                 stroke_rect(renderer, rc, hov ? k_accent_blue : k_border);
 
                 const uint8_t alpha = en ? 255 : 105;
+                std::string sum = utf8(config.summary(f));
+                if (sum.empty())
+                    sum = utf8(f.summary);
+                if (f.kind == Kind::choice && f.dropdown)
+                {
+                    const auto button = dropdown_button(f, rc);
+                    const bool open = dropdown.field_index == fi;
+                    text.draw(utf8(f.label), rc.x + 14.f, rc.y + 16.f, 14, en ? k_ink : k_muted, true,
+                              rc.w - button.w - 36.f, alpha);
+                    text.draw(sum, rc.x + 14.f, rc.y + 48.f, 12, en ? k_muted : k_faint, false, rc.w - 28.f, alpha);
+                    fill_rect(renderer, button, open ? k_selected_fill : k_field_fill, alpha);
+                    stroke_rect(renderer, button, open ? k_accent : k_border, alpha);
+                    const uint32_t ink = en ? k_accent : k_muted;
+                    text.draw_centered(utf8(config.segment_label(f, f.value)),
+                                       {button.x, button.y, button.w - 20.f, button.h}, 12, ink, true, alpha);
+                    const float cx = button.x + button.w - 14.f, cy = button.y + button.h * 0.5f;
+                    const float dy = open ? -2.f : 2.f;
+                    set_color(renderer, ink, alpha);
+                    SDL_RenderLine(renderer, cx - 4.f, cy - dy, cx, cy + dy);
+                    SDL_RenderLine(renderer, cx, cy + dy, cx + 4.f, cy - dy);
+                    continue;
+                }
                 float text_max = rc.w - 28.f;
                 if (f.kind == Kind::toggle)
                     text_max = rc.w - 86.f;
@@ -1419,9 +1533,6 @@ int run(const Config& config)
                 }
                 text.draw(utf8(f.label), rc.x + 14.f, rc.y + 12.f, 14, en ? k_ink : k_muted, true, text_max, alpha);
 
-                std::string sum = utf8(config.summary(f));
-                if (sum.empty())
-                    sum = utf8(f.summary);
                 if (f.kind != Kind::text && f.kind != Kind::slider)
                     text.draw(sum, rc.x + 14.f, rc.y + 38.f, 12, en ? k_muted : k_faint, false, text_max, alpha);
 
@@ -1491,6 +1602,33 @@ int run(const Config& config)
                                                 : f.disclosure ? (f.expanded ? "Hide" : "Show") : "Open";
                     text.draw_centered(lbl, bb, 12, k_ink, true, alpha);
                 }
+            }
+            // Draw the list last so the next card cannot paint over it.
+            if (dropdown.field_index >= 0)
+            {
+                const auto& f = fields[dropdown.field_index];
+                const auto& menu = dropdown.rect;
+                fill_rect(renderer, {menu.x + 3.f, menu.y + 4.f, menu.w, menu.h}, 0, 110);
+                fill_rect(renderer, menu, k_surface);
+                for (int i = 0; i < dropdown.rows; ++i)
+                {
+                    const int index = dropdown.first + i;
+                    const auto& choice = f.choices[index];
+                    const bool selected = f.value == choice;
+                    const SDL_FRect row{menu.x, menu.y + i * Dropdown::row_h, menu.w, Dropdown::row_h};
+                    if (index == dropdown.cursor)
+                        fill_rect(renderer, row, k_selected_fill);
+                    if (selected)
+                        fill_rect(renderer, {row.x, row.y + 5.f, 3.f, row.h - 10.f}, k_accent);
+                    text.draw_centered(utf8(config.segment_label(f, choice)), row, 12, selected ? k_accent : k_ink, selected);
+                }
+                if (dropdown.rows < int(f.choices.size()))
+                {
+                    const float scale = menu.h / float(f.choices.size());
+                    fill_rect(renderer, {menu.x + menu.w - 5.f, menu.y + dropdown.first * scale,
+                                         3.f, dropdown.rows * scale}, k_muted);
+                }
+                stroke_rect(renderer, menu, k_accent);
             }
             SDL_SetRenderClipRect(renderer, nullptr);
 

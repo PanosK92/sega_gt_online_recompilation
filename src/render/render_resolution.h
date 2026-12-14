@@ -9,12 +9,15 @@
 
 namespace sgt::host
 {
+inline constexpr unsigned max_resolution_multiplier = 12;
+
 inline unsigned parse_resolution_multiplier(std::string_view value)
 {
     unsigned multiplier = 0;
     const auto parsed = std::from_chars(value.data(), value.data() + value.size(), multiplier);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !multiplier)
-        throw std::runtime_error("resolution_multiplier must be a positive integer");
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+        !multiplier || multiplier > max_resolution_multiplier)
+        throw std::runtime_error("resolution_multiplier must be auto or an integer from 1 to 12");
     return multiplier;
 }
 

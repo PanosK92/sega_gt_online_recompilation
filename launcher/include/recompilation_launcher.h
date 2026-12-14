@@ -51,6 +51,7 @@ struct Field
     float minimum = 0, maximum = 1, step = 0.01f;
     std::vector<std::string> choices;
     std::vector<float> edges;
+    bool dropdown = false; // Show a choice as a single button with a menu.
     bool whole = false;
     unsigned text_limit = 0;
     std::wstring placeholder;

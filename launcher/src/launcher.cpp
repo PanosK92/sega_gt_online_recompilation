@@ -754,12 +754,17 @@ struct Launcher
 
     // Layout
 
-    void measure_segments(Field& f)
+    void measure_choice(Field& f)
     {
         f.edges = {0};
         for (const auto& choice : f.choices)
-            f.edges.push_back(f.edges.back() +
-                              measure(segment_text.Get(), cfg.segment_label(f, choice)) + 26);
+        {
+            const float width = measure(segment_text.Get(), cfg.segment_label(f, choice));
+            if (f.dropdown)
+                f.edges[0] = std::max(f.edges[0], std::max(90.f, width + 38));
+            else
+                f.edges.push_back(f.edges.back() + width + 26);
+        }
     }
 
     bool inline_text(const Field& f) const
@@ -949,8 +954,8 @@ struct Launcher
                     f.shown = true;
                     order.push_back(i);
                     if (f.kind == Kind::choice)
-                        measure_segments(f);
-                    const float base_min = f.kind == Kind::choice ? 180.f : 160.f;
+                        measure_choice(f);
+                    const float base_min = f.dropdown ? 140.f : f.kind == Kind::choice ? 180.f : 160.f;
                     const float min_text = std::max(measure(label.Get(), f.label) + (f.restart || f.next_start ? 20.f : 0.f), base_min);
                     auto room = [&](float width)
                     {
@@ -1757,7 +1762,16 @@ struct Launcher
             draw_toggle(f, control, alpha);
             break;
         case Kind::choice:
-            draw_segments(f, index, control, alpha);
+            if (f.dropdown)
+            {
+                fill_round(control, 8, field_fill, alpha);
+                stroke_round(control, 8, f.hover > .5f ? accent : border, alpha);
+                text(segment_text.Get(), cfg.segment_label(f, f.value),
+                     {control.left + 12, control.top, control.right - 28, control.bottom}, ink, alpha);
+                icon(L"\xE70D", {control.right - 26, control.top, control.right - 6, control.bottom}, 10, accent, alpha);
+            }
+            else
+                draw_segments(f, index, control, alpha);
             break;
         case Kind::slider:
             draw_slider(f, index, control, alpha);
@@ -1970,6 +1984,34 @@ struct Launcher
             changed(f);
     }
 
+    void open_dropdown(Field& f)
+    {
+        // Keep the menu anchored to the control even when the panel is scrolled.
+        scroll_target = scroll;
+        const auto box = control_rect(f);
+        POINT origin{};
+        ClientToScreen(panel, &origin);
+        TPMPARAMS params{sizeof(TPMPARAMS), {origin.x + px(box.left), origin.y + px(box.top - scroll),
+                                            origin.x + px(box.right), origin.y + px(box.bottom - scroll)}};
+        HMENU menu = CreatePopupMenu();
+        if (!menu)
+            return;
+        for (size_t i = 0; i < f.choices.size(); ++i)
+        {
+            auto label_text = cfg.segment_label(f, f.choices[i]);
+            // Win32 interprets single ampersands as menu accelerators.
+            for (size_t p = 0; (p = label_text.find(L'&', p)) != std::wstring::npos; p += 2)
+                label_text.insert(p, 1, L'&');
+            const UINT flags = f.value == f.choices[i] ? MF_CHECKED : MF_UNCHECKED;
+            AppendMenuW(menu, MF_STRING | flags, i + 1, label_text.c_str());
+        }
+        const int selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL,
+                                              params.rcExclude.left, params.rcExclude.bottom, window, &params);
+        DestroyMenu(menu);
+        if (selected > 0 && size_t(selected) <= f.choices.size())
+            set_value(f, f.choices[size_t(selected - 1)]);
+    }
+
     void step_choice(Field& f, int direction, bool wrap)
     {
         const int count = int(f.choices.size());
@@ -2009,7 +2051,9 @@ struct Launcher
             if (!inside(f.rect, x, y))
                 continue;
             const auto c = control_rect(f);
-            if (f.kind == Kind::choice)
+            if (f.kind == Kind::choice && f.dropdown)
+                part = inside(c, x, y) ? 0 : -1;
+            else if (f.kind == Kind::choice)
             {
                 for (size_t s = 0; s < f.choices.size(); ++s)
                     if (inside(
@@ -2161,7 +2205,12 @@ struct Launcher
         else if (f.kind == Kind::toggle)
             set_value(f, f.value == "true" ? "false" : "true");
         else if (f.kind == Kind::choice && part >= 0)
-            set_value(f, f.choices[size_t(part)]);
+        {
+            if (f.dropdown)
+                open_dropdown(f);
+            else
+                set_value(f, f.choices[size_t(part)]);
+        }
         else if (f.kind == Kind::slider && part == 0)
         {
             dragging_slider = hit;
@@ -2241,6 +2290,8 @@ struct Launcher
                 run_action(f);
             else if (f.kind == Kind::toggle)
                 set_value(f, f.value == "true" ? "false" : "true");
+            else if (f.kind == Kind::choice && f.dropdown)
+                open_dropdown(f);
             else if (f.kind == Kind::choice)
                 step_choice(f, 1, true);
             else if (f.kind == Kind::text)

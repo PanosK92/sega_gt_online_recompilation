@@ -2,6 +2,7 @@
 #include "app/launcher_adapter.h"
 #include "app_version.h"
 #include "render/hd_textures.h"
+#include "render/render_resolution.h"
 #include "settings_defaults.h"
 #include "recompilation_launcher.h"
 #include <algorithm>
@@ -339,7 +340,12 @@ void present(Field& f, int index)
     if (f.key == "mirror_resolution_multiplier")
         f.choices = {"1", "2", "4", "8"};
     if (f.key == "resolution_multiplier")
-        f.choices = {"auto", "1", "2", "3", "4", "5", "6", "8", "12"};
+    {
+        f.dropdown = true;
+        f.choices = {"auto"};
+        for (unsigned scale = 1; scale <= max_resolution_multiplier; ++scale)
+            f.choices.push_back(std::to_string(scale));
+    }
     if (f.key == "iso")
         f.kind = Kind::disc;
     else if (f.section == "wheel" && f.rank >= 1000)
@@ -662,9 +668,11 @@ std::wstring summary_of(const Field& f)
     }
     if (f.key == "resolution_multiplier")
     {
-        int n = std::atoi(f.value.c_str());
         if (f.value == "auto") return L"Match display height up to 5\u00D7";
-        return std::to_wstring(640 * n) + L"\u00D7" + std::to_wstring(480 * n) + L" (" + std::to_wstring(n) + L"\u00D7 original)";
+        if (std::find(f.choices.begin(), f.choices.end(), f.value) == f.choices.end())
+            return L"Select Auto or a scale from 1\u00D7 to 12\u00D7";
+        const auto size = render_resolution(parse_resolution_multiplier(f.value));
+        return std::to_wstring(size[0]) + L"\u00D7" + std::to_wstring(size[1]);
     }
     return f.summary;
 }
@@ -1037,6 +1045,17 @@ int verify_launcher()
             throw std::runtime_error("Launcher control has no group");
     if (serialize(view) != serialize(restore()))
         throw std::runtime_error("Launcher presentation changed saved game settings");
+    auto resolution = control_by_key("resolution_multiplier");
+    if (!resolution.dropdown || resolution.choices.size() != 13 || resolution.choices.front() != "auto")
+        throw std::runtime_error("Render resolution must offer Auto and 1x through 12x");
+    for (unsigned n = 1; n <= 12; ++n)
+    {
+        resolution.value = resolution.choices[n];
+        if (resolution.value != std::to_string(n) ||
+            ui.summary(resolution) != std::to_wstring(640 * n) + L"\u00D7" + std::to_wstring(480 * n) ||
+            launch_settings({"graphics.resolution_multiplier=" + resolution.value}).graphics.resolution_multiplier != n)
+            throw std::runtime_error("Render resolution dropdown does not match the renderer");
+    }
     auto& rivals = control_by_key("randomize_career_rivals");
     if (visible_setting(view, rivals, false) || !visible_setting(view, rivals, true))
         throw std::runtime_error("Collapsed rival settings must remain searchable");
@@ -1337,6 +1356,9 @@ int verify_launcher()
                                                {"graphics.race_frame_limit=144hz"},
                                                {"graphics.race_frame_limit=60.5"},
                                                {"graphics.vsync=yes"},
+                                               {"graphics.resolution_multiplier=0"},
+                                               {"graphics.resolution_multiplier=13"},
+                                               {"graphics.resolution_multiplier=2.5"},
                                                {"graphics.mirror_resolution_multiplier=0"},
                                                {"graphics.mirror_resolution_multiplier=3"},
                                                {"graphics.mirror_resolution_multiplier=16"},
