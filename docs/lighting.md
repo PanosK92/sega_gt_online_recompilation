@@ -122,6 +122,34 @@ six runs, so absolute times depend on its workload.
 GPU time uses the median of the last eight half-second telemetry windows
 around the four-second grid sample. CPU and GPU work overlap.
 
+### Busy starting grids
+
+When two consecutive half-second samples exceed the Xbox frame budget on
+the CPU and the GPU has time to spare, the renderer draws each race frame
+directly. This avoids recording a full scene, drawing its depth and then
+replaying it when there is no time for an intermediate picture. Interpolation
+resumes with spare CPU time. The game clock, opponents, Aether GI and frame
+generation settings stay the same. Direct rendering can shade more pixels
+before upscaling, which can raise GPU time.
+
+For the comparison with v1.73, use the settings and seed above with a 240 Hz
+frame limit, VSync off and `--set game.random_starter_car=any`. The numbers
+below average two alternating runs per build on the same PC, using the
+first four seconds after GO in a hidden 960×540 window. CPU time adds the
+game and presentation threads per real frame. Generated frames do not count.
+
+| Speed Ring 2002 | v1.73 | Adaptive rendering |
+| --- | ---: | ---: |
+| 16 cars, CPU time | 23.5 ms | 16.2 ms |
+| 16 cars, median render interval | 21.4 ms | 16.4 ms |
+| 16 cars, 95th percentile render interval | 34.6 ms | 27.6 ms |
+| 6 cars, CPU time | 10.6 ms | 10.7 ms |
+
+The six-car runs showed no consistent gain. For a control run set
+`SGT_FORCE_INTERPOLATION=1`. On Windows, `SGT_SAMPLE_GRID_CPU` can name
+a file for a separate four-second sampling run. Its samples include waits
+and replay work while the Xbox is idle. Use the game log for CPU timings.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions

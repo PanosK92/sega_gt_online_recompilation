@@ -30,6 +30,12 @@ class FrameStats
     Uint64 last_draw_count_ = 0, last_car_draw_count_ = 0;
     bool starting_grid_ = false;
 
+    struct RenderSample
+    {
+        Uint64 interval = 0, cpu = 0, gpu = 0;
+    };
+    RenderSample render_sample_;
+
 public:
     static Uint64 cpu_time()
     {
@@ -67,6 +73,15 @@ public:
     }
 
     bool profile_finished() const { return !race_log_; }
+
+    // Use real presents for scheduling. Frame generation does not buy the
+    // game thread any time to record and replay an extra view.
+    RenderSample take_render_sample()
+    {
+        const auto sample = render_sample_;
+        render_sample_ = {};
+        return sample;
+    }
 
     void presented(Uint64 guest_cpu_ns, Uint64 draw_count = 0, Uint64 car_draw_count = 0)
     {
@@ -127,6 +142,7 @@ public:
         ++frames_;
         if (now - window_start_ < 500000000)
             return;
+        render_sample_ = {(now - window_start_) / frames_, cpu_ns_ / frames_, 0};
         const Uint64 fg_generated = fg_now - fg_start_;
         const Uint64 displayed_frames = frames_ + fg_generated;
         const double window_s = double(now - window_start_) / 1e9;
@@ -137,6 +153,7 @@ public:
         char title[192];
         if (SDL_GetBooleanProperty(gpu_, "sgt.gpu.timing", false) && presents > gpu_frames_)
         {
+            render_sample_.gpu = (elapsed - gpu_start_) / (presents - gpu_frames_);
             const double gpu_ms =
                 double(elapsed - gpu_start_) / double(presents - gpu_frames_) / 1e6;
             std::snprintf(

@@ -423,6 +423,8 @@ struct XboxInterpolationState
 {
     bool enabled = false;
     bool scene_active = false;
+    bool direct_race = false;
+    bool late_race_sample = false;
     bool replaying = false;
     bool snapshot_replaying = false;
     uint64_t snapshot_counter = 0;

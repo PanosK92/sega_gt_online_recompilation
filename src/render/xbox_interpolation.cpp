@@ -364,7 +364,7 @@ void XboxGraphics::update_interpolation_policy(bool from_main_thread, std::ostre
 
 void XboxGraphics::begin_interp_recording()
 {
-    if ((!interp.enabled && !interp.photo_recording_frame) || !interp.scene_active)
+    if (!interp.scene_active || ((!interp.enabled || interp.direct_race) && !interp.photo_recording_frame))
         return;
     if (!interp.current)
     {
@@ -2231,13 +2231,12 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
                 const float nx = attr.nx * d[0] + attr.ny * d[4] + attr.nz * d[8];
                 const float ny = attr.nx * d[1] + attr.ny * d[5] + attr.nz * d[9];
                 const float nz = attr.nx * d[2] + attr.ny * d[6] + attr.nz * d[10];
-                const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
-                if (nl > 1e-6f)
+                // Rigid poses rotate normals. The ray hit shader normalizes them.
+                if (nx * nx + ny * ny + nz * nz > 1e-10f)
                 {
-                    const float inv_nl = 1.0f / nl;
-                    attr.nx = nx * inv_nl;
-                    attr.ny = ny * inv_nl;
-                    attr.nz = nz * inv_nl;
+                    attr.nx = nx;
+                    attr.ny = ny;
+                    attr.nz = nz;
                 }
             }
         }

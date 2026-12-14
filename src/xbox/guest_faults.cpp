@@ -145,13 +145,16 @@ LONG WINAPI write_barrier_veh(EXCEPTION_POINTERS* exception)
 void CpuSampler::start(const Cpu* cpu, const char* output_path)
 {
 #ifdef _WIN32
+    const char* grid_path = SDL_getenv("SGT_SAMPLE_GRID_CPU");
+    const bool grid = grid_path && *grid_path;
+    if (grid) output_path = grid_path;
     if (!output_path || !*output_path) return;
     thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, GetCurrentThreadId());
     if (!thread) return;
     std::string out_file(output_path);
-    worker = std::thread([this, cpu, out_file = std::move(out_file)] {
+    worker = std::thread([this, cpu, grid, out_file = std::move(out_file)] {
         // Skip 4s grid + 10s submission diagnostic window -> sample 10s of clean steady-state race.
-        for (int i = 0; i < 150 && !stop.load(std::memory_order_relaxed); ++i) Sleep(100);
+        for (int i = 0; !grid && i < 150 && !stop.load(std::memory_order_relaxed); ++i) Sleep(100);
         if (stop.load(std::memory_order_relaxed)) return;
         std::vector<std::pair<uint64_t, uint32_t>> samples;
         samples.reserve(16384);
@@ -161,7 +164,7 @@ void CpuSampler::start(const Cpu* cpu, const char* output_path)
         const auto end_period = winmm ? reinterpret_cast<TimePeriodFn>(GetProcAddress(winmm, "timeEndPeriod")) : nullptr;
         if (begin_period) begin_period(1);
         uint32_t total = 0, idle = 0;
-        const auto end_tick = GetTickCount64() + 10000;
+        const auto end_tick = GetTickCount64() + (grid ? 4000 : 10000);
         while (GetTickCount64() < end_tick && !stop.load(std::memory_order_relaxed))
         {
             Sleep(1);
@@ -173,7 +176,8 @@ void CpuSampler::start(const Cpu* cpu, const char* output_path)
             ResumeThread(thread);
             if (!ok) continue;
             ++total;
-            if (eip == XboxThreads::idle_pc) { ++idle; continue; }
+            // A grid sample includes interpolation replay executed during Xbox waits.
+            if (!grid && eip == XboxThreads::idle_pc) { ++idle; continue; }
             samples.emplace_back(ctx.Rip, eip);
         }
         if (end_period) end_period(1);

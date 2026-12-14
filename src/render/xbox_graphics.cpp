@@ -1095,17 +1095,12 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
             release_enhanced_resources();
         }
     }
-    if (profiling_grid && frame_stats.profile_finished())
-    {
-        profiling_grid = false;
-        begin_race_profile();
-    }
     draw_unused_catalog_name = false;
     refresh_sprite_offsets(cpu);
     if (!frame.error.empty()) throw std::runtime_error("Presenting Xbox scanout: " + frame.error);
     presented = frame.presented;
     if (presented) ++presented_frame_count;
-    if (interp.enabled && frame_is_3d && presented)
+    if (interp.enabled && !interp.direct_race && frame_is_3d && presented)
     {
         interp.scene_active = true;
         begin_interp_recording();
@@ -1143,6 +1138,49 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
             local_grid_players = 0;
         }
     }
+    }
+    if (profiling_grid && frame_stats.profile_finished())
+    {
+        profiling_grid = false;
+        begin_race_profile();
+    }
+
+    // When replays fall behind the Xbox clock, one presentation can cost
+    // several full recordings plus the replay. Draw each guest frame directly
+    // until a half-second sample leaves room for an extra view again.
+    static const bool force_interp = SDL_getenv("SGT_FORCE_INTERPOLATION") != nullptr;
+    const auto sample = frame_stats.take_render_sample();
+    if (!interp.enabled || !frame_is_3d || !is_course_scene(cpu.rd32(0x51fc60)))
+    {
+        interp.direct_race = false;
+        interp.late_race_sample = false;
+    }
+    else if (sample.interval && !force_interp && !interp.photo_active && !interp.photo_recording_frame && !interp.photo_rec)
+    {
+        // Require two consecutive late windows so loading the track or
+        // compiling a pipeline cannot switch paths on its own.
+        const auto budget = interp.guest_period_ns;
+        // The direct path can shade more pixels with an upscaler. Keep
+        // recording when the GPU is already using the full frame budget.
+        const bool late = sample.interval > budget * 105 / 100 && sample.cpu > budget && sample.gpu < budget;
+        if (was_interp_recording && !interp.direct_race && late && interp.late_race_sample)
+        {
+            interp.direct_race = true;
+            interp.scene_active = false;
+            // A queued pose may never have reached the display.
+            current_camera.valid = false;
+            invalidate_interpolation();
+            interp.next_present_ns = 0;
+            next_present = 0;
+            if (SDL_getenv("SGT_LOG_TELEMETRY")) log << "Race frame budget exceeded, drawing directly.\n" << std::flush;
+        }
+        else if (interp.direct_race && sample.cpu && sample.cpu < budget * 65 / 100 &&
+                 sample.interval < budget * 105 / 100)
+        {
+            interp.direct_race = false;
+            if (SDL_getenv("SGT_LOG_TELEMETRY")) log << "Race frame budget recovered, resuming interpolation.\n" << std::flush;
+        }
+        interp.late_race_sample = late;
     }
     if (!use_gtao)
     {
