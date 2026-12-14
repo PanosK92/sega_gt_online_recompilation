@@ -68,12 +68,229 @@ uint32_t sega_sin(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, s
     return cpu.pop32();
 }
 
+inline float sega_cos_impl(Cpu& cpu, uint32_t a)
+{
+    a &= 0xffffu;
+    if (a > 0x8000u) a = 0x10000u - a;
+    return sega_sin_impl(cpu, 0x4000u - a);
+}
+
 uint32_t sega_cos(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
 {
-    uint32_t a = cpu.rd32(cpu.r[4] + 4) & 0xffffu;
-    if (a > 0x8000u) a = 0x10000u - a;
-    cpu.fpush(sega_sin_impl(cpu, 0x4000u - a));
+    cpu.fpush(sega_cos_impl(cpu, cpu.rd32(cpu.r[4] + 4)));
     return cpu.pop32();
+}
+
+// D3DDevice_SetLight normalizes the negated light direction at 0x20bdf0.
+// Its reciprocal square root (0x20bd60) rounds to float between refinements.
+static void normalize_light_direction(Cpu& cpu, uint32_t light)
+{
+    const double x = -cpu.rdf32(light + 0x40);
+    const double y = -cpu.rdf32(light + 0x44);
+    const double z = -cpu.rdf32(light + 0x48);
+    const auto mul = [&](double a, double b) { return cpu.fround(a * b); };
+    const float length2 = float(cpu.fround(mul(x, x) + mul(y, y)) + mul(z, z));
+    uint32_t bits;
+    std::memcpy(&bits, &length2, sizeof(bits));
+    const auto seed = int32_t(0xbe800000u - bits) >> 1;
+    float a;
+    std::memcpy(&a, &seed, sizeof(a));
+    const double term = mul(mul(cpu.rdf32(0x4a2bf0), length2), mul(a, a));
+    const double b = std::fabs(float(mul(a, cpu.fround(cpu.rdf32(0x4a2bf4) - term))));
+    const double error = cpu.fround(cpu.rdf32(0x29ac58) - mul(mul(b, b), length2));
+    const double inv = mul(mul(error, b), cpu.rdf32(0x29ac44));
+    cpu.wrf32(light + 0x6c, float(inv * x));
+    cpu.wrf32(light + 0x70, float(inv * y));
+    cpu.wrf32(light + 0x74, float(inv * z));
+}
+
+// 0x206300 submits a light directly when restoring transparent materials.
+uint32_t set_directional_light(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+{
+    const uint32_t slot = cpu.r[0] = cpu.rd32(cpu.r[4] + 4);
+    const uint32_t dev = cpu.rd32(0x214f88);
+    if (cpu.df || slot >= cpu.rd32(dev + 0x7a8)) return 0x206304;
+    const uint32_t light = cpu.rd32(dev + 0x7a4) + slot * 0x90;
+    const uint32_t bank = cpu.rd32(light + 0x8c);
+    const uint32_t src = cpu.rd32(cpu.r[4] + 8);
+    if (cpu.rd32(src) != 3 || (bank != 0xffffffffu && bank >= 8) ||
+        (src < light + 0x68 && light < src + 0x68)) return 0x206304;
+
+    std::memcpy(cpu.host(light), cpu.host(src), 0x68);
+    cpu.wr32(light + 0x68, cpu.rd32(light + 0x68) | 3);
+    normalize_light_direction(cpu, light);
+    cpu.r[0] = 0;
+    cpu.r[1] = bank;
+    cpu.r[2] = light + 0x6c;
+    if (bank != 0xffffffffu)
+    {
+        const uint32_t shift = bank * 2;
+        const uint32_t dirty = 0x10000u << bank;
+        cpu.wr32(0x214ae8, cpu.rd32(0x214ae8) | dirty);
+        cpu.wr32(dev + 0x7cc, (cpu.rd32(dev + 0x7cc) & ~(3u << shift)) | (1u << shift));
+        cpu.r[1] = shift;
+        cpu.r[2] = dirty;
+    }
+    cpu.r[4] -= 8;
+    return finish_state_frame(cpu, 8, 8);
+}
+
+// 0x16fd40 records directional lights for transparent draws. 0x16fda0
+// also runs independently when restoring the saved lights for these draws.
+// Leave allocation, default lights and full tables to the original code.
+static bool apply_scene_light(Cpu& cpu, uint32_t slot, uint32_t enable, uint32_t directional = 0)
+{
+    const uint32_t dev = cpu.rd32(0x214f88);
+    if (slot >= 8 || slot >= cpu.rd32(dev + 0x7a8)) return false;
+    const uint32_t light = cpu.rd32(dev + 0x7a4) + slot * 0x90;
+    const uint32_t flags = cpu.rd32(light + 0x68);
+    if (!directional && !(flags & 1)) return false;
+    const uint32_t bank = cpu.rd32(light + 0x8c);
+    const uint32_t mask = cpu.rd32(dev + 0x7cc);
+    const bool active = bank != 0xffffffffu;
+    uint32_t index = bank;
+    if (!active && enable)
+    {
+        index = 0;
+        while (index < 8 && (mask & (3u << (index * 2)))) ++index;
+    }
+    if ((active || enable) && index >= 8) return false;
+
+    const uint32_t saved = 0x6280e8 + slot * 2;
+    if (directional)
+    {
+        const uint32_t count = cpu.rd32(0x6280e4);
+        if (count >= 300) return false;
+        std::memcpy(cpu.host(0x620704 + count * 0x68), cpu.host(directional), 0x68);
+        cpu.wr16(saved, uint16_t(-count));
+        cpu.wr32(0x6280e4, count + 1);
+        std::memcpy(cpu.host(light), cpu.host(directional), 0x68);
+        normalize_light_direction(cpu, light);
+    }
+    cpu.wr32(light + 0x68, flags | (directional ? 7u : 4u));
+    cpu.r[1] = bank;
+    cpu.r[2] = enable;
+    const bool change = active != (enable != 0);
+    if (change || (directional && active))
+    {
+        const uint32_t shift = index * 2;
+        const uint32_t dirty = 0x10000u << index;
+        const uint32_t clear = ~(3u << shift);
+        const uint32_t type = cpu.rd32(light);
+        const uint32_t mode = type == 3 ? 1 : type + 1;
+        cpu.wr32(0x214ae8, cpu.rd32(0x214ae8) | dirty);
+        cpu.wr32(dev + 0x7cc, (mask & clear) | (enable ? mode << shift : 0));
+        if (change)
+        {
+            cpu.wr32(light + 0x8c, enable ? index : 0xffffffffu);
+            cpu.wr32(dev + 0x7ac + index * 4, enable ? light : 0);
+            cpu.r[1] = shift;
+            cpu.r[2] = enable ? dirty : clear;
+        }
+    }
+
+    // The sign of the deferred light index tracks whether the slot is on.
+    const uint32_t id = cpu.rd16(saved);
+    const bool negate = enable ? int16_t(id) < 0 : int16_t(id) > 0;
+    if (negate)
+    {
+        x86_compare_flags<4>(cpu, 0, id);
+        cpu.wr16(saved, uint16_t(-id));
+    }
+    else x86_compare_flags<2>(cpu, id, 0);
+    cpu.r[0] = ((negate ? -id : id) & ~255u) | 1;
+    return true;
+}
+
+// 0x16fda0 also handles slot changes without a fresh scene light.
+uint32_t sega_enable_scene_light(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+{
+    if (apply_scene_light(cpu, cpu.rd32(cpu.r[4] + 4), cpu.rd8(cpu.r[4] + 8)))
+        return cpu.pop32();
+    cpu.push32(cpu.r[3]);
+    return 0x16fda1;
+}
+
+// 0x9df50 builds a D3DLIGHT8 for each object light. Keep the title's angle
+// tables, signed colour channels and order of single-precision operations.
+uint32_t sega_prepare_scene_light(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+{
+    const uint32_t sp = cpu.r[4];
+    const uint32_t scene = cpu.r[1];
+    const uint32_t bank = scene + cpu.rd32(scene + 0x578) * 4 * 0x50;
+    const uint32_t source = bank + cpu.rd32(sp + 4) * 0x50;
+    const uint32_t slot = cpu.rd8(source + 0x4c);
+    const uint32_t type = cpu.rd32(source);
+    if (cpu.df || slot >= 4 || (type != 0 && type != 3))
+    {
+        cpu.r[4] -= 8;
+        return 0x9df53; // Original point/spot setup, after sub esp,8.
+    }
+
+    const uint32_t rgb = cpu.rd32(sp + 8);
+    const float scale = cpu.rdf32(0x2a3b78);
+    const float r = cpu.rdf32(rgb), g = cpu.rdf32(rgb + 4);
+    const float peak = g > r ? g : r;
+    const float red = r * scale, green = g * scale, blue = cpu.rdf32(rgb + 8) * scale;
+    const float specular = (peak - cpu.rdf32(0x29b0fc)) * cpu.rdf32(0x29b200) * scale;
+    const uint32_t light = 0x628948 + slot * 0x68;
+    std::memset(cpu.host(light), 0, 0x68);
+    cpu.wr32(light, type);
+    if (type == 3)
+    {
+        // 0x9db00 writes by hardware slot, then 0x9dfd4 reads by source index.
+        const uint32_t target = bank + slot * 0x50;
+        const uint32_t pitch = cpu.rd16(source + 0x30), yaw = cpu.rd16(source + 0x34);
+        cpu.wr32(target + 0x30, pitch);
+        cpu.wr32(target + 0x34, yaw);
+        const float c = sega_cos_impl(cpu, pitch);
+        cpu.wrf32(target + 0x10, -(sega_sin_impl(cpu, yaw) * c));
+        cpu.wrf32(target + 0x14, sega_sin_impl(cpu, pitch));
+        cpu.wrf32(target + 0x18, -(sega_cos_impl(cpu, yaw) * c));
+        std::memcpy(cpu.host(light + 0x40), cpu.host(source + 0x10), 12);
+    }
+
+    const auto channel = [&](uint32_t offset) { return static_cast<int16_t>(cpu.rd16(source + offset)); };
+    const float alpha = cpu.rdf32(0x29ac34);
+    const auto colour = [&](uint32_t dest, uint32_t offset, float x, float y, float z)
+    {
+        cpu.wrf32(light + dest, channel(offset) * x);
+        cpu.wrf32(light + dest + 4, channel(offset + 2) * y);
+        cpu.wrf32(light + dest + 8, channel(offset + 4) * z);
+        cpu.wrf32(light + dest + 12, alpha);
+    };
+    colour(0x24, 0x1c, red, green, blue);
+    colour(0x04, 0x22, red, green, blue);
+    colour(0x14, 0x28, specular, specular, specular);
+
+    cpu.wrf32(sp + 4, peak);
+    cpu.wrf32(sp + 8, green);
+    cpu.xmm[0] = _mm_set_ss(cpu.rdf32(light + 0x1c));
+    cpu.xmm[1] = _mm_set_ss(cpu.rdf32(light + 0x14));
+    cpu.xmm[2] = _mm_set_ss(cpu.rdf32(light + 0x28));
+    cpu.xmm[3] = _mm_set_ss(blue);
+    const bool enabled = type && cpu.rd8(source + 0x4d);
+    if (apply_scene_light(cpu, slot, enabled, type ? light : 0))
+    {
+        cpu.r[4] = sp - 8;
+        return finish_state_frame(cpu, 8, 8);
+    }
+
+    // Resume after the last colour setter for uncommon device states.
+    cpu.wr32(sp - 32, slot);
+    std::memcpy(cpu.host(sp - 28), cpu.host(light + 0x14), 12);
+    cpu.wr32(sp - 16, cpu.r[7]);
+    cpu.wr32(sp - 12, cpu.r[6]);
+    cpu.wrf32(sp - 8, red);
+    cpu.wrf32(sp - 4, blue);
+    cpu.r[4] = sp - 32;
+    cpu.r[7] = scene;
+    cpu.r[6] = source;
+    cpu.r[0] = ((slot * 0x68) & ~255u) | 1;
+    cpu.r[1] = slot;
+    cpu.r[2] = channel(0x2a);
+    x86_compare_flags<4>(cpu, slot * 0x68, 0);
+    return 0x9e209;
 }
 
 uint32_t sega_atan(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
@@ -331,9 +548,8 @@ uint32_t sega_pop_load_matrix(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, X
     return cpu.pop32();
 }
 
-uint32_t sega_push_matrix(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+static void push_matrix(Cpu& cpu, uint32_t src)
 {
-    const uint32_t src = cpu.rd32(cpu.r[4] + 4);
     const uint32_t top = cpu.rd32(0xa54ea8);
     std::memcpy(cpu.host(top), cpu.host(0x4aa7a0), 64);
     if (src) std::memcpy(cpu.host(0x4aa7a0), cpu.host(src), 64);
@@ -349,6 +565,43 @@ uint32_t sega_push_matrix(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxA
     {
         cpu.r[0] = 0;
     }
+}
+
+uint32_t sega_push_matrix(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+{
+    push_matrix(cpu, cpu.rd32(cpu.r[4] + 4));
+    return cpu.pop32();
+}
+
+// 0x14020 pushes the current matrix with a null replacement before falling
+// through to the same reset as 0x13bc0, including on stack overflow.
+uint32_t sega_reset_matrix(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+{
+    const bool push = cpu.eip == 0x14020;
+    if (push) push_matrix(cpu, 0);
+    std::memcpy(cpu.host(0x4aa7a0), cpu.host(0x2e33b0), 64);
+    cpu.xmm[0] = _mm_loadu_ps(reinterpret_cast<const float*>(cpu.host(0x2e33e0)));
+    cpu.r[1] = cpu.r[2] = 0x4aa7a0;
+    if (!push) return cpu.pop32();
+    cpu.r[4] -= 4;
+    return finish_state_frame(cpu, 4, 0);
+}
+
+// Wheel contacts and glare both use the first matching 11-byte prefix.
+// The table has twelve one-based entries and a zero result for no match.
+uint32_t sega_find_prefix(Cpu& cpu, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&)
+{
+    const auto* name = reinterpret_cast<const char*>(cpu.host(cpu.rd32(cpu.r[4] + 4)));
+    cpu.r[0] = 0;
+    for (uint32_t i = 1; i < 13; ++i)
+    {
+        const auto* prefix = reinterpret_cast<const char*>(cpu.host(cpu.rd32(0x4483e8 + i * 4)));
+        if (std::strncmp(name, prefix, 11) != 0) continue;
+        cpu.r[0] = i;
+        break;
+    }
+    // Both TEST EAX,EAX on a match and the terminal CMP set ZF.
+    x86_compare_flags<4>(cpu, 0, 0);
     return cpu.pop32();
 }
 

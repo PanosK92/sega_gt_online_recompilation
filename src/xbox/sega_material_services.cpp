@@ -1294,20 +1294,29 @@ uint32_t sega_draw_material_list(Cpu& cpu, XboxFiles& files, XboxGraphics* graph
         return 0;
     };
 
-    // Establish the exact stack frame of 0x172b50 so any rare bailout to guest x86
-    // (0x171eec, 0x172220, ring wrap, etc.) resumes cleanly inside 0x172b50.
-    cpu.r[4] -= 8;
-    cpu.push32(cpu.r[3]);
-    cpu.push32(cpu.r[5]);
-    cpu.push32(cpu.r[6]);
-    cpu.push32(cpu.r[7]);
+    // A projected material can return through translated code. Both draw
+    // continuations still have the argument on the stack. Resume the list
+    // with its original mask and BL cache flag, without resetting the mesh.
+    const bool resume = cpu.eip == 0x172d0c || cpu.eip == 0x172d30;
+    if (resume)
+    {
+        cpu.r[4] += 4;
+    }
+    else
+    {
+        cpu.r[4] -= 8;
+        cpu.push32(cpu.r[3]);
+        cpu.push32(cpu.r[5]);
+        cpu.push32(cpu.r[6]);
+        cpu.push32(cpu.r[7]);
+        cpu.wr32(0x628ce8, cpu.rd32(0x628ce4));
+        cpu.wr32(0x5f5f40, 0);
+    }
     const uint32_t frame_esp = cpu.r[4];
     const uint32_t mesh_ptr = cpu.rd32(frame_esp + 0x1c);
-    cpu.wr32(0x628ce8, cpu.rd32(0x628ce4));
-    cpu.wr32(0x5f5f40, 0);
-    bool first_material = (cpu.rd32(0x498b28) == 0xffffffffu);
+    bool first_material = resume ? (cpu.r[3] & 0xffu) != 0 : cpu.rd32(0x498b28) == 0xffffffffu;
     uint32_t saved_mask = cpu.rd32(frame_esp + 0x10);
-    if (cpu.rd8(0x5eafa0) != 0)
+    if (!resume && cpu.rd8(0x5eafa0) != 0)
     {
         saved_mask = cpu.rd32(0x214dfc);
         cpu.wr32(frame_esp + 0x10, saved_mask);
@@ -1331,8 +1340,8 @@ uint32_t sega_draw_material_list(Cpu& cpu, XboxFiles& files, XboxGraphics* graph
         }
     }
     const int32_t count = int32_t(cpu.rd32(mesh_ptr + 0x24));
-    cpu.wr32(frame_esp + 0x14, 0);
-    for (int32_t i = 0; i < count; ++i)
+    const int32_t first = resume ? int32_t(cpu.rd32(frame_esp + 0x14) + 1u) : 0;
+    for (int32_t i = first; i < count; ++i)
     {
         cpu.wr32(frame_esp + 0x14, uint32_t(i));
         const uint32_t mat_offset = uint32_t(i) * 0xe8u;
@@ -1407,7 +1416,11 @@ uint32_t sega_draw_material_list(Cpu& cpu, XboxFiles& files, XboxGraphics* graph
         if (next != 0x172d0c) return next;
         cpu.r[4] += 4; // pop material arg
     }
-    cpu.wr32(0x498b2c, cpu.rd32(0x498b28));
+    cpu.wr32(frame_esp + 0x14, uint32_t((std::max)(first, count)));
+    cpu.r[0] = cpu.rd32(0x498b28);
+    if (count > 0) cpu.r[1] = uint32_t(count);
+    cpu.r[2] = saved_mask;
+    cpu.wr32(0x498b2c, cpu.r[0]);
     cpu.wr32(0x498b28, 0xffffffffu);
     if (cpu.rd8(0x5eafa0) != 0)
     {
@@ -1427,8 +1440,7 @@ uint32_t sega_draw_material_list(Cpu& cpu, XboxFiles& files, XboxGraphics* graph
     cpu.r[5] = cpu.pop32();
     cpu.r[0] = (cpu.r[0] & ~0xffu) | 1u;
     cpu.r[3] = cpu.pop32();
-    cpu.r[4] += 8;
-    return cpu.pop32();
+    return finish_state_frame(cpu, 8, 0);
 }
 
 

@@ -8,6 +8,7 @@ uint32_t finish_state_frame(Cpu& cpu, uint32_t locals, uint32_t arguments);
 
 // D3D8 lighting, specular, texture-state & device-state flush services.
 uint32_t write_light_colors(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
+uint32_t set_directional_light(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t specular_coefficients(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t write_specular_parameters(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t emit_material_colors(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
@@ -62,6 +63,8 @@ uint32_t sega_draw_material_list(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, Xb
 
 // Sega GT math, matrix stack, raycast, sort, frustum & D3DX fast-path services.
 uint32_t sega_sin(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
+uint32_t sega_prepare_scene_light(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
+uint32_t sega_enable_scene_light(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_cos(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_atan(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_atan2(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
@@ -80,6 +83,8 @@ uint32_t sega_load_matrix(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio
 uint32_t sega_pop_matrix(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_pop_load_matrix(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_push_matrix(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
+uint32_t sega_reset_matrix(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
+uint32_t sega_find_prefix(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_course_raycast(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_radix_sort(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
 uint32_t sega_transform_course_sphere(Cpu&, XboxFiles&, XboxGraphics*, XboxInput*, XboxAudio&, std::ostream&);
