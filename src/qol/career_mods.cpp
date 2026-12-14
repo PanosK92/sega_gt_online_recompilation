@@ -14,12 +14,22 @@ namespace
 {
 // The purchase dialog (0x4c510) and dealer sale (0x4bdde) both read this
 // $10-unit field. Always start from the disc values, even after a live edit.
-std::array<uint16_t, 175> career_base_prices(std::array<uint16_t, 175> prices, bool online)
+std::array<uint16_t, 175> career_base_prices(std::array<uint16_t, 175> prices, bool online, bool unreleased)
 {
     if (online)
     {
         prices[147] = 49'000 / 10; // Ford Mustang GT Concept
         prices[153] = 95'000 / 10; // Jaguar XKR
+    }
+    if (unreleased)
+    {
+        prices[91] = 24'000 / 10;   // Opel Astra Coupe Turbo
+        prices[100] = 600'000 / 10; // A.K.I.O.
+        prices[131] = 120'000 / 10; // Alfa Romeo Brera Concept
+        prices[139] = 48'000 / 10;  // BMW M3 E36
+        prices[140] = 62'000 / 10;  // BMW M3 E46
+        prices[172] = 15'000 / 10;  // Toyota Celica Liftback
+        prices[173] = 32'000 / 10;  // Vemac RD180
     }
     return prices;
 }
@@ -133,7 +143,7 @@ bool XboxQol::ensure_randomizer_orig_prices(Cpu& c)
 
 void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
 {
-    bool online;
+    bool online, unreleased;
     bool want_prices = false;
     std::string want_prizes;
     std::string want_events;
@@ -142,6 +152,7 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
     {
         std::lock_guard guard(lock);
         online = settings.enable_online_prize_cars;
+        unreleased = settings.enable_unused_cars;
         want_prices = settings.randomize_car_prices;
         want_prizes = settings.randomize_prize_cars;
         want_events = settings.randomize_official_events;
@@ -151,6 +162,7 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
 
     const bool want_winding_open = (want_rivals != "off");
     const bool prices_dirty = online != online_prices_applied ||
+                              unreleased != unreleased_prices_applied ||
                               (want_prices != randomizer_prices_patched) ||
                               (want_prices && want_seed != randomizer_prices_applied_seed);
     const bool prizes_dirty = (want_prizes != randomizer_prizes_applied_mode) ||
@@ -198,7 +210,7 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
         const uint32_t spec_base = c.rd32(0x42ede0u);
         if (spec_base != 0u && ensure_randomizer_orig_prices(c))
         {
-            auto prices = career_base_prices(randomizer_orig_prices, online);
+            auto prices = career_base_prices(randomizer_orig_prices, online, unreleased);
             if (want_prices)
             {
                 // Vary each active base price by -35% to +40%, rounded to $100.
@@ -271,6 +283,7 @@ void XboxQol::sync_career_randomizer(Cpu& c, std::ostream& log)
             for (unsigned m = 0; m < prices.size(); ++m)
                 c.wr16(spec_base + m * 0x18u + 0x14u, prices[m]);
             online_prices_applied = online;
+            unreleased_prices_applied = unreleased;
             randomizer_prices_patched = want_prices;
             randomizer_prices_applied_seed = want_seed;
         }
@@ -786,7 +799,8 @@ void XboxQol::on_new_career_initialized(Cpu& c, const std::function<void(uint16_
 
     ensure_randomizer_catalog(c);
     ensure_randomizer_orig_prices(c);
-    const auto base_prices = career_base_prices(randomizer_orig_prices, online);
+    // The starter pool is limited to retail models, so cut cars never enter it.
+    const auto base_prices = career_base_prices(randomizer_orig_prices, online, false);
 
     std::vector<uint16_t> pool;
     pool.reserve(randomizer_retail_models.size());

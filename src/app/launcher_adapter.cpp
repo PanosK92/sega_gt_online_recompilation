@@ -188,7 +188,7 @@ const Presentation presentation[]{
     {"game", "career_grid_size", mods_section, L"Career grid size", "Expand Career circuit races to 8-16 cars (excludes Drag, Circuit Battle, Winding Road)"},
     {"game", "career_prize_multiplier", mods_section, L"Career prize multiplier", "Multiply Career Official and Event race cash prizes (1x-3x)"},
     {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose opponent cars and cosmetics in Single Race"},
-    {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cars under Opel and X. Adds both Opels, three BMWs and the Impreza WR to randomized Career rivals."},
+    {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cars under Opel and X. Likely placeholder prices are rebalanced to fit the Career economy. Six cars also join shuffled grids."},
     {"game", "unrestricted_upgrades", mods_section, L"Unrestricted upgrades", "Remove per-car Parts Shop locks (Weight Reduction, Bolt-on Turbo, Bugatti Veyron)"},
     {"game", "remove_speed_limit", mods_section, L"Remove speed limit", "Remove the original 268 MPH (432 km/h) hard-coded top speed cap"},
     {"game", "disable_parts_degradation", mods_section, L"No parts & tire wear", "Disable parts/tire wear and in-race failures to keep peak 100% performance"},

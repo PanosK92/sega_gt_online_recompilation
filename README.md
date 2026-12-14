@@ -122,7 +122,9 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 **Online prize cars** unlocks nine Xbox Live rewards at their original dealers. Two prices change to fit Career progression. The Mustang GT Concept costs $49,000 and the Jaguar XKR costs $95,000. The other seven keep their disc prices.
 
-Dealer resale and **Randomize car prices** use the active base prices. Turning the restoration off restores disc pricing before any seeded variation.
+**Unreleased cars** adjusts seven of the eleven cut cars. The Astra Coupe Turbo costs $24,000, the M3 E36 $48,000, the M3 E46 $62,000, the Celica Liftback $15,000, the RD180 $32,000, the Brera Concept $120,000 and the A.K.I.O. $600,000.
+
+Dealer resale and **Randomize car prices** use the active base prices. Turning either option off restores that group's disc prices before any seeded variation.
 
 ### Unreleased cars in Career
 

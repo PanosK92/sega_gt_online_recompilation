@@ -343,6 +343,7 @@ private:
     bool randomizer_prices_backed_up = false;
     std::array<uint16_t, 175> randomizer_orig_prices{};
     bool online_prices_applied = false;
+    bool unreleased_prices_applied = false;
     bool randomizer_prices_patched = false;
     std::string randomizer_prices_applied_seed;
     bool randomizer_prizes_backed_up = false;
