@@ -561,6 +561,10 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, true);
+    // The compute shaders use SPIR-V 1.3. SDL defaults to Vulkan 1.0.
+    SDL_GPUVulkanOptions vulkan_options{};
+    vulkan_options.vulkan_api_version = (1u << 22) | (1u << 12); // VK_MAKE_VERSION(1, 1, 0)
+    SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vulkan_options);
     SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER,
                           hdr ? SDL_COLORSPACE_SRGB_LINEAR : SDL_COLORSPACE_SRGB);
 

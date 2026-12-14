@@ -164,6 +164,20 @@ turn a rough dielectric into metal. Parked cars use the captured room
 brightness without a lamp boost. The paint flake highlights should stay
 broader than the clearcoat highlights.
 
+## Vulkan startup check
+
+For issue #43, enable the Khronos validation layer and set `SGT_GPU_DEBUG=1`.
+Start with graphics upgrades on, HDR and upscaling off, and let the title
+screen enter the first demo race. Check both 2× and 5× for pipeline errors.
+
+The velocity and ambient occlusion variants of the reflection shader use
+six samplers, or seven with a mask. The normal map, ORM map and environment
+cube occupy slots even without the HD pack. Warmup and drawing must agree
+on the count because SDL places three storage buffers immediately after
+the samplers. Shadow pipelines also require a zero depth bias clamp on
+the Vulkan device, which enables only the separate depth clamp feature.
+Request Vulkan 1.1 to match the SPIR-V 1.3 compute shaders built by CMake.
+
 ## Race lighting checks
 
 For issue #41, compare consecutive original and interpolated replay frames

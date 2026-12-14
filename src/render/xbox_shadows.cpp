@@ -32,9 +32,18 @@ SDL_GPUGraphicsPipeline* XboxGraphics::shadow_depth_pipeline(uint32_t stride, ui
         shadow_depth_last_pipeline = it->second;
         return it->second;
     }
+    auto* pipeline = create_shadow_depth_pipeline(device, stride, uv_offset, strip, alpha_tested);
+    shadow_depth_pipelines.emplace(key, pipeline);
+    shadow_depth_last_key = key;
+    shadow_depth_last_pipeline = pipeline;
+    return pipeline;
+}
+
+SDL_GPUGraphicsPipeline* XboxGraphics::create_shadow_depth_pipeline(SDL_GPUDevice* gpu, uint32_t stride, uint32_t uv_offset, bool strip, bool alpha_tested)
+{
     const char* name = alpha_tested ? "xbox_shadow_depth_alpha" : "xbox_shadow_depth";
-    auto vs = load_shader(device, name, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    auto fs = load_shader(device, name, SDL_GPU_SHADERSTAGE_FRAGMENT, alpha_tested ? 1u : 0u, alpha_tested ? 1u : 0u);
+    auto vs = load_shader(gpu, name, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    auto fs = load_shader(gpu, name, SDL_GPU_SHADERSTAGE_FRAGMENT, alpha_tested ? 1u : 0u, alpha_tested ? 1u : 0u);
     SDL_GPUVertexBufferDescription stream{0, stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
     SDL_GPUVertexAttribute attributes[2]{
         {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0},
@@ -50,7 +59,9 @@ SDL_GPUGraphicsPipeline* XboxGraphics::shadow_depth_pipeline(uint32_t stride, ui
     p.rasterizer_state.enable_depth_bias = true;
     p.rasterizer_state.depth_bias_constant_factor = 1.5f;
     p.rasterizer_state.depth_bias_slope_factor = 2.0f;
-    p.rasterizer_state.depth_bias_clamp = 0.0015f;
+    // SDL's Vulkan device enables depthClamp, but not the separate depthBiasClamp feature.
+    if (SDL_strcmp(SDL_GetGPUDeviceDriver(gpu), "direct3d12") == 0)
+        p.rasterizer_state.depth_bias_clamp = 0.0015f;
     p.rasterizer_state.enable_depth_clip = false;
     p.depth_stencil_state.enable_depth_test = true;
     p.depth_stencil_state.enable_depth_write = true;
@@ -58,7 +69,7 @@ SDL_GPUGraphicsPipeline* XboxGraphics::shadow_depth_pipeline(uint32_t stride, ui
     p.target_info.num_color_targets = 0;
     p.target_info.has_depth_stencil_target = true;
     p.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    auto* pipeline = SDL_CreateGPUGraphicsPipeline(device, &p);
+    auto* pipeline = SDL_CreateGPUGraphicsPipeline(gpu, &p);
     if (!pipeline)
     {
         throw std::runtime_error(std::string(SDL_GetError()) +
@@ -67,9 +78,6 @@ SDL_GPUGraphicsPipeline* XboxGraphics::shadow_depth_pipeline(uint32_t stride, ui
             " strip=" + std::to_string(int(strip)) +
             " alpha=" + std::to_string(int(alpha_tested)) + "]");
     }
-    shadow_depth_pipelines.emplace(key, pipeline);
-    shadow_depth_last_key = key;
-    shadow_depth_last_pipeline = pipeline;
     return pipeline;
 }
 

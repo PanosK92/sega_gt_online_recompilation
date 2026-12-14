@@ -1069,10 +1069,10 @@ void XboxGraphics::start_pipeline_warmup()
     // starting with xbox_unpacked_table + xbox_track_texture_table which is hit during boot).
     add_draw_driver_warm(DrawWarmLayout::unpacked_table, "xbox_unpacked_table", "xbox_track_texture_table", 16, 0, 3, 1, false);
     add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_track_texture_table_ao", 16, 0, 3, 4, true);
-    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_reflections_table_vel", 3, 0, 3, 2, false);
-    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_masked_reflections_table_vel", 4, 0, 3, 2, false);
-    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_reflections_table_ao", 3, 0, 3, 4, true);
-    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_masked_reflections_table_ao", 4, 0, 3, 4, true);
+    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_reflections_table_vel", reflection_table_samplers, 0, 3, 2, false);
+    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_masked_reflections_table_vel", masked_reflection_table_samplers, 0, 3, 2, false);
+    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_reflections_table_ao", reflection_table_samplers, 0, 3, 4, true);
+    add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_masked_reflections_table_ao", masked_reflection_table_samplers, 0, 3, 4, true);
     add_draw_driver_warm(DrawWarmLayout::static_table, "xbox_static_table", "xbox_track_texture_table_vel", 16, 0, 3, 2, false);
     add_draw_driver_warm(DrawWarmLayout::normal, "xbox_normal", "xbox_single_reflection", 2, 1, 0, 1, false);
     add_draw_driver_warm(DrawWarmLayout::normal, "xbox_normal", "xbox_triple_cube", 3, 1, 0, 1, false);
@@ -1123,34 +1123,7 @@ void XboxGraphics::start_pipeline_warmup()
                 if (warmup_cancel.load(std::memory_order_acquire)) return;
                 try
                 {
-                    const char* name = alpha_tested ? "xbox_shadow_depth_alpha" : "xbox_shadow_depth";
-                    auto vs = load_shader(gpu, name, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-                    auto fs = load_shader(gpu, name, SDL_GPU_SHADERSTAGE_FRAGMENT, alpha_tested ? 1u : 0u, alpha_tested ? 1u : 0u);
-                    SDL_GPUVertexBufferDescription stream{0, uint32_t(sizeof(StaticVertex)), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
-                    SDL_GPUVertexAttribute attributes[2]{
-                        {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0},
-                        {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(StaticVertex, uv)}};
-                    SDL_GPUGraphicsPipelineCreateInfo p{};
-                    p.vertex_shader = vs.get();
-                    p.fragment_shader = fs.get();
-                    p.vertex_input_state = {&stream, 1, attributes, alpha_tested ? 2u : 1u};
-                    p.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-                    p.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-                    p.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-                    p.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-                    p.rasterizer_state.enable_depth_bias = true;
-                    p.rasterizer_state.depth_bias_constant_factor = 1.5f;
-                    p.rasterizer_state.depth_bias_slope_factor = 2.0f;
-                    p.rasterizer_state.depth_bias_clamp = 0.0015f;
-                    p.rasterizer_state.enable_depth_clip = false;
-                    p.depth_stencil_state.enable_depth_test = true;
-                    p.depth_stencil_state.enable_depth_write = true;
-                    p.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-                    p.target_info.num_color_targets = 0;
-                    p.target_info.has_depth_stencil_target = true;
-                    p.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-                    auto* pipeline = SDL_CreateGPUGraphicsPipeline(gpu, &p);
-                    if (!pipeline) return;
+                    auto* pipeline = create_shadow_depth_pipeline(gpu, sizeof(StaticVertex), offsetof(StaticVertex, uv), false, alpha_tested);
                     std::lock_guard<std::mutex> lock(warmup_mutex);
                     if (warmup_cancel.load(std::memory_order_acquire))
                         SDL_ReleaseGPUGraphicsPipeline(gpu, pipeline);

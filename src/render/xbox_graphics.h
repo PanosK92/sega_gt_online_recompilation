@@ -118,6 +118,11 @@ class XboxGraphics
     DrawTableEntry staged_draw_entry{};
     static constexpr unsigned draw_table_capacity = 32768;
     static constexpr unsigned draw_lights_capacity = 65536;
+    // xbox_lighting.hlsli places the normal map, ORM map and environment cube
+    // before the storage buffers, even when using fallback textures.
+    static constexpr unsigned reflection_extra_samplers = 3;
+    static constexpr unsigned reflection_table_samplers = 3 + reflection_extra_samplers;
+    static constexpr unsigned masked_reflection_table_samplers = reflection_table_samplers + 1;
     SDL_GPUBuffer* draw_table_buffer = nullptr;
     SDL_GPUTransferBuffer* draw_table_upload = nullptr;
     SDL_GPUBuffer* draw_lights_buffer = nullptr;
@@ -1259,6 +1264,7 @@ class XboxGraphics
     void build_course_shadow_cache(Cpu& cpu);
     void release_course_shadow_cache();
     bool use_modern_headlights() const { return use_mirror && use_projector; }
+    static SDL_GPUGraphicsPipeline* create_shadow_depth_pipeline(SDL_GPUDevice* gpu, uint32_t stride, uint32_t uv_offset, bool strip, bool alpha_tested);
     SDL_GPUGraphicsPipeline* shadow_depth_pipeline(uint32_t stride, uint32_t uv_offset, bool strip, bool alpha_tested);
     void sample_race_headlights(Cpu& cpu);
     void render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& depth_info, bool parked, bool csm_only = false);

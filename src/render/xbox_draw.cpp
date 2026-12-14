@@ -633,7 +633,9 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         else if (!table && !refl_table && !wheel_mask && !baseline && spec_write) resolved_fragment += "_ao";
         if (depth_only) resolved_fragment = "xbox_shadow_depth";
         else if (table_opaque_ez) resolved_fragment += "_opaque";
-        const unsigned fs_samplers = table ? 16 : refl_table ? (material.masked_texture ? 7 : 6) : wheel_mask ? 0 : material.sampler_count;
+        const unsigned fs_samplers = table ? 16 :
+            refl_table ? (material.masked_texture ? masked_reflection_table_samplers : reflection_table_samplers) :
+            wheel_mask ? 0 : material.sampler_count;
         const unsigned fs_uniforms = draw_table_vs ? 0 : (relight ? 2 : 1);
         const unsigned fs_storage = (table || refl_table) ? 3 : 0;
         auto fs = load_shader(device, resolved_fragment.c_str(), SDL_GPU_SHADERSTAGE_FRAGMENT, fs_samplers, fs_uniforms, fs_storage);
@@ -3317,7 +3319,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         ensure_draw_table_buffers();
         ensure_stage_ibl_resources();
     }
-    SDL_GPUTextureSamplerBinding refl_bindings[7]{};
+    SDL_GPUTextureSamplerBinding refl_bindings[masked_reflection_table_samplers]{};
     unsigned refl_base_sampler_count = material.sampler_count;
     unsigned refl_sampler_count = material.sampler_count;
     const bool refl_has_2d_albedo = reflection_table && (cube_refl_variant == 0u || cube_refl_variant == 3u);
@@ -3364,7 +3366,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             ? SDL_GPUTextureSamplerBinding{hd_pbr.orm, bindings[0].sampler}
             : dummy_2d;
         refl_bindings[refl_base_sampler_count + 2u] = stage_env_cube_binding(color_target);
-        refl_sampler_count = refl_base_sampler_count + 3u;
+        refl_sampler_count = refl_base_sampler_count + reflection_extra_samplers;
     }
     else
     {

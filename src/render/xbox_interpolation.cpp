@@ -3160,7 +3160,7 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
             const bool has_hd_orm = op.uses_draw_table && !op.material_diffuse && op.hd_orm != nullptr;
             const SDL_GPUTextureSamplerBinding hd_normal_binding{op.hd_normal, samplers[0].sampler};
             const SDL_GPUTextureSamplerBinding hd_orm_binding{op.hd_orm, samplers[0].sampler};
-            std::array<SDL_GPUTextureSamplerBinding, 7> refl_samplers{};
+            std::array<SDL_GPUTextureSamplerBinding, masked_reflection_table_samplers> refl_samplers{};
             unsigned refl_total_samplers = 0;
             if (op.uses_draw_table && !op.refl_table)
             {
@@ -3191,7 +3191,7 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
                 refl_samplers[base_count + 0u] = has_hd_normal ? hd_normal_binding : dummy_2d;
                 refl_samplers[base_count + 1u] = has_hd_orm ? hd_orm_binding : dummy_2d;
                 refl_samplers[base_count + 2u] = stage_env_cube_binding(mesh_color);
-                refl_total_samplers = base_count + 3u;
+                refl_total_samplers = base_count + reflection_extra_samplers;
                 bool same_s = (mesh_sampler_count == refl_total_samplers && group_texture_count == 0);
                 for (unsigned i = 0; same_s && i < refl_total_samplers; ++i)
                     same_s = match_pair(mesh_samplers[i], refl_samplers[i]);
