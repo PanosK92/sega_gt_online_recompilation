@@ -641,7 +641,43 @@ SDL_GPUTexture* XboxGraphics::upload_bgra_texture(const uint8_t* bgra, unsigned 
     return tex;
 }
 
-SDL_GPUTexture* XboxGraphics::hd_sprite_texture(SampledTexture& image, unsigned id, unsigned width, unsigned height)
+std::vector<uint32_t> XboxGraphics::ui_pixels(const SampledTexture& image, unsigned width, unsigned height, unsigned format)
+{
+    // Most BC2 glyphs use only the two RGB565 endpoints. Read them from
+    // the CPU copy instead of synchronizing with the GPU on first use.
+    // Let the GPU resolve interpolated colors, whose rounding varies.
+    const unsigned blocks = (width + 3) / 4;
+    if (format != 0x0e || image.pixels.size() < size_t(blocks) * ((height + 3) / 4) * 16)
+        return read_target(image.texture, width, height, true);
+
+    std::vector<uint32_t> pixels(size_t(width) * height);
+    for (unsigned y = 0; y < height; y += 4)
+        for (unsigned x = 0; x < width; x += 4)
+        {
+            const auto* block = image.pixels.data() + ((y / 4) * blocks + x / 4) * 16;
+            uint16_t endpoints[2];
+            std::memcpy(endpoints, block + 8, sizeof(endpoints));
+            uint32_t colors[2];
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                const unsigned r = endpoints[i] >> 11;
+                const unsigned g = (endpoints[i] >> 5) & 63;
+                const unsigned b = endpoints[i] & 31;
+                colors[i] = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+            }
+            for (unsigned j = 0; j < 4 && y + j < height; ++j)
+                for (unsigned i = 0; i < 4 && x + i < width; ++i)
+                {
+                    const unsigned alpha = (block[2 * j + i / 2] >> (4 * (i & 1))) & 15u;
+                    const unsigned index = (block[12 + j] >> (2 * i)) & 3u;
+                    if (index >= 2) return read_target(image.texture, width, height, true);
+                    pixels[size_t(y + j) * width + x + i] = colors[index] | ((alpha * 17u) << 24);
+                }
+        }
+    return pixels;
+}
+
+SDL_GPUTexture* XboxGraphics::hd_sprite_texture(SampledTexture& image, unsigned id, unsigned width, unsigned height, unsigned format)
 {
     const char16_t* greek_text = greek_language ? sgt::greek::sprite_text(id) : nullptr;
     const bool use_greek = greek_text != nullptr;
@@ -655,7 +691,7 @@ SDL_GPUTexture* XboxGraphics::hd_sprite_texture(SampledTexture& image, unsigned 
         image.hd_sprite_id = 0;
         image.hd_sprite_greek = false;
     }
-    const auto pixels = read_target(image.texture, width, height, true);
+    const auto pixels = ui_pixels(image, width, height, format);
     std::vector<uint8_t> out_bgra;
     unsigned out_w = 0, out_h = 0;
     if (!sgt::greek::rasterize_sprite(text, width, height, pixels.data(), out_bgra, out_w, out_h))
@@ -666,14 +702,12 @@ SDL_GPUTexture* XboxGraphics::hd_sprite_texture(SampledTexture& image, unsigned 
     return image.hd_sprite;
 }
 
-SDL_GPUTexture* XboxGraphics::rasterized_glyph(SampledTexture& image, unsigned width, unsigned height)
+SDL_GPUTexture* XboxGraphics::rasterized_glyph(SampledTexture& image, unsigned width, unsigned height, unsigned format)
 {
     if (image.glyph) return image.glyph;
     const unsigned scale = (std::min)({4u, 4096u / (std::max)(1u, width), 4096u / (std::max)(1u, height)});
     if (scale < 2) return image.texture;
-    // The Xbox texture can be block-compressed. Resolve it once to BGRA and
-    // use the same coverage reconstruction as the host bitmap text path.
-    const auto pixels = read_target(image.texture, width, height, true);
+    const auto pixels = ui_pixels(image, width, height, format);
     const auto outline = sgt::host::rasterize_font_outline(width, height,
         reinterpret_cast<const unsigned char*>(pixels.data()), scale);
     width *= scale;
@@ -780,8 +814,8 @@ SDL_GPUTexture* XboxGraphics::upload_guest_texture(Cpu& cpu, const TextureUnit& 
     }
     const auto resolve_output = [&]() -> SDL_GPUTexture*
     {
-        if (hd_sprite_id) return hd_sprite_texture(image, hd_sprite_id, width, height);
-        if (glyph) return rasterized_glyph(image, width, height);
+        if (hd_sprite_id) return hd_sprite_texture(image, hd_sprite_id, width, height, format);
+        if (glyph) return rasterized_glyph(image, width, height, format);
         if (use_hd_textures && !volume && hd_texture_pack.has_entries())
         {
             if (image.hd_pbr_resolved)

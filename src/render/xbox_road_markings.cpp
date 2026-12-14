@@ -1,5 +1,6 @@
 #include "render/xbox_graphics.h"
 #include "render/road_markings.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <ostream>
@@ -25,13 +26,39 @@ const XboxGraphics::PaintStrip* XboxGraphics::ground_paint(Cpu& cpu, unsigned ke
                                   (m[10] * m[0] - m[8] * m[2]) / det,
                                   (m[2] * m[4] - m[0] * m[6]) / det};
     auto& cached = paint_strips[{indexed_material, vertex_offsets[0], key}];
-    if (cached.world == m && cached.original == vertices &&
+    const auto indices = [](unsigned i)
+    {
+        return std::array<unsigned, 3>{i + (i & 1), i + 1 - (i & 1), i + 2};
+    };
+    // Only positions affect clipping against the road. Interpolate the current
+    // stream on every use, since other attributes can change between draws.
+    const auto apply_samples = [&]() -> const PaintStrip*
+    {
+        if (cached.samples.empty()) return nullptr;
+        cached.grounded.resize(cached.samples.size());
+        for (size_t i = 0; i < cached.samples.size(); ++i)
+        {
+            const auto& sample = cached.samples[i];
+            const auto ids = indices(sample.triangle);
+            const float a = sample.a, b = sample.b, c = 1 - a - b;
+            auto& v = cached.grounded[i];
+            for (unsigned slot = 0; slot < v.size(); ++slot)
+                for (unsigned j = 0; j < 4; ++j)
+                    v[slot][j] = a * vertices[ids[0]][slot][j] + b * vertices[ids[1]][slot][j] +
+                                 c * vertices[ids[2]][slot][j];
+            for (unsigned j = 0; j < 3; ++j) v[0][j] += sample.lift * up[j];
+        }
+        return &cached;
+    };
+    if (cached.world == m && cached.positions.size() == vertices.size() &&
+        std::equal(cached.positions.begin(), cached.positions.end(), vertices.begin(),
+                   [](const auto& position, const Vertex& v) { return position == v[0]; }) &&
         std::all_of(cached.objects.begin(), cached.objects.end(),
                     [&](const auto& entry)
                     {
                         return cpu.rd32(0x4bbbe8 + 8 * entry.first) == entry.second;
                     }))
-        return cached.grounded.empty() ? nullptr : &cached;
+        return apply_samples();
     cached = {};
     std::vector<RoadMesh> meshes(2);
     auto& paint = meshes[0];
@@ -58,10 +85,6 @@ const XboxGraphics::PaintStrip* XboxGraphics::ground_paint(Cpu& cpu, unsigned ke
     }
     // The clipper operates in model units (ten per metre). Carry strip triangle IDs
     // and barycentric weights through its color and UV channels to recover all Xbox attributes.
-    const auto indices = [](unsigned i)
-    {
-        return std::array<unsigned, 3>{i + (i & 1), i + 1 - (i & 1), i + 2};
-    };
     for (unsigned i = 0; i + 2 < vertices.size(); ++i)
     {
         const auto ids = indices(i);
@@ -141,31 +164,27 @@ const XboxGraphics::PaintStrip* XboxGraphics::ground_paint(Cpu& cpu, unsigned ke
     if (!objects.empty())
     {
         cached.world = m;
-        cached.original = vertices;
+        cached.positions.reserve(vertices.size());
+        for (const auto& v : vertices) cached.positions.push_back(v[0]);
     }
     const auto aligned = sgt::host::conform_road_markings(meshes, 0, false);
     if (!aligned)
         return nullptr;
+    cached.samples.reserve(paint.grounded_indices.size());
     for (unsigned index : paint.grounded_indices)
     {
         const auto& sample = paint.grounded_vertices[index];
-        const auto ids = indices(unsigned(std::lround(sample.r)));
+        const auto triangle = unsigned(std::lround(sample.r));
+        const auto ids = indices(triangle);
         const float a = sample.u, b = sample.v, c = 1 - a - b;
         const float lift =
             .1f * sample.y - (a * world[ids[0]][1] + b * world[ids[1]][1] + c * world[ids[2]][1]);
-        Vertex v;
-        for (unsigned slot = 0; slot < v.size(); ++slot)
-            for (unsigned j = 0; j < 4; ++j)
-                v[slot][j] = a * vertices[ids[0]][slot][j] + b * vertices[ids[1]][slot][j] +
-                             c * vertices[ids[2]][slot][j];
-        for (unsigned j = 0; j < 3; ++j)
-            v[0][j] += lift * up[j];
         cached.displacement = (std::max)(cached.displacement, std::abs(lift));
-        cached.grounded.push_back(v);
+        cached.samples.push_back({triangle, a, b, lift});
     }
     if (check_road_paint && observed_paint.insert(key).second)
         log << "Original road paint " << key << " over " << faces.size()
-            << " unique support faces, " << cached.grounded.size() << " vertices, displacement "
+            << " unique support faces, " << cached.samples.size() << " vertices, displacement "
             << cached.displacement << " m.\n";
-    return cached.grounded.empty() ? nullptr : &cached;
+    return apply_samples();
 }

@@ -560,7 +560,10 @@ class XboxGraphics
     struct PaintStrip
     {
         std::array<float, 16> world{};
-        std::vector<Vertex> original, grounded;
+        struct Sample { unsigned triangle; float a, b, lift; };
+        std::vector<std::array<float, 4>> positions;
+        std::vector<Sample> samples;
+        std::vector<Vertex> grounded;
         std::vector<std::pair<unsigned, uint32_t>> objects;
         float displacement = 0;
     };
@@ -1363,8 +1366,9 @@ class XboxGraphics
     std::map<uint32_t, GreekFontAtlas> custom_sprite_textures;
     void refresh_sprite_offsets(Cpu& cpu);
     SDL_GPUTexture* upload_bgra_texture(const uint8_t* bgra, unsigned width, unsigned height);
-    SDL_GPUTexture* rasterized_glyph(SampledTexture& image, unsigned width, unsigned height);
-    SDL_GPUTexture* hd_sprite_texture(SampledTexture& image, unsigned id, unsigned width, unsigned height);
+    std::vector<uint32_t> ui_pixels(const SampledTexture& image, unsigned width, unsigned height, unsigned format);
+    SDL_GPUTexture* rasterized_glyph(SampledTexture& image, unsigned width, unsigned height, unsigned format);
+    SDL_GPUTexture* hd_sprite_texture(SampledTexture& image, unsigned id, unsigned width, unsigned height, unsigned format);
     SDL_GPUTexture* prompt_texture(unsigned id);
     SDL_GPUTexture* upload_guest_texture(Cpu& cpu, const TextureUnit& unit, bool glyph = false, sgt::host::HdPbrMaps* out_hd_pbr = nullptr);
     bool logged_textured_draw = false;

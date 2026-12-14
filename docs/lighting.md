@@ -175,6 +175,29 @@ When Aether GI has no history, multiple inputs can reference the current
 geometry buffer. The D3D12 bridge transitions each distinct input once in
 each direction and keeps all shader slots intact.
 
+### Road markings and HUD text
+
+Road markings reuse the clipped triangles and height corrections while the
+positions, transform and road objects match. Each draw still interpolates
+the current vertex attributes. For BC2 glyphs and sprites that use only
+the two color endpoints, the renderer reads the CPU copy of the texture.
+It keeps GPU decoding for interpolated colors because rounding can vary.
+
+The first four seconds after GO used the same Speed Ring 2002 settings
+and seed as above. Both builds used the same SDL library with the D3D12
+transition fix. The comparison includes shadow batching, road markings
+and HUD changes. The order reversed each pair.
+
+| Mean per real frame | v1.74 game code | Updated |
+| --- | ---: | ---: |
+| 16 cars, game and presentation CPU | 16.4 ms | 15.3 ms |
+| 16 cars, median render interval | 16.9 ms | 16.6 ms |
+| 16 cars, 95th percentile render interval | 27.5 ms | 21.5 ms |
+| 6 cars, game and presentation CPU | 10.5 ms | 9.9 ms |
+
+CPU time improved in three of four 16-car pairs. The 95th percentile
+improved in all four. Both six-car pairs improved on both measures.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions
