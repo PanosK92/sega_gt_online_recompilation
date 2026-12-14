@@ -259,8 +259,9 @@ bool parse_game_only_setting(ParseState& s, std::string key, const std::string& 
     if (key == "starting_cash")
     {
         s.require_unique("game.starting_cash", key);
-        if (!one_of(value, {"13000", "25000", "50000", "100000", "250000", "1000000"}))
-            s.fail("starting_cash must be 13000, 25000, 50000, 100000, 250000 or 1000000");
+        // Adjust_career_balance (0x6ff40) caps funds at 999,999,999 hundredths.
+        if (!is_digits(value) || value.size() > 7)
+            s.fail("Starting cash must be a whole dollar amount from 0 to 9999999");
         game.starting_cash = std::stoi(value);
         return true;
     }

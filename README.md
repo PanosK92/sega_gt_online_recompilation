@@ -115,7 +115,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 | **Custom Paint & Finish Studio** *(Mod)* | Respray any Garage car (`K` / `X` / `Square`): live HSV color, 12 automotive swatches, 7 PBR finishes (Gloss, Pearlescent, Metallic, Satin, Matte, Chrome), `$1,500` respray & free factory restore |
 | **Restored Xbox Live content** *(Default ON)* | All 9 discontinued Xbox Live prize cars and 7 online upgrade parts integrated across Career with retroactive unlocks (both toggleable) |
 | **Expanded Career mods** *(Default OFF)* | `8–16` car Career grids with spline-following starts, `1.5×–3×` Career prize multiplier, `+1` to `+20` extra laps, 6-car Quick Battle opponent picker, 11 cut disc cars (*Unreleased & Unfinished*), unrestricted upgrades, and race cheats |
-| **Seeded Career randomizer** *(Live)* | Shared-seed shuffles for Car Shop availability & prices (with Day-1 starter protection), prize cars, AI rivals, starter car, and custom New Career cash (`$13,000`–`$1,000,000`) |
+| **Seeded Career randomizer** *(Live)* | Shared-seed shuffles for Car Shop availability & prices (with Day-1 starter protection), prize cars, AI rivals, starter car, and custom starting cash for new careers (enter whole dollars from `$0` to `$9,999,999`, default `$13,000`) |
 | **Showroom, QoL & System Link** | Showroom inspect/zoom/hide-UI, 360° parts preview, garage sorting & favourites, live `km/h` ↔ `MPH`, 7 languages (+ Greek), save backups & Sega GT 2002 save import, and 6-PC UDP System Link (`port 37680`) |
 
 ### Restored car prices

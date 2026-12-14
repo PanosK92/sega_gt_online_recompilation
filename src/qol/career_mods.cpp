@@ -785,7 +785,7 @@ void XboxQol::on_new_career_initialized(Cpu& c, const std::function<void(uint16_
     }
 
     // Apply custom starting cash (career money at 0x4e4328 is stored in 1/100 credit units).
-    if (starting_cash != 13000 && starting_cash > 0)
+    if (starting_cash != 13000)
     {
         const uint32_t units = uint32_t(starting_cash) * 100u;
         c.wr32(0x4e4328u, units);

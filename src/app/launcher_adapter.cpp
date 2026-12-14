@@ -199,7 +199,7 @@ const Presentation presentation[]{
     {"game", "randomize_official_events", mods_section, L"Randomize official events", "Randomize Career Official & circuit Event Race tracks (and optionally lap counts)"},
     {"game", "randomize_career_rivals", mods_section, L"Randomize career rivals", "Shuffle Career grids within event rules. Winding Road is open. Any + S also allows the Veyron and A.K.I.O. as rivals."},
     {"game", "random_starter_car", mods_section, L"Random starter car", "Start a new Career already owning a random car (Starter tier <= $20k or Any car)"},
-    {"game", "starting_cash", mods_section, L"Starting cash", "Starting credits for a new Career"},
+    {"game", "starting_cash", mods_section, L"Starting cash", "Whole dollars for a new Career ($0–$9,999,999). Original amount $13,000."},
     {"game", "randomizer_seed", mods_section, L"Randomizer seed", "Shared seed for price, prize, rival and starter car randomizers (blank = default)"},
     {"game", "developer_cheats", mods_section, L"Race cheats", "F9 to finish, F10 to win after GO"},
     {"game", "language", interface_section, L"Language", "Menu and audio language"},
@@ -330,8 +330,6 @@ void present(Field& f, int index)
         f.choices = {"off", "class", "any", "any_s"};
     if (f.key == "random_starter_car")
         f.choices = {"off", "starter", "any"};
-    if (f.key == "starting_cash")
-        f.choices = {"13000", "25000", "50000", "100000", "250000", "1000000"};
     if (f.key == "career_grid_size")
         f.choices = {"6", "8", "10", "12", "14", "16"};
     if (f.key == "career_prize_multiplier")
@@ -413,6 +411,11 @@ void present(Field& f, int index)
     {
         f.text_limit = 16;
         f.placeholder = L"Default (or enter seed)";
+    }
+    if (f.key == "starting_cash")
+    {
+        f.text_limit = 7;
+        f.placeholder = L"13000";
     }
     if (f.key == "race_frame_limit")
     {
@@ -629,15 +632,6 @@ std::wstring segment_label(const Field& f, const std::string& value)
         return value == "class" ? L"Class-matched" : value == "any_s" ? L"Any + S" : value == "any" ? L"Any car" : L"Off";
     if (f.key == "random_starter_car")
         return value == "starter" ? L"Starter tier" : value == "any" ? L"Any car" : L"Off";
-    if (f.key == "starting_cash")
-    {
-        if (value == "13000") return L"Original ($13,000)";
-        if (value == "25000") return L"$25,000";
-        if (value == "50000") return L"$50,000";
-        if (value == "100000") return L"$100,000";
-        if (value == "250000") return L"$250,000";
-        if (value == "1000000") return L"$1,000,000";
-    }
     if (f.key == "career_grid_size")
     {
         if (value == "6") return L"Original (6 cars)";
@@ -1113,6 +1107,7 @@ int verify_launcher()
     for (const auto& item : defaults)
         if ((item.key == "quality_preset" && item.value != "high") ||
             (item.key == "backend" && item.value != "auto") ||
+            (item.key == "starting_cash" && (item.kind != Kind::text || item.value != "13000" || item.text_limit != 7)) ||
             (item.key == "resolution_multiplier" && item.value != "auto") ||
             (item.key == "upscaler" && !item.unavailable && item.value != "auto"))
             throw std::runtime_error("Unexpected startup default for " + item.key);
@@ -1121,6 +1116,8 @@ int verify_launcher()
     for (auto& field : saved_fields)
         if (field.key == "online_name")
             field.value = "Panos";
+        else if (field.key == "starting_cash")
+            field.value = "9999";
         else if (field.key == "mirror_resolution_multiplier")
             field.value = "8";
         else if (field.key == "aspect_ratio")
@@ -1167,6 +1164,7 @@ int verify_launcher()
         else if (field.key == "online_name") field.value = "Test Driver";
         else if (field.key == "online_directory") field.value = "http://localhost:27986";
         else if (field.key == "online_directory_key") field.value = "key with spaces";
+        else if (field.key == "starting_cash") field.value = "49123";
         else if (field.key == "randomizer_seed") field.value = "SEGA_2002";
         else if (field.key == "race_frame_limit") field.value = "144";
         if (field.value == field.initial)
@@ -1216,7 +1214,7 @@ int verify_launcher()
         parsed.graphics.gameplay.randomize_official_events != "tracks_laps" ||
         parsed.graphics.gameplay.randomize_career_rivals != "any_s" ||
         parsed.graphics.gameplay.random_starter_car != "any" ||
-        parsed.graphics.gameplay.starting_cash != 1000000 ||
+        parsed.graphics.gameplay.starting_cash != 49123 ||
         parsed.graphics.gameplay.career_grid_size != 16 ||
         parsed.graphics.gameplay.career_prize_multiplier != "3x" ||
         parsed.graphics.gameplay.randomizer_seed != "SEGA_2002")
@@ -1248,6 +1246,7 @@ int verify_launcher()
         throw std::runtime_error("Legacy settings migration failed");
     auto saved = load_pc_settings(saved_path, true, false);
     if (saved.online_name != "Panos" || !saved.graphics.ultrawide ||
+        saved.graphics.gameplay.starting_cash != 9999 ||
         saved.graphics.mirror_resolution_multiplier != 8 || saved.graphics.race_frame_limit != 143 ||
         !saved.graphics.vsync || saved.graphics.window_mode != "borderless" ||
         saved.graphics.upscaler_mode != "ultra_performance" || !saved.graphics.frame_generation ||
@@ -1267,6 +1266,9 @@ int verify_launcher()
             field.choices != std::vector<std::string>{"auto", "off", "dlss", "fsr", "xess"})
             throw std::runtime_error("Unexpected upscaler choices in launcher");
     }
+    if (launch_settings({"game.starting_cash=0"}).graphics.gameplay.starting_cash != 0 ||
+        launch_settings({"game.starting_cash=9999999"}).graphics.gameplay.starting_cash != 9999999)
+        throw std::runtime_error("Starting cash limits failed");
     const auto automatic = launch_settings({"graphics.backend=auto", "graphics.upscaler=auto", "graphics.resolution_multiplier=auto"});
     if (automatic.graphics.backend != "auto" || automatic.graphics.upscaler != "auto" ||
         automatic.graphics.resolution_multiplier != 0 ||
@@ -1351,7 +1353,11 @@ int verify_launcher()
                                                {"game.randomize_official_events=invalid"},
                                                {"game.randomize_career_rivals=invalid"},
                                                {"game.random_starter_car=invalid"},
-                                               {"game.starting_cash=9999"},
+                                               {"game.starting_cash="},
+                                               {"game.starting_cash=-1"},
+                                               {"game.starting_cash=1.5"},
+                                               {"game.starting_cash=12abc"},
+                                               {"game.starting_cash=10000000"},
                                                {"game.career_grid_size=7"},
                                                {"game.career_grid_size=20"},
                                                {"game.career_prize_multiplier=4x"},
