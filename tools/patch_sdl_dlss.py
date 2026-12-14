@@ -57,6 +57,31 @@ SDL_DECLSPEC bool SDLCALL SDL_SGT_RunD3D12Compute_v1(SDL_GPUCommandBuffer *comma
 # SDL_internal.h hides SDL_DECLSPEC for private implementation symbols. This
 # deliberately narrow extension bypasses dynapi and exports its versioned ABI.
 s = p.read_text()
+
+# Apply to both fresh and previously patched SDL trees without replacing the
+# command counters or descriptor invalidation installed by patch_sdl_tracking.
+if "// SGT unique compute inputs" not in s:
+    begin = """        D3D12_INTERNAL_TrackTexture(cmd, tracked[i]);
+        D3D12_INTERNAL_TextureTransitionFromDefaultUsage(cmd,
+            i + 1 == count ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS :"""
+    end = """        D3D12_INTERNAL_TextureTransitionToDefaultUsage(cmd,
+            i + 1 == count ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS :"""
+    if s.count(begin) != 1 or s.count(end) != 1:
+        raise RuntimeError("Unexpected SDL native compute transition anchors")
+    s = s.replace(begin, """        // SGT unique compute inputs. Several read slots may use the same
+        // fallback texture. Preserve every callback slot but transition once.
+        if (i + 1 < count) {
+            for (Uint32 j = 0; j < i; ++j) {
+                if (resources[i] == resources[j]) {
+                    tracked[i] = NULL;
+                    break;
+                }
+            }
+            if (!tracked[i]) continue;
+        }
+""" + begin, 1)
+    s = s.replace(end, "        if (!tracked[i]) continue;\n" + end, 1)
+
 s = s.replace("SDL_DECLSPEC void * SDLCALL SDL_SGT_", "__declspec(dllexport) void * SDLCALL SDL_SGT_")
 s = s.replace("SDL_DECLSPEC bool SDLCALL SDL_SGT_", "__declspec(dllexport) bool SDLCALL SDL_SGT_")
 p.write_text(s)
