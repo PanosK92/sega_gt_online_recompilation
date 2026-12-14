@@ -667,7 +667,8 @@ SDL_GPUTexture* XboxGraphics::apply_fidelityfx_ssr(SDL_GPUTexture* input, SDL_GP
     return result;
 }
 
-SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned width, unsigned height, std::ostream& log)
+SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned width, unsigned height, std::ostream& log,
+                                           const sgt::host::RtDynamicMesh* replay_mesh)
 {
     if (!interp.replaying && scene_images.find(source) == scene_images.end()) return source;
     const uint64_t source_rev = texture_revisions[source];
@@ -1478,8 +1479,9 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             const bool ssr_surface_valid_rt = use_pbr && ssr_surface_target && ssr_surface_source == source &&
                 ssr_surface_depth == depth_image->second.texture && ssr_surface_width == src_w && ssr_surface_height == src_h;
             auto* const vel_tex = has_scene_velocity ? scene_velocity : race_velocity.output;
-            const sgt::host::RtDynamicMesh* dyn_mesh =
-                (rt_dynamic_target == source && !rt_dynamic_mesh.indices.empty()) ? &rt_dynamic_mesh : nullptr;
+            const auto* dyn_mesh = replay_mesh;
+            if (!dyn_mesh && rt_dynamic_target == source && !rt_dynamic_mesh.indices.empty())
+                dyn_mesh = &rt_dynamic_mesh;
             rtgi_output = rtgi->render(draw_commands(),
                                        input,
                                        ao_geometry.output,

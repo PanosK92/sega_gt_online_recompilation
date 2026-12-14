@@ -1304,7 +1304,8 @@ class XboxGraphics
     bool use_fxaa, use_tonemap, use_cas, use_bloom, use_motion_blur, use_dof;
     int last_verified_filters = -1, last_anisotropic_sample = -1;
     bool verified_race_anisotropy = false;
-    SDL_GPUTexture* filter_scene(SDL_GPUTexture* source, unsigned width, unsigned height, std::ostream& log);
+    SDL_GPUTexture* filter_scene(SDL_GPUTexture* source, unsigned width, unsigned height, std::ostream& log,
+                                 const sgt::host::RtDynamicMesh* replay_mesh = nullptr);
     SDL_GPUTexture* apply_depth_of_field(SDL_GPUTexture* input, SDL_GPUTexture* depth,
                                          const std::array<float, 4>& depth_proj,
                                          const std::array<float, 4>& jitter_uv,

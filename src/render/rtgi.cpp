@@ -135,6 +135,34 @@ ComPtr<ID3D12Resource> create_buffer(ID3D12Device* dev, uint64_t bytes, D3D12_HE
     return res;
 }
 
+D3D12_RAYTRACING_GEOMETRY_DESC triangle_geometry(ID3D12Resource* vb, uint32_t vertices,
+                                                ID3D12Resource* ib, uint32_t indices)
+{
+    D3D12_RAYTRACING_GEOMETRY_DESC geom{};
+    geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+    geom.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+    geom.Triangles.VertexBuffer.StartAddress = vb->GetGPUVirtualAddress();
+    geom.Triangles.VertexBuffer.StrideInBytes = sizeof(std::array<float, 3>);
+    geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+    geom.Triangles.VertexCount = vertices;
+    geom.Triangles.IndexBuffer = ib->GetGPUVirtualAddress();
+    geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
+    geom.Triangles.IndexCount = indices;
+    return geom;
+}
+
+D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS blas_inputs(
+    const D3D12_RAYTRACING_GEOMETRY_DESC& geom, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS flags)
+{
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+    inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+    inputs.Flags = flags;
+    inputs.NumDescs = 1;
+    inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    inputs.pGeometryDescs = &geom;
+    return inputs;
+}
+
 void write_buffer_srv(ID3D12Device* dev, ID3D12Resource* res, uint32_t count, uint32_t stride,
                       D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle)
 {
@@ -246,8 +274,6 @@ struct RtgiSystem::Impl
     std::array<uint32_t*, kFrameRing> dyn_ib_mapped{};
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_blas;
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_blas_scratch;
-    std::array<uint64_t, kFrameRing> dyn_blas_size{};
-    std::array<uint64_t, kFrameRing> dyn_scratch_size{};
 
     std::array<ComPtr<ID3D12Resource>, kFrameRing> tlas;
     std::array<ComPtr<ID3D12Resource>, kFrameRing> tlas_scratch;
@@ -267,6 +293,7 @@ struct RtgiSystem::Impl
     bool refl_ran_last_frame = false;
 
     uint32_t frame_ring_cursor = 0;
+    bool resources_in_flight = false;
     uint32_t history_slot = 0;
     bool history_valid = false;
 
@@ -317,11 +344,26 @@ struct RtgiSystem::Impl
         status = "Aether GI + RT Reflections ready (DXR 1.1 multi-bounce screen probes)";
     }
 
+    // Native D3D12 resources are shared across buffered frames and aren't tracked by SDL.
+    // One drain covers every replacement until the next compute command is recorded.
+    bool wait_for_resources()
+    {
+        if (!resources_in_flight) return true;
+        if (!SDL_WaitForGPUIdle(gpu))
+        {
+            is_supported = false;
+            status = "Aether GI unavailable: failed to wait for buffered frames";
+            return false;
+        }
+        resources_in_flight = false;
+        return true;
+    }
+
     ~Impl()
     {
         if (gpu)
         {
-            SDL_WaitForGPUIdle(gpu);
+            wait_for_resources();
             if (sdl_output)
             {
                 SDL_ReleaseGPUTexture(gpu, sdl_output);
@@ -485,6 +527,7 @@ struct RtgiSystem::Impl
         device5->GetRaytracingAccelerationStructurePrebuildInfo(&tlas_in, &tlas_info);
 
         // Pre-allocate ring-buffered CBs, dynamic geometry upload buffers, dynamic BLAS, TLAS, and instance metadata.
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO dyn_info{};
         for (uint32_t i = 0; i < kFrameRing; ++i)
         {
             cb_resources[i] = create_buffer(device5.Get(), sizeof(RtgiConstantsGpu), D3D12_HEAP_TYPE_UPLOAD,
@@ -512,6 +555,33 @@ struct RtgiSystem::Impl
                 status = "Aether GI unavailable: failed to allocate ring-buffered DXR resources";
                 return false;
             }
+
+            // DXR prebuild sizes cover smaller vertex and index counts with the same
+            // geometry layout and flags. Query once, then keep each slot's storage.
+            if (i == 0)
+            {
+                const auto geom = triangle_geometry(dyn_vb_upload[i].Get(), kMaxDynamicVerts,
+                                                    dyn_ib_upload[i].Get(), kMaxDynamicIndices);
+                const auto inputs = blas_inputs(geom, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD);
+                device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &dyn_info);
+                if (!dyn_info.ResultDataMaxSizeInBytes)
+                {
+                    status = "Aether GI unavailable: failed to size dynamic BLAS";
+                    return false;
+                }
+            }
+            dyn_blas[i] = create_buffer(device5.Get(), dyn_info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+                                        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                        D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+            dyn_blas_scratch[i] = create_buffer(device5.Get(), dyn_info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+                                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (!dyn_blas[i] || !dyn_blas_scratch[i])
+            {
+                status = "Aether GI unavailable: failed to allocate dynamic BLAS";
+                return false;
+            }
+
             void* p = nullptr;
             cb_resources[i]->Map(0, nullptr, &p);
             cb_mapped[i] = static_cast<RtgiConstantsGpu*>(p);
@@ -528,22 +598,28 @@ struct RtgiSystem::Impl
         }
 
         // Initial combined triangle-attributes buffer (0 static tris + kFrameRing * kMaxDynamicTris dynamic slices).
-        ensure_tri_attrs_buffer(0u);
-        return tri_attrs_buffer != nullptr;
+        return ensure_tri_attrs_buffer(0u);
     }
 
-    void ensure_tri_attrs_buffer(uint32_t required_static_tris)
+    bool ensure_tri_attrs_buffer(uint32_t required_static_tris)
     {
         if (tri_attrs_buffer && required_static_tris <= tri_attrs_static_cap)
         {
-            return;
+            return true;
         }
-        SDL_WaitForGPUIdle(gpu);
+        if (tri_attrs_buffer && !wait_for_resources()) return false;
         tri_attrs_static_cap = (std::max)(required_static_tris, 65536u);
         const uint64_t total_tris = uint64_t(tri_attrs_static_cap) + uint64_t(kFrameRing) * kMaxDynamicTris;
         tri_attrs_buffer = create_buffer(device5.Get(), total_tris * sizeof(RtTriangleAttr),
                                          D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!tri_attrs_buffer)
+        {
+            is_supported = false;
+            status = "Aether GI unavailable: failed to allocate triangle attributes";
+            return false;
+        }
+        return true;
     }
 
     void set_static_course(const RtStaticCourseMesh* mesh)
@@ -553,13 +629,16 @@ struct RtgiSystem::Impl
         {
             if (static_revision != 0)
             {
-                SDL_WaitForGPUIdle(gpu);
+                if (!wait_for_resources()) return;
                 static_revision = 0;
                 static_vert_count = 0;
                 static_index_count = 0;
                 static_tri_count = 0;
                 static_blas_dirty = false;
                 tri_attrs_static_dirty = false;
+                static_vb_upload.Reset();
+                static_ib_upload.Reset();
+                tri_attrs_static_upload.Reset();
                 static_vb.Reset();
                 static_ib.Reset();
                 static_blas.Reset();
@@ -570,7 +649,8 @@ struct RtgiSystem::Impl
         }
         if (mesh->revision == static_revision) return;
 
-        SDL_WaitForGPUIdle(gpu);
+        if (static_revision != 0 && !wait_for_resources()) return;
+        if (!ensure_tri_attrs_buffer(uint32_t(mesh->tri_attrs.size()))) return;
         static_revision = mesh->revision;
         static_vert_count = uint32_t(mesh->positions.size());
         static_index_count = uint32_t(mesh->indices.size());
@@ -590,10 +670,8 @@ struct RtgiSystem::Impl
                                   D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
         static_ib = create_buffer(device5.Get(), ib_bytes, D3D12_HEAP_TYPE_DEFAULT,
                                   D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
-        ensure_tri_attrs_buffer(static_tri_count);
 
-        if (!static_vb_upload || !static_ib_upload || !tri_attrs_static_upload ||
-            !static_vb || !static_ib || !tri_attrs_buffer)
+        if (!static_vb_upload || !static_ib_upload || !tri_attrs_static_upload || !static_vb || !static_ib)
         {
             static_vert_count = static_index_count = static_tri_count = 0;
             return;
@@ -612,23 +690,8 @@ struct RtgiSystem::Impl
         std::memcpy(p, mesh->tri_attrs.data(), size_t(attr_bytes));
         tri_attrs_static_upload->Unmap(0, nullptr);
 
-        D3D12_RAYTRACING_GEOMETRY_DESC geom{};
-        geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-        geom.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-        geom.Triangles.VertexBuffer.StartAddress = static_vb->GetGPUVirtualAddress();
-        geom.Triangles.VertexBuffer.StrideInBytes = sizeof(std::array<float, 3>);
-        geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-        geom.Triangles.VertexCount = static_vert_count;
-        geom.Triangles.IndexBuffer = static_ib->GetGPUVirtualAddress();
-        geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
-        geom.Triangles.IndexCount = static_index_count;
-
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
-        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-        inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-        inputs.NumDescs = 1;
-        inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-        inputs.pGeometryDescs = &geom;
+        const auto geom = triangle_geometry(static_vb.Get(), static_vert_count, static_ib.Get(), static_index_count);
+        const auto inputs = blas_inputs(geom, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE);
 
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
         device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
@@ -647,7 +710,7 @@ struct RtgiSystem::Impl
     bool ensure_targets(unsigned w, unsigned h)
     {
         if (sdl_output && sdl_refl_output && out_w == w && out_h == h) return true;
-        SDL_WaitForGPUIdle(gpu);
+        if ((sdl_output || sdl_refl_output) && !wait_for_resources()) return false;
         if (sdl_output)
         {
             SDL_ReleaseGPUTexture(gpu, sdl_output);
@@ -786,25 +849,12 @@ struct RtgiSystem::Impl
             b[1].Transition.pResource = self.static_ib.Get();
             cmd->ResourceBarrier(2, b);
 
-            D3D12_RAYTRACING_GEOMETRY_DESC geom{};
-            geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geom.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-            geom.Triangles.VertexBuffer.StartAddress = self.static_vb->GetGPUVirtualAddress();
-            geom.Triangles.VertexBuffer.StrideInBytes = sizeof(std::array<float, 3>);
-            geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-            geom.Triangles.VertexCount = self.static_vert_count;
-            geom.Triangles.IndexBuffer = self.static_ib->GetGPUVirtualAddress();
-            geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
-            geom.Triangles.IndexCount = self.static_index_count;
-
+            const auto geom = triangle_geometry(self.static_vb.Get(), self.static_vert_count,
+                                                self.static_ib.Get(), self.static_index_count);
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
             build.DestAccelerationStructureData = self.static_blas->GetGPUVirtualAddress();
             build.ScratchAccelerationStructureData = self.static_blas_scratch->GetGPUVirtualAddress();
-            build.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-            build.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-            build.Inputs.NumDescs = 1;
-            build.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-            build.Inputs.pGeometryDescs = &geom;
+            build.Inputs = blas_inputs(geom, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE);
             cmd->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
 
             D3D12_RESOURCE_BARRIER uav{};
@@ -848,25 +898,12 @@ struct RtgiSystem::Impl
         // 4. Build per-frame dynamic BLAS (cars + showroom/garage meshes).
         if (ctx.use_dynamic)
         {
-            D3D12_RAYTRACING_GEOMETRY_DESC geom{};
-            geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geom.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-            geom.Triangles.VertexBuffer.StartAddress = self.dyn_vb_upload[slot]->GetGPUVirtualAddress();
-            geom.Triangles.VertexBuffer.StrideInBytes = sizeof(std::array<float, 3>);
-            geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-            geom.Triangles.VertexCount = ctx.dyn_verts;
-            geom.Triangles.IndexBuffer = self.dyn_ib_upload[slot]->GetGPUVirtualAddress();
-            geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
-            geom.Triangles.IndexCount = ctx.dyn_indices;
-
+            const auto geom = triangle_geometry(self.dyn_vb_upload[slot].Get(), ctx.dyn_verts,
+                                                self.dyn_ib_upload[slot].Get(), ctx.dyn_indices);
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
             build.DestAccelerationStructureData = self.dyn_blas[slot]->GetGPUVirtualAddress();
             build.ScratchAccelerationStructureData = self.dyn_blas_scratch[slot]->GetGPUVirtualAddress();
-            build.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-            build.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-            build.Inputs.NumDescs = 1;
-            build.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-            build.Inputs.pGeometryDescs = &geom;
+            build.Inputs = blas_inputs(geom, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD);
             cmd->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
 
             D3D12_RESOURCE_BARRIER uav{};
@@ -1139,44 +1176,6 @@ struct RtgiSystem::Impl
             std::memcpy(dyn_vb_mapped[slot], dynamic_mesh->positions.data(), size_t(dyn_verts) * sizeof(std::array<float, 3>));
             std::memcpy(dyn_ib_mapped[slot], dynamic_mesh->indices.data(), size_t(dyn_indices) * sizeof(uint32_t));
             std::memcpy(tri_attrs_dyn_mapped[slot], dynamic_mesh->tri_attrs.data(), size_t(dyn_tris) * sizeof(RtTriangleAttr));
-
-            D3D12_RAYTRACING_GEOMETRY_DESC geom{};
-            geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geom.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-            geom.Triangles.VertexBuffer.StartAddress = dyn_vb_upload[slot]->GetGPUVirtualAddress();
-            geom.Triangles.VertexBuffer.StrideInBytes = sizeof(std::array<float, 3>);
-            geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-            geom.Triangles.VertexCount = dyn_verts;
-            geom.Triangles.IndexBuffer = dyn_ib_upload[slot]->GetGPUVirtualAddress();
-            geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
-            geom.Triangles.IndexCount = dyn_indices;
-
-            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
-            inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-            inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-            inputs.NumDescs = 1;
-            inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-            inputs.pGeometryDescs = &geom;
-
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
-            device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
-            if (!dyn_blas[slot] || info.ResultDataMaxSizeInBytes > dyn_blas_size[slot])
-            {
-                SDL_WaitForGPUIdle(gpu);
-                dyn_blas_size[slot] = (std::max<uint64_t>)(info.ResultDataMaxSizeInBytes * 2ull, 256ull * 1024ull);
-                dyn_blas[slot] = create_buffer(device5.Get(), dyn_blas_size[slot], D3D12_HEAP_TYPE_DEFAULT,
-                                               D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                                               D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-            }
-            if (!dyn_blas_scratch[slot] || info.ScratchDataSizeInBytes > dyn_scratch_size[slot])
-            {
-                SDL_WaitForGPUIdle(gpu);
-                dyn_scratch_size[slot] = (std::max<uint64_t>)(info.ScratchDataSizeInBytes * 2ull, 256ull * 1024ull);
-                dyn_blas_scratch[slot] = create_buffer(device5.Get(), dyn_scratch_size[slot], D3D12_HEAP_TYPE_DEFAULT,
-                                                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                                                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            }
-            if (!dyn_blas[slot] || !dyn_blas_scratch[slot]) return nullptr;
         }
 
         // Fill per-frame constant buffer.
@@ -1237,6 +1236,7 @@ struct RtgiSystem::Impl
             pbr_spec ? pbr_spec : ao_geometry,
             sdl_output};
 
+        resources_in_flight = true;
         if (!run_compute(command, textures, 6, &Impl::dispatch_callback, &ctx))
         {
             return nullptr;

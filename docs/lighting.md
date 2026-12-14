@@ -58,6 +58,35 @@ of its surroundings. A hit contributes premultiplied radiance so bilinear
 filtering across a miss fades to the cubemap once. Parked scenes trace the
 room and car without the previous course's acceleration structure.
 
+## Race frame pacing
+
+Interpolation normally presents during guest waits. With a full grid the
+guest can keep running without waiting, recording several seconds of race
+updates between presents. At the next flip, service an overdue recording
+even if the CPU never went idle. Spend spare time on intermediate poses
+only during waits. If a replay crosses a vblank, service the retrace before
+sleeping again.
+
+The DXR buffers use the existing vertex and triangle limits. Allocate the
+dynamic acceleration structures for each frame slot once. Reuse mesh
+capacity across draws and upload unchanged poses directly from the recording.
+The intermediate pose buffer is only needed when a chunk moves.
+
+For a Windows comparison, set `SGT_VERIFY_SCENES=1`, `SGT_PROFILE_GRID=1`
+and `SGT_LOG_TELEMETRY=1`. Start the first Career Official Race on Speed
+Ring 2002 with a 16-car grid. Accelerate from GO. The game log reports
+the first four seconds of render intervals, excluding generated frames.
+The title bar includes generated frames in its FPS figure.
+
+With a Ryzen 9 5950X and RTX 5070 Ti, 5x resolution, 4x mirror, HDR,
+HD textures, Aether GI, DLSS Ultra Performance and frame generation,
+the median interval went from 101.3 to 27.1 ms and the 95th percentile
+from 333.7 to 39.0 ms. Game-thread CPU time per presented frame went
+from 130.5 to 25.5 ms. These are individual runs with the same Cappuccino
+and class-based rival randomization, so opponent models varied. The CPU
+figure includes simulation work between presents. Heavy grids can still
+exceed the 16.7 ms simulation budget.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions

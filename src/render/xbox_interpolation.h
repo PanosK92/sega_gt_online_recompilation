@@ -454,6 +454,9 @@ struct XboxInterpolationState
     std::deque<std::unique_ptr<XboxFrameRecording>> ready;
     std::vector<std::unique_ptr<XboxFrameRecording>> pool;
 
+    // Scratch for intermediate poses. Whole frames use the recording directly.
+    sgt::host::RtDynamicMesh replay_rt_mesh;
+
     // Dedicated GPU buffers & targets owned exclusively by replay.
     SDL_GPUBuffer* replay_vb = nullptr;
     SDL_GPUTransferBuffer* replay_vb_upload = nullptr;

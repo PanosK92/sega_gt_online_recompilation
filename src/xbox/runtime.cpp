@@ -2528,6 +2528,10 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                         log << " " << c.rd32(0x523338 + 4*i) << "/" << c.rd32(0x523378 + 4*i)
                             << "/" << c.rd32(0x523478 + 4*i);
                     log << ".\n" << std::flush;
+                }
+                // Profile the actual Career grid without seeding Quick Battle or bypassing flip waits.
+                if (graphics && (profile_race || SDL_getenv("SGT_PROFILE_GRID")))
+                {
                     graphics->profile_starting_grid(log);
                     cpu_sampler.start(&c, SDL_getenv("SGT_SAMPLE_CPU"));
                     if (profile_dispatch) dispatch_profile_end = xbox_uptime_100ns() + 100000000;
@@ -3708,6 +3712,10 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                 {
                     graphics->poll_interpolation(log, true);
                     idle_now = xbox_uptime_100ns();
+                    // Replay can cross the vblank we were about to wait for.
+                    // Dispatch it now instead of sleeping another idle interval.
+                    if (device == 0x214f90 && dispatch_time < next_vblank && idle_now >= next_vblank)
+                        continue;
                 }
                 int64_t wake = idle_now + (ethernet_interrupt ? 10000 : idle_yield ? 50000 : 200000);
                 if (device == 0x214f90 && next_vblank > idle_now)

@@ -639,11 +639,19 @@ void XboxGraphics::finish_interp_recording(SDL_GPUTexture* present_surface, std:
         interp.pool.push_back(std::move(interp.ready.front()));
         interp.ready.pop_front();
     }
+    // The normal replay pump runs during guest waits. A busy grid can miss
+    // every wait for seconds while the game keeps recording new frames.
+    // Service a missed presentation at the next flip, when the previous
+    // recording is due on the one-step-delayed display clock.
+    const bool missed_present = !interp.ready.empty() && !interp.ready.back()->presented_once;
     interp.ready.push_back(std::move(rec));
     interp.guest_frame_waiting = true;
+    if (missed_present)
+        poll_interpolation(log);
 
-    // Immediately kick off the next recording for Guest Frame N+1.
-    begin_interp_recording();
+    // A live settings change during presentation can disable interpolation.
+    if (interp.enabled && interp.scene_active && !interp.current)
+        begin_interp_recording();
 }
 
 void XboxGraphics::defer_or_release_texture(SDL_GPUTexture* texture)
@@ -1458,8 +1466,6 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
         FrameHeadlights saved_headlights, saved_frame_headlights;
         std::vector<ShadowCasterDraw> saved_shadow_casters;
         SDL_GPUTexture* saved_shadow_casters_target;
-        sgt::host::RtDynamicMesh saved_rt_dynamic_mesh;
-        SDL_GPUTexture* saved_rt_dynamic_target;
         std::array<RadialBlurWheel, 64> saved_wheel_hubs;
         std::map<SDL_GPUTexture*, SceneDepth> saved_scene_depths;
         SDL_GPUTexture* saved_filtered_source;
@@ -1511,8 +1517,6 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
               saved_frame_headlights(graphics.frame_headlights),
               saved_shadow_casters(std::move(graphics.shadow_casters)),
               saved_shadow_casters_target(graphics.shadow_casters_target),
-              saved_rt_dynamic_mesh(std::move(graphics.rt_dynamic_mesh)),
-              saved_rt_dynamic_target(graphics.rt_dynamic_target),
               saved_wheel_hubs(graphics.frame_wheel_hubs),
               saved_scene_depths(std::move(graphics.scene_depths)),
               saved_filtered_source(graphics.filtered_scene_source),
@@ -1564,10 +1568,6 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
             g.active_dlss_guest_w = g.active_dlss_guest_h = 0;
             g.active_dlss_scene_w = g.active_dlss_scene_h = 0;
             g.shadow_casters.clear();
-            g.rt_dynamic_mesh.positions.clear();
-            g.rt_dynamic_mesh.indices.clear();
-            g.rt_dynamic_mesh.tri_attrs.clear();
-            g.rt_dynamic_target = nullptr;
             g.frame_wheel_hubs = {};
             g.scene_depths.clear();
             g.filtered_scene_source = nullptr;
@@ -1601,8 +1601,6 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
             g.frame_headlights = saved_frame_headlights;
             g.shadow_casters = std::move(saved_shadow_casters);
             g.shadow_casters_target = saved_shadow_casters_target;
-            g.rt_dynamic_mesh = std::move(saved_rt_dynamic_mesh);
-            g.rt_dynamic_target = saved_rt_dynamic_target;
             g.frame_wheel_hubs = saved_wheel_hubs;
             g.scene_depths = std::move(saved_scene_depths);
             g.filtered_scene_source = saved_filtered_source;
@@ -2173,10 +2171,10 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
     }
 
     // 6b. Prepare dynamic RTGI BLAS geometry (cars + showroom/garage meshes) with sub-frame rigid interpolation.
-    rt_dynamic_mesh.positions = rec.rt_dynamic_mesh.positions;
-    rt_dynamic_mesh.indices = rec.rt_dynamic_mesh.indices;
-    rt_dynamic_mesh.tri_attrs = rec.rt_dynamic_mesh.tri_attrs;
-    rt_dynamic_target = nullptr;
+    // The upload consumes the mesh synchronously. Borrow the recording until a
+    // moving chunk actually needs a different pose, leaving the live frame alone.
+    const auto* replay_mesh = &rec.rt_dynamic_mesh;
+    auto& posed = interp.replay_rt_mesh;
     if (have_cam && can_interp_cam && t < 0.9999f && !photo_cam && !rec.rt_dynamic_chunks.empty())
     {
         for (const auto& ch : rec.rt_dynamic_chunks)
@@ -2209,22 +2207,27 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
                 has_delta = matrix_finite(delta_w);
             }
             if (!has_delta) continue;
+            if (replay_mesh != &posed)
+            {
+                posed = rec.rt_dynamic_mesh;
+                replay_mesh = &posed;
+            }
             XMFLOAT4X4 dm{};
             XMStoreFloat4x4(&dm, delta_w);
             const float* d = &dm._11;
-            const uint32_t v_end = (std::min)(ch.first_vert + ch.vert_count, uint32_t(rt_dynamic_mesh.positions.size()));
+            const uint32_t v_end = (std::min)(ch.first_vert + ch.vert_count, uint32_t(posed.positions.size()));
             for (uint32_t vi = ch.first_vert; vi < v_end; ++vi)
             {
-                const auto p = rt_dynamic_mesh.positions[vi];
-                rt_dynamic_mesh.positions[vi] = {
+                const auto p = posed.positions[vi];
+                posed.positions[vi] = {
                     p[0] * d[0] + p[1] * d[4] + p[2] * d[8] + d[12],
                     p[0] * d[1] + p[1] * d[5] + p[2] * d[9] + d[13],
                     p[0] * d[2] + p[1] * d[6] + p[2] * d[10] + d[14]};
             }
-            const uint32_t t_end = (std::min)(ch.first_tri + ch.tri_count, uint32_t(rt_dynamic_mesh.tri_attrs.size()));
+            const uint32_t t_end = (std::min)(ch.first_tri + ch.tri_count, uint32_t(posed.tri_attrs.size()));
             for (uint32_t ti = ch.first_tri; ti < t_end; ++ti)
             {
-                auto& attr = rt_dynamic_mesh.tri_attrs[ti];
+                auto& attr = posed.tri_attrs[ti];
                 const float nx = attr.nx * d[0] + attr.ny * d[4] + attr.nz * d[8];
                 const float ny = attr.nx * d[1] + attr.ny * d[5] + attr.nz * d[9];
                 const float nz = attr.nx * d[2] + attr.ny * d[6] + attr.nz * d[10];
@@ -3550,13 +3553,12 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
             }
             frame_mirror_view = photo_hide_hud ? SDL_Rect{} : op.frame_mirror_view;
             shadow_casters_target = r_src;
-            rt_dynamic_target = rt_dynamic_mesh.indices.empty() ? nullptr : r_src;
             if (op.exposure_cut)
                 exposure_cut_pending = true;
             pending_dof = {op.dof_active, op.dof_near_focus, op.dof_far_focus, op.dof_near_scale, op.dof_radius_scale};
             player_car_dof_target = op.dof_car_z > 0.f ? r_src : nullptr;
             player_car_dof_z = op.dof_car_z;
-            filter_scene(r_src, op.width, op.height, log);
+            filter_scene(r_src, op.width, op.height, log, replay_mesh);
             pending_dof = {};
             player_car_dof_target = nullptr;
             player_car_dof_z = 0.f;
@@ -3731,28 +3733,41 @@ void XboxGraphics::poll_interpolation(std::ostream& log, bool idle_wait)
     if (interp.next_present_ns > 0 && now + 150000ull < interp.next_present_ns)
         return;
 
+    // A busy flip must not force another full replay less than one guest
+    // tick after the previous one. Leave room for simulation while overloaded.
+    if (!idle_wait && interp.last_rendered_guest_frame && interp.ready.size() > 1 &&
+        interp.ready[interp.ready.size() - 2]->guest_frame == interp.last_rendered_guest_frame + 1 &&
+        now < interp.guest_frame_start_ns + interp.guest_period_ns &&
+        interp.guest_frame_work_ns + interp.replay_cost_ns > double(interp.guest_period_ns))
+        return;
+
     // Monotonic display clock held smoothly 1 guest step behind real time.
     const uint64_t lag_ns = uint64_t(interp.smooth_period_ns > 1000000.0 ? interp.smooth_period_ns : double(k_default_period_ns));
     const uint64_t raw_render_ns = now > lag_ns ? (now - lag_ns) : 0ull;
-    const uint64_t render_ns = (std::max)(raw_render_ns, interp.last_render_clock_ns);
+    uint64_t render_ns = (std::max)(raw_render_ns, interp.last_render_clock_ns);
+    if (!idle_wait && interp.ready.size() > 1)
+        render_ns = (std::max)(render_ns, interp.ready[interp.ready.size() - 2]->time_ns);
     interp.last_render_clock_ns = render_ns;
 
-    // Advance through contiguous [t_start_ns, time_ns] intervals without ever reversing t.
-    while (interp.ready.size() > 1)
+    // A recording with invalidated static buffers cannot be replayed. Retire
+    // it even if it never reached the screen, so it cannot stall the queue.
+    while (!interp.ready.empty())
     {
         const auto& front = *interp.ready.front();
-        if (render_ns >= front.time_ns && front.presented_once)
-        {
-            interp.pool.push_back(std::move(interp.ready.front()));
-            interp.ready.pop_front();
-        }
-        else
-        {
+        const bool superseded = interp.ready.size() > 1 && render_ns >= interp.ready[1]->time_ns;
+        const bool finished = interp.ready.size() > 1 && front.presented_once && render_ns >= front.time_ns;
+        if (front.static_cache_generation == static_cache_generation && !superseded && !finished)
             break;
-        }
+        interp.pool.push_back(std::move(interp.ready.front()));
+        interp.ready.pop_front();
     }
+    if (interp.ready.empty())
+        return;
 
     auto& rec = *interp.ready.front();
+    // Only idle time may be spent on extra views of a frame already shown.
+    if (!idle_wait && rec.presented_once)
+        return;
     const uint64_t len = rec.length_ns ? rec.length_ns : k_default_period_ns;
     const uint64_t t_end = rec.time_ns;
     const uint64_t t_start = rec.t_start_ns ? rec.t_start_ns : (t_end > len ? (t_end - len) : 0ull);
@@ -3775,8 +3790,7 @@ void XboxGraphics::poll_interpolation(std::ostream& log, bool idle_wait)
     if (rec.presented_once && interp.guest_vblank_ns > 0)
     {
         const uint64_t est_cost = need_replay ? uint64_t(interp.replay_cost_ns) : 250000ull;
-        const uint64_t reserve = idle_wait ? 500000ull : (uint64_t(interp.guest_frame_work_ns) + 1500000ull);
-        if (now + est_cost + reserve >= interp.guest_vblank_ns)
+        if (now + est_cost + 500000ull >= interp.guest_vblank_ns)
             return;
     }
 

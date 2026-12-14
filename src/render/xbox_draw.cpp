@@ -4641,13 +4641,25 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 rt_dynamic_mesh.tri_attrs.clear();
                 rt_dynamic_target = color_target;
             }
+            // Match the per-frame geometry upload limits in rtgi.cpp.
+            constexpr uint32_t max_rt_verts = 131072u;
+            constexpr uint32_t max_rt_tris = 98304u;
             const uint32_t rt_chunk_first_vert = uint32_t(dst_rt->positions.size());
             const uint32_t rt_chunk_first_tri = uint32_t(dst_rt->tri_attrs.size());
             using namespace DirectX;
             XMFLOAT4X4 mv_t(mv.data()), inv_v(current_inv_view.data());
             const auto world_m = XMMatrixTranspose(XMLoadFloat4x4(&mv_t)) * XMLoadFloat4x4(&inv_v);
-            if (!XMMatrixIsNaN(world_m) && !XMMatrixIsInfinite(world_m))
+            if (rt_chunk_first_vert < max_rt_verts && rt_chunk_first_tri < max_rt_tris &&
+                !XMMatrixIsNaN(world_m) && !XMMatrixIsInfinite(world_m))
             {
+                // Frame resets retain these buffers. Reserving each draw's exact
+                // size would repeatedly copy the entire grid as more cars appear.
+                if (rt_chunk_first_vert == 0)
+                {
+                    dst_rt->positions.reserve(max_rt_verts);
+                    dst_rt->indices.reserve(max_rt_tris * 3u);
+                    dst_rt->tri_attrs.reserve(max_rt_tris);
+                }
                 XMFLOAT4X4 wm{};
                 XMStoreFloat4x4(&wm, world_m);
                 const float* w = &wm._11;
@@ -4739,9 +4751,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 {
                     const size_t tri_count = idx_count / 3u;
                     if (!pos_count || !tri_count) return;
-                    if (dst_rt->positions.size() + pos_count > 131072u) return;
-                    if (dst_rt->tri_attrs.size() + tri_count > 98304u) return;
-                    const uint32_t base_v = uint32_t(dst_rt->positions.size());
+                    if (pos_count > max_rt_verts - rt_chunk_first_vert || tri_count > max_rt_tris - rt_chunk_first_tri) return;
+                    const uint32_t base_v = rt_chunk_first_vert;
                     dst_rt->positions.resize(base_v + pos_count);
                     for (size_t i = 0; i < pos_count; ++i)
                     {
@@ -4751,8 +4762,6 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                             lx * w[1] + ly * w[5] + lz * w[9] + w[13],
                             lx * w[2] + ly * w[6] + lz * w[10] + w[14]};
                     }
-                    dst_rt->indices.reserve(dst_rt->indices.size() + tri_count * 3u);
-                    dst_rt->tri_attrs.reserve(dst_rt->tri_attrs.size() + tri_count);
                     for (size_t t = 0; t < tri_count; ++t)
                     {
                         const uint32_t i0 = idx_ptr[t * 3u], i1 = idx_ptr[t * 3u + 1u], i2 = idx_ptr[t * 3u + 2u];
@@ -4791,9 +4800,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     // Dynamic uncached draw (e.g. deforming or non-static car/showroom buffers).
                     auto emit_raw = [&](auto get_pos, size_t vcount)
                     {
-                        if (vcount < 3) return;
-                        if (dst_rt->positions.size() + vcount > 131072u) return;
-                        const uint32_t base_v = uint32_t(dst_rt->positions.size());
+                        if (vcount < 3 || vcount > max_rt_verts - rt_chunk_first_vert) return;
+                        const uint32_t base_v = rt_chunk_first_vert;
                         dst_rt->positions.resize(base_v + vcount);
                         for (size_t i = 0; i < vcount; ++i)
                         {
@@ -4806,7 +4814,6 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         auto push_tri = [&](uint32_t a, uint32_t b, uint32_t c)
                         {
                             if (a >= vcount || b >= vcount || c >= vcount || a == b || b == c || a == c) return;
-                            if (dst_rt->tri_attrs.size() >= 98304u) return;
                             const auto& p0 = dst_rt->positions[base_v + a];
                             const auto& p1 = dst_rt->positions[base_v + b];
                             const auto& p2 = dst_rt->positions[base_v + c];
@@ -4825,7 +4832,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         };
                         if (indexed_strip && strip_indices.size() >= 3)
                         {
-                            for (size_t t = 0; t + 2 < strip_indices.size(); ++t)
+                            for (size_t t = 0; t + 2 < strip_indices.size() && dst_rt->tri_attrs.size() < max_rt_tris; ++t)
                             {
                                 uint32_t i0 = strip_indices[t], i1 = strip_indices[t + 1], i2 = strip_indices[t + 2];
                                 if (t & 1u) std::swap(i0, i1);
@@ -4834,7 +4841,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         }
                         else if (strip)
                         {
-                            for (size_t t = 0; t + 2 < vcount; ++t)
+                            for (size_t t = 0; t + 2 < vcount && dst_rt->tri_attrs.size() < max_rt_tris; ++t)
                             {
                                 uint32_t i0 = uint32_t(t), i1 = uint32_t(t + 1), i2 = uint32_t(t + 2);
                                 if (t & 1u) std::swap(i0, i1);
@@ -4843,19 +4850,20 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                         }
                         else if (primitive == 5)
                         {
-                            for (size_t t = 0; t + 2 < vcount; t += 3)
+                            for (size_t t = 0; t + 2 < vcount && dst_rt->tri_attrs.size() < max_rt_tris; t += 3)
                                 push_tri(uint32_t(t), uint32_t(t + 1), uint32_t(t + 2));
                         }
                         else if (primitive == 7)
                         {
-                            for (size_t t = 1; t + 1 < vcount; ++t)
+                            for (size_t t = 1; t + 1 < vcount && dst_rt->tri_attrs.size() < max_rt_tris; ++t)
                                 push_tri(0u, uint32_t(t), uint32_t(t + 1));
                         }
                         else if (primitive == 8)
                         {
-                            for (size_t t = 0; t + 3 < vcount; t += 4)
+                            for (size_t t = 0; t + 3 < vcount && dst_rt->tri_attrs.size() < max_rt_tris; t += 4)
                             {
                                 push_tri(uint32_t(t), uint32_t(t + 1), uint32_t(t + 2));
+                                if (dst_rt->tri_attrs.size() >= max_rt_tris) break;
                                 push_tri(uint32_t(t), uint32_t(t + 2), uint32_t(t + 3));
                             }
                         }
