@@ -1496,7 +1496,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             if (!rtgi_logged_status && rtgi_output)
             {
                 log << rtgi->status_message() << " (" << (parked ? "parked" : "race")
-                    << ", " << (dyn_mesh ? dyn_mesh->tri_attrs.size() : 0) << " dynamic triangles, reflections "
+                    << ", " << (dyn_mesh ? dyn_mesh->triangles() : 0) << " dynamic triangles, reflections "
                     << (rtgi_refl_output ? "on" : "off") << ").\n" << std::flush;
                 rtgi_logged_status = true;
             }

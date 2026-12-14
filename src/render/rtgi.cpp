@@ -25,6 +25,103 @@
 namespace sgt::host
 {
 
+// The hit shader normalizes only the faces a ray hits. Keep tiny valid
+// faces above its fallback threshold, including interpolated replay meshes.
+bool RtDynamicMesh::triangle_normal(const Position& p0, const Position& p1, const Position& p2, RtTriangleAttr& attr)
+{
+    const float e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
+    const float e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
+    attr.nx = e1y * e2z - e1z * e2y;
+    attr.ny = e1z * e2x - e1x * e2z;
+    attr.nz = e1x * e2y - e1y * e2x;
+    const float length2 = attr.nx * attr.nx + attr.ny * attr.ny + attr.nz * attr.nz;
+    if (!(length2 > 1e-12f)) return false;
+    if (length2 < 1e-8f)
+    {
+        attr.nx *= 128.f;
+        attr.ny *= 128.f;
+        attr.nz *= 128.f;
+    }
+    return true;
+}
+
+// Also used in place when a direct frame needs exact compaction. Output
+// indices can only move toward the front, so unread source faces are safe.
+static size_t transform_range(const RtMeshRange& range, const RtDynamicMesh::Position* vertices,
+                              const uint32_t* input, RtDynamicMesh::Position* output,
+                              uint32_t* indices, RtTriangleAttr* attrs)
+{
+    const auto& w = range.world;
+    for (uint32_t i = 0; i < range.vertex_count; ++i)
+    {
+        const float x = vertices[i][0], y = vertices[i][1], z = vertices[i][2];
+        output[i] = {
+            x * w[0] + y * w[4] + z * w[8] + w[12],
+            x * w[1] + y * w[5] + z * w[9] + w[13],
+            x * w[2] + y * w[6] + z * w[10] + w[14]};
+    }
+    size_t written = 0;
+    for (uint32_t t = 0; t < range.triangle_count; ++t)
+    {
+        const uint32_t i = input[t * 3], j = input[t * 3 + 1], k = input[t * 3 + 2];
+        if (i >= range.vertex_count || j >= range.vertex_count || k >= range.vertex_count) continue;
+        RtTriangleAttr attr;
+        if (!RtDynamicMesh::triangle_normal(output[i], output[j], output[k], attr)) continue;
+        attr.packed_albedo = range.albedo;
+        indices[written * 3] = range.first_vertex + i;
+        indices[written * 3 + 1] = range.first_vertex + j;
+        indices[written * 3 + 2] = range.first_vertex + k;
+        attrs[written++] = attr;
+    }
+    return written;
+}
+
+void RtDynamicMesh::finish_on_cpu()
+{
+    if (ranges.empty()) return;
+    tri_attrs.resize(triangles());
+    size_t written = 0;
+    for (const auto& range : ranges)
+    {
+        auto* verts = positions.data() + range.first_vertex;
+        written += transform_range(range, verts, indices.data() + range.first_triangle * 3, verts,
+                                   indices.data() + written * 3, tri_attrs.data() + written);
+    }
+    indices.resize(written * 3);
+    tri_attrs.resize(written);
+    ranges.clear();
+}
+
+void RtDynamicMesh::append(const std::vector<Position>& vertices, const std::vector<uint32_t>& local_indices,
+                           const float* world, uint32_t albedo, bool gpu_transform)
+{
+    const size_t count = local_indices.size() / 3;
+    if (!count || vertices.empty() || vertices.size() > max_vertices - positions.size()) return;
+    // The GPU leaves holes for degenerate faces. Compact before they can
+    // displace a draw that fit in the original frame's triangle budget.
+    if (count > max_triangles - triangles() || ranges.size() == max_ranges || !gpu_transform)
+        finish_on_cpu();
+    if (count > max_triangles - triangles()) return;
+    RtMeshRange range{uint32_t(positions.size()), uint32_t(vertices.size()), uint32_t(triangles()), uint32_t(count), {}, albedo};
+    std::memcpy(range.world.data(), world, sizeof(range.world));
+    if (gpu_transform && (positions.empty() || !ranges.empty()))
+    {
+        positions.insert(positions.end(), vertices.begin(), vertices.end());
+        indices.insert(indices.end(), local_indices.begin(), local_indices.begin() + count * 3);
+        ranges.push_back(range);
+        return;
+    }
+
+    positions.resize(range.first_vertex + range.vertex_count);
+    indices.resize((range.first_triangle + count) * 3);
+    tri_attrs.resize(range.first_triangle + count);
+    const auto written = transform_range(range, vertices.data(), local_indices.data(),
+                                         positions.data() + range.first_vertex, indices.data() + range.first_triangle * 3,
+                                         tri_attrs.data() + range.first_triangle);
+    indices.resize((range.first_triangle + written) * 3);
+    tri_attrs.resize(range.first_triangle + written);
+}
+
 #ifdef _WIN32
 namespace
 {
@@ -36,8 +133,8 @@ using NativeCompute = bool (SDLCALL*)(SDL_GPUCommandBuffer*, SDL_GPUTexture**, U
 constexpr uint32_t kFrameRing = 3u;
 constexpr uint32_t kCacheWords = (1u << 19) * 6u; // common_radiance_cache.hlsl
 constexpr uint32_t kProbeBytes = 32u;
-constexpr uint32_t kMaxDynamicVerts = 131072u;
-constexpr uint32_t kMaxDynamicTris = 98304u;
+constexpr uint32_t kMaxDynamicVerts = RtDynamicMesh::max_vertices;
+constexpr uint32_t kMaxDynamicTris = RtDynamicMesh::max_triangles;
 constexpr uint32_t kMaxDynamicIndices = kMaxDynamicTris * 3u;
 // The low 24 bits of the DXR instance ID hold the first triangle attribute.
 constexpr uint32_t kStaticAttrOffset = kFrameRing * kMaxDynamicTris;
@@ -228,7 +325,8 @@ struct RtgiSystem::Impl
     ComPtr<ID3D12RootSignature> root_sig;
     ComPtr<ID3D12PipelineState> pso_place, pso_trace, pso_filter;
     ComPtr<ID3D12PipelineState> pso_integrate, pso_temporal, pso_denoise;
-    ComPtr<ID3D12PipelineState> pso_reflect;
+    ComPtr<ID3D12PipelineState> pso_reflect, pso_mesh;
+    ComPtr<ID3D12Resource> world_vertices, world_indices;
     ComPtr<ID3D12DescriptorHeap> srv_uav_heap;
     uint32_t desc_inc = 0;
 
@@ -260,7 +358,7 @@ struct RtgiSystem::Impl
     uint32_t tri_attrs_static_cap = 0;
     bool tri_attrs_static_dirty = false;
     std::array<ComPtr<ID3D12Resource>, kFrameRing> tri_attrs_dyn_upload;
-    std::array<RtTriangleAttr*, kFrameRing> tri_attrs_dyn_mapped{};
+    std::array<void*, kFrameRing> tri_attrs_dyn_mapped{};
 
     // Dynamic mesh per-frame ring buffers + dynamic BLAS + TLAS.
     std::array<ComPtr<ID3D12Resource>, kFrameRing> dyn_vb_upload;
@@ -287,6 +385,7 @@ struct RtgiSystem::Impl
 
     uint32_t frame_ring_cursor = 0;
     bool resources_in_flight = false;
+    bool reported_mesh_transform = false;
     uint32_t history_slot = 0;
     bool history_valid = false;
 
@@ -384,7 +483,7 @@ struct RtgiSystem::Impl
             {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 8, 0, 0},
             {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3, 0, 2}};
 
-        D3D12_ROOT_PARAMETER params[4]{};
+        D3D12_ROOT_PARAMETER params[10]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         params[0].Descriptor.ShaderRegister = 0;
         params[0].Descriptor.RegisterSpace = 0;
@@ -401,6 +500,15 @@ struct RtgiSystem::Impl
         params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[3].Constants = {1, 0, 4}; // b1: grid dimensions, adaptive capacity and pass phase
 
+        // Direct root descriptors for mesh preparation (t10..12, u5..7).
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            params[4 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            params[4 + i].Descriptor.ShaderRegister = 10 + i;
+            params[7 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+            params[7 + i].Descriptor.ShaderRegister = 5 + i;
+        }
+
         D3D12_STATIC_SAMPLER_DESC samplers[2]{};
         samplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         samplers[0].AddressU = samplers[0].AddressV = samplers[0].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -415,7 +523,7 @@ struct RtgiSystem::Impl
         samplers[1].ShaderRegister = 1;
 
         D3D12_ROOT_SIGNATURE_DESC rs_desc{};
-        rs_desc.NumParameters = 4;
+        rs_desc.NumParameters = UINT(std::size(params));
         rs_desc.pParameters = params;
         rs_desc.NumStaticSamplers = 2;
         rs_desc.pStaticSamplers = samplers;
@@ -579,9 +687,29 @@ struct RtgiSystem::Impl
             cb_resources[i]->Map(0, nullptr, &p);
             cb_mapped[i] = static_cast<RtgiConstantsGpu*>(p);
             tri_attrs_dyn_upload[i]->Map(0, nullptr, &p);
-            tri_attrs_dyn_mapped[i] = static_cast<RtTriangleAttr*>(p);
+            tri_attrs_dyn_mapped[i] = p;
             tlas_instances_upload[i]->Map(0, nullptr, &p);
             tlas_instances_mapped[i] = static_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(p);
+        }
+
+        // Optional scratch space for the direct race path. The command queue
+        // consumes both buffers in the BLAS build before the next dispatch.
+        if (load_pso("rtgi_mesh", pso_mesh))
+        {
+            const auto scratch = [&](uint64_t size)
+            {
+                return create_buffer(device5.Get(), size, D3D12_HEAP_TYPE_DEFAULT,
+                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            };
+            world_vertices = scratch(uint64_t(kMaxDynamicVerts) * sizeof(RtDynamicMesh::Position));
+            world_indices = scratch(uint64_t(kMaxDynamicIndices) * sizeof(uint32_t));
+            if (!world_vertices || !world_indices)
+            {
+                world_vertices.Reset();
+                world_indices.Reset();
+                pso_mesh.Reset();
+            }
         }
 
         // Initial combined triangle-attributes buffer (0 static tris + kFrameRing * kMaxDynamicTris dynamic slices).
@@ -598,7 +726,7 @@ struct RtgiSystem::Impl
         tri_attrs_static_cap = (std::max)(required_static_tris, 65536u);
         const uint64_t total_tris = uint64_t(tri_attrs_static_cap) + kStaticAttrOffset;
         tri_attrs_buffer = create_buffer(device5.Get(), total_tris * sizeof(RtTriangleAttr),
-                                         D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
+                                         D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         if (!tri_attrs_buffer)
         {
@@ -779,6 +907,7 @@ struct RtgiSystem::Impl
         uint32_t dyn_verts = 0;
         uint32_t dyn_indices = 0;
         uint32_t dyn_tris = 0;
+        uint32_t mesh_ranges = 0;
         bool use_static = false;
         bool use_dynamic = false;
         bool clear_hash = false;
@@ -831,6 +960,34 @@ struct RtgiSystem::Impl
         write_tex2d_srv(device5.Get(), input2, cpu_at(base + 1));
         write_tex2d_uav(device5.Get(), output, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(base + 2));
         cmd->SetComputeRootDescriptorTable(2, gpu_at(base));
+    }
+
+    void transform_meshes(ID3D12GraphicsCommandList4* cmd, uint32_t slot, uint32_t ranges)
+    {
+        ID3D12Resource* outputs[] = {world_vertices.Get(), world_indices.Get(), tri_attrs_buffer.Get()};
+        D3D12_RESOURCE_BARRIER barriers[3]{};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            auto& b = barriers[i];
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource = outputs[i];
+            b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            b.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        }
+        cmd->ResourceBarrier(3, barriers);
+        cmd->SetComputeRootSignature(root_sig.Get());
+        cmd->SetPipelineState(pso_mesh.Get());
+        cmd->SetComputeRootShaderResourceView(4, dyn_vb_upload[slot]->GetGPUVirtualAddress());
+        cmd->SetComputeRootShaderResourceView(5, dyn_ib_upload[slot]->GetGPUVirtualAddress());
+        cmd->SetComputeRootShaderResourceView(6, tri_attrs_dyn_upload[slot]->GetGPUVirtualAddress());
+        cmd->SetComputeRootUnorderedAccessView(7, world_vertices->GetGPUVirtualAddress());
+        cmd->SetComputeRootUnorderedAccessView(8, world_indices->GetGPUVirtualAddress());
+        const auto offset = uint64_t(slot) * kMaxDynamicTris * sizeof(RtTriangleAttr);
+        cmd->SetComputeRootUnorderedAccessView(9, tri_attrs_buffer->GetGPUVirtualAddress() + offset);
+        cmd->Dispatch(ranges, 1, 1);
+        for (auto& b : barriers) std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        cmd->ResourceBarrier(3, barriers);
     }
 
     static bool SDLCALL dispatch_callback(void*, void* raw_cmd, void** resources, Uint32 count, void* userdata)
@@ -901,7 +1058,8 @@ struct RtgiSystem::Impl
         }
 
         // 3. Copy static and/or dynamic triangle attributes into combined GPU buffer.
-        if (self.tri_attrs_static_dirty || ctx.use_dynamic)
+        const bool upload_attrs = ctx.use_dynamic && !ctx.mesh_ranges;
+        if (self.tri_attrs_static_dirty || upload_attrs)
         {
             D3D12_RESOURCE_BARRIER b{};
             b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -918,7 +1076,7 @@ struct RtgiSystem::Impl
                                       uint64_t(self.static_tri_count) * sizeof(RtTriangleAttr));
                 self.tri_attrs_static_dirty = false;
             }
-            if (ctx.use_dynamic && ctx.dyn_tris > 0)
+            if (upload_attrs)
             {
                 cmd->CopyBufferRegion(self.tri_attrs_buffer.Get(),
                                       uint64_t(dyn_attr_offset) * sizeof(RtTriangleAttr),
@@ -934,8 +1092,10 @@ struct RtgiSystem::Impl
         // 4. Build per-frame dynamic BLAS (cars + showroom/garage meshes).
         if (ctx.use_dynamic)
         {
-            const auto geom = triangle_geometry(self.dyn_vb_upload[slot].Get(), ctx.dyn_verts,
-                                                self.dyn_ib_upload[slot].Get(), ctx.dyn_indices);
+            if (ctx.mesh_ranges) self.transform_meshes(cmd.Get(), slot, ctx.mesh_ranges);
+            auto* vb = ctx.mesh_ranges ? self.world_vertices.Get() : self.dyn_vb_upload[slot].Get();
+            auto* ib = ctx.mesh_ranges ? self.world_indices.Get() : self.dyn_ib_upload[slot].Get();
+            const auto geom = triangle_geometry(vb, ctx.dyn_verts, ib, ctx.dyn_indices);
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
             build.DestAccelerationStructureData = self.dyn_blas[slot]->GetGPUVirtualAddress();
             build.ScratchAccelerationStructureData = self.dyn_blas_scratch[slot]->GetGPUVirtualAddress();
@@ -1110,10 +1270,11 @@ struct RtgiSystem::Impl
         uint32_t dyn_verts = 0;
         uint32_t dyn_indices = 0;
         uint32_t dyn_tris = 0;
-        if (dynamic_mesh && !dynamic_mesh->positions.empty() && !dynamic_mesh->indices.empty() && !dynamic_mesh->tri_attrs.empty())
+        const auto mesh_ranges = dynamic_mesh ? uint32_t(dynamic_mesh->ranges.size()) : 0u;
+        if (dynamic_mesh && !dynamic_mesh->positions.empty() && !dynamic_mesh->indices.empty())
         {
             dyn_verts = (std::min)(uint32_t(dynamic_mesh->positions.size()), kMaxDynamicVerts);
-            dyn_tris = (std::min)(uint32_t(dynamic_mesh->tri_attrs.size()), kMaxDynamicTris);
+            dyn_tris = (std::min)(uint32_t(mesh_ranges ? dynamic_mesh->triangles() : dynamic_mesh->tri_attrs.size()), kMaxDynamicTris);
             dyn_indices = (std::min)(uint32_t(dynamic_mesh->indices.size()), dyn_tris * 3u);
             dyn_tris = dyn_indices / 3u;
             dyn_indices = dyn_tris * 3u;
@@ -1132,7 +1293,12 @@ struct RtgiSystem::Impl
         {
             std::memcpy(dyn_vb_mapped[slot], dynamic_mesh->positions.data(), size_t(dyn_verts) * sizeof(std::array<float, 3>));
             std::memcpy(dyn_ib_mapped[slot], dynamic_mesh->indices.data(), size_t(dyn_indices) * sizeof(uint32_t));
-            std::memcpy(tri_attrs_dyn_mapped[slot], dynamic_mesh->tri_attrs.data(), size_t(dyn_tris) * sizeof(RtTriangleAttr));
+            // The CPU path uploads attributes. The compute path reuses that
+            // upload space for a smaller list of per-draw transforms instead.
+            if (mesh_ranges)
+                std::memcpy(tri_attrs_dyn_mapped[slot], dynamic_mesh->ranges.data(), size_t(mesh_ranges) * sizeof(RtMeshRange));
+            else
+                std::memcpy(tri_attrs_dyn_mapped[slot], dynamic_mesh->tri_attrs.data(), size_t(dyn_tris) * sizeof(RtTriangleAttr));
         }
 
         // Fill per-frame constant buffer.
@@ -1178,6 +1344,7 @@ struct RtgiSystem::Impl
         ctx.dyn_verts = dyn_verts;
         ctx.dyn_indices = dyn_indices;
         ctx.dyn_tris = dyn_tris;
+        ctx.mesh_ranges = mesh_ranges;
         ctx.use_static = use_static;
         ctx.use_dynamic = use_dynamic;
         ctx.clear_hash = hash_needs_clear || params.reset_radiance_cache;
@@ -1197,6 +1364,14 @@ struct RtgiSystem::Impl
         if (!run_compute(command, textures, 6, &Impl::dispatch_callback, &ctx))
         {
             return nullptr;
+        }
+
+        if (mesh_ranges && !reported_mesh_transform)
+        {
+            if (SDL_getenv("SGT_VERIFY_SCENES"))
+                SDL_Log("Aether GI prepared %u indexed meshes on the GPU (%u vertices, %u triangles).",
+                        mesh_ranges, dyn_verts, dyn_tris);
+            reported_mesh_transform = true;
         }
 
         if (ssr_surface && sdl_refl_output && pso_reflect)
@@ -1250,6 +1425,14 @@ RtgiSystem::RtgiSystem(SDL_GPUDevice* device) : impl(std::make_unique<Impl>(devi
 RtgiSystem::~RtgiSystem() = default;
 
 bool RtgiSystem::supported() const { return impl && impl->is_supported; }
+bool RtgiSystem::can_transform_meshes() const
+{
+#ifdef _WIN32
+    return supported() && impl->pso_mesh && impl->static_blas;
+#else
+    return false;
+#endif
+}
 const char* RtgiSystem::status_message() const { return impl ? impl->status.c_str() : "Aether GI uninitialized"; }
 unsigned RtgiSystem::width() const
 {

@@ -26,18 +26,41 @@ struct RtStaticCourseMesh
     std::vector<RtTriangleAttr> tri_attrs;
 };
 
+// One workgroup per indexed draw. Local positions and indices are copied
+// before the geometry cache can be evicted. Layout matches rtgi_mesh.comp.
+struct RtMeshRange
+{
+    uint32_t first_vertex, vertex_count, first_triangle, triangle_count;
+    std::array<float, 16> world;
+    uint32_t albedo;
+};
+static_assert(sizeof(RtMeshRange) == 84);
+
 struct RtDynamicMesh
 {
-    std::vector<std::array<float, 3>> positions;
+    using Position = std::array<float, 3>;
+    static constexpr uint32_t max_vertices = 131072;
+    static constexpr uint32_t max_triangles = 98304;
+    static constexpr size_t max_ranges = max_triangles * sizeof(RtTriangleAttr) / sizeof(RtMeshRange);
+
+    std::vector<Position> positions;
     std::vector<uint32_t> indices;
     std::vector<RtTriangleAttr> tri_attrs;
+    std::vector<RtMeshRange> ranges;
 
     void clear()
     {
         positions.clear();
         indices.clear();
         tri_attrs.clear();
+        ranges.clear();
     }
+
+    size_t triangles() const { return indices.size() / 3; }
+    void finish_on_cpu();
+    void append(const std::vector<Position>& vertices, const std::vector<uint32_t>& local_indices,
+                const float* world, uint32_t albedo, bool gpu_transform);
+    static bool triangle_normal(const Position& p0, const Position& p1, const Position& p2, RtTriangleAttr& attr);
 };
 
 struct RtgiLocalLight
@@ -100,6 +123,7 @@ public:
     RtgiSystem& operator=(const RtgiSystem&) = delete;
 
     bool supported() const;
+    bool can_transform_meshes() const;
     const char* status_message() const;
     unsigned width() const;
     unsigned height() const;

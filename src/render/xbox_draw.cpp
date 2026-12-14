@@ -4553,16 +4553,15 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             }
             else if (rt_dynamic_target != color_target)
             {
-                rt_dynamic_mesh.positions.clear();
-                rt_dynamic_mesh.indices.clear();
-                rt_dynamic_mesh.tri_attrs.clear();
+                rt_dynamic_mesh.clear();
                 rt_dynamic_target = color_target;
             }
             // Match the per-frame geometry upload limits in rtgi.cpp.
-            constexpr uint32_t max_rt_verts = 131072u;
-            constexpr uint32_t max_rt_tris = 98304u;
+            constexpr uint32_t max_rt_verts = sgt::host::RtDynamicMesh::max_vertices;
+            constexpr uint32_t max_rt_tris = sgt::host::RtDynamicMesh::max_triangles;
+            if (dst_rt->triangles() == max_rt_tris) dst_rt->finish_on_cpu();
             const uint32_t rt_chunk_first_vert = uint32_t(dst_rt->positions.size());
-            const uint32_t rt_chunk_first_tri = uint32_t(dst_rt->tri_attrs.size());
+            const uint32_t rt_chunk_first_tri = uint32_t(dst_rt->triangles());
             using namespace DirectX;
             XMFLOAT4X4 mv_t(mv.data()), inv_v(current_inv_view.data());
             const auto world_m = XMMatrixTranspose(XMLoadFloat4x4(&mv_t)) * XMLoadFloat4x4(&inv_v);
@@ -4663,83 +4662,21 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     (uint32_t(std::clamp(alb_b, 0.0f, 1.0f) * 255.0f + 0.5f) << 16u) |
                     (uint32_t(std::clamp(emission, 0.0f, 1.0f) * 255.0f + 0.5f) << 24u);
 
-                // The ray hit shader normalizes once, for triangles that rays
-                // actually hit. Keep tiny valid faces above its fallback threshold.
-                const auto triangle_normal = [](const auto& p0, const auto& p1, const auto& p2, sgt::host::RtTriangleAttr& attr) {
-                    const float e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
-                    const float e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
-                    attr.nx = e1y * e2z - e1z * e2y;
-                    attr.ny = e1z * e2x - e1x * e2z;
-                    attr.nz = e1x * e2y - e1y * e2x;
-                    const float length2 = attr.nx * attr.nx + attr.ny * attr.ny + attr.nz * attr.nz;
-                    if (!(length2 > 1e-12f)) return false;
-                    if (length2 < 1e-8f)
-                    {
-                        attr.nx *= 128.f;
-                        attr.ny *= 128.f;
-                        attr.nz *= 128.f;
-                    }
-                    return true;
-                };
-                auto append_indexed_mesh = [&](const std::array<float, 3>* pos_ptr, size_t pos_count,
-                                               const uint32_t* idx_ptr, size_t idx_count)
-                {
-                    const size_t tri_count = idx_count / 3u;
-                    if (!pos_count || !tri_count) return;
-                    if (pos_count > max_rt_verts - rt_chunk_first_vert || tri_count > max_rt_tris - rt_chunk_first_tri) return;
-                    const uint32_t base_v = rt_chunk_first_vert;
-                    dst_rt->positions.resize(base_v + pos_count);
-                    for (size_t i = 0; i < pos_count; ++i)
-                    {
-                        const float lx = pos_ptr[i][0], ly = pos_ptr[i][1], lz = pos_ptr[i][2];
-                        dst_rt->positions[base_v + i] = {
-                            lx * w[0] + ly * w[4] + lz * w[8] + w[12],
-                            lx * w[1] + ly * w[5] + lz * w[9] + w[13],
-                            lx * w[2] + ly * w[6] + lz * w[10] + w[14]};
-                    }
-                    // Allocate the whole indexed draw once. Compact in place
-                    // when a strip has degenerate triangles or invalid indices.
-                    const size_t first_index = dst_rt->indices.size();
-                    dst_rt->indices.resize(first_index + tri_count * 3u);
-                    dst_rt->tri_attrs.resize(rt_chunk_first_tri + tri_count);
-                    auto* indices = dst_rt->indices.data() + first_index;
-                    auto* attrs = dst_rt->tri_attrs.data() + rt_chunk_first_tri;
-                    size_t written = 0;
-                    for (size_t t = 0; t < tri_count; ++t)
-                    {
-                        const uint32_t i0 = idx_ptr[t * 3u], i1 = idx_ptr[t * 3u + 1u], i2 = idx_ptr[t * 3u + 2u];
-                        if (i0 >= pos_count || i1 >= pos_count || i2 >= pos_count) continue;
-                        const auto& p0 = dst_rt->positions[base_v + i0];
-                        const auto& p1 = dst_rt->positions[base_v + i1];
-                        const auto& p2 = dst_rt->positions[base_v + i2];
-                        sgt::host::RtTriangleAttr attr;
-                        if (!triangle_normal(p0, p1, p2, attr)) continue;
-                        attr.packed_albedo = packed_albedo;
-                        indices[written * 3u] = base_v + i0;
-                        indices[written * 3u + 1u] = base_v + i1;
-                        indices[written * 3u + 2u] = base_v + i2;
-                        attrs[written++] = attr;
-                    }
-                    if (written < tri_count)
-                    {
-                        dst_rt->indices.resize(first_index + written * 3u);
-                        dst_rt->tri_attrs.resize(rt_chunk_first_tri + written);
-                    }
-                };
-
+                const bool gpu_transform = !record_interp && course_scene && course_shadow_cache.valid &&
+                                           rtgi && rtgi->can_transform_meshes() &&
+                                           _MM_GET_ROUNDING_MODE() == _MM_ROUND_NEAREST;
                 if (static_expanded_entry && !static_expanded_entry->rt_positions.empty() && !static_expanded_entry->rt_indices.empty())
                 {
-                    append_indexed_mesh(static_expanded_entry->rt_positions.data(), static_expanded_entry->rt_positions.size(),
-                                        static_expanded_entry->rt_indices.data(), static_expanded_entry->rt_indices.size());
+                    dst_rt->append(static_expanded_entry->rt_positions, static_expanded_entry->rt_indices, w, packed_albedo, gpu_transform);
                 }
                 else if (direct && direct->rt_positions && direct->rt_indices &&
                          !direct->rt_positions->empty() && !direct->rt_indices->empty())
                 {
-                    append_indexed_mesh(direct->rt_positions->data(), direct->rt_positions->size(),
-                                        direct->rt_indices->data(), direct->rt_indices->size());
+                    dst_rt->append(*direct->rt_positions, *direct->rt_indices, w, packed_albedo, gpu_transform);
                 }
                 else
                 {
+                    dst_rt->finish_on_cpu();
                     // Dynamic uncached draw (e.g. deforming or non-static car/showroom buffers).
                     auto emit_raw = [&](auto get_pos, size_t vcount)
                     {
@@ -4761,7 +4698,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                             const auto& p1 = dst_rt->positions[base_v + b];
                             const auto& p2 = dst_rt->positions[base_v + c];
                             sgt::host::RtTriangleAttr attr;
-                            if (!triangle_normal(p0, p1, p2, attr)) return;
+                            if (!sgt::host::RtDynamicMesh::triangle_normal(p0, p1, p2, attr)) return;
                             attr.packed_albedo = packed_albedo;
                             dst_rt->indices.push_back(base_v + a);
                             dst_rt->indices.push_back(base_v + b);

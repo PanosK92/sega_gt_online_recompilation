@@ -198,6 +198,86 @@ and HUD changes. The order reversed each pair.
 CPU time improved in three of four 16-car pairs. The 95th percentile
 improved in all four. Both six-car pairs improved on both measures.
 
+### Scene lights
+
+The title builds one light per object slot at `0x9df50`. Directional
+lights use the original angle tables. The pitch and yaw update targets
+the hardware slot, but the game reads the resulting vector by source
+index. Specular intensity uses the larger of the red and green inputs.
+
+The native path saves the light for transparent draws at `0x16fd40` and
+preserves the signed index used by `0x16fda0`. Restoring a directional
+light through `0x206300` uses the SDK's reciprocal square root and its
+intermediate float rounding. Allocation, point lights, spotlights and
+full tables retain the original handling.
+
+A temporary comparison ran both paths from the same guest state. All
+640,000 checks agreed on light records, saved indices, device masks,
+registers and live stack values during menu and 16-car race playback.
+
+### Matrices and material lists
+
+The matrix reset at `0x13bc0` loads the original identity matrix and
+the push at `0x14020` still resets it when the stack is full. The wheel
+contact and lamp glare lookup at `0x149d90` compares up to eleven bytes
+of each of twelve names. A temporary check against translated execution
+matched 360,000 calls across these three entry points.
+
+If a material needs a translated shader setup, the native draw loop
+resumes at `0x172d0c` or `0x172d30` with the saved color mask and the
+current material index. The deferred queue at `0x172690` separately
+restores transforms and lights for transparent draws. In a 16-car start,
+35,000 returns matched the expected material address and list offset.
+
+### Aether GI mesh preparation
+
+During direct race rendering, one compute group per indexed mesh transforms
+the vertices, rebases the indices and calculates face normals before the
+DXR acceleration structure is built. The game uploads local geometry and
+one transform and material color per draw. Invalid and degenerate faces
+use three equal indices, preserving the mapping between DXR primitive
+indices and material data.
+
+Recorded frames, uncached geometry and unsupported devices use the CPU
+path. If a frame approaches the triangle limit, the CPU first compacts
+the queued meshes so rejected faces cannot displace later cars. With
+`SGT_VERIFY_SCENES=1` the first GPU batch logs its mesh and triangle counts.
+
+Temporary GPU readbacks across 35 frames with both upload heap types
+matched the CPU output for 2,101,262 vertices and 2,129,790 valid
+triangles, including their order, normals and packed material colors.
+
+### Engine audio
+
+The 12 kHz mono engine streams keep playing when their gain reaches
+zero. The SDL mixer reads the same source frames and advances the
+fractional playback position, then writes silence without filtering.
+Across 7,200 pulls with varying pitch and gain, the audio test matched
+the original samples and queue lengths through 1,749 unmute events.
+
+### Native code and GPU comparison
+
+The same Speed Ring 2002 test compared v1.75 with the scene light,
+matrix, material, audio and GPU changes together. The order alternated
+between pairs. Both runs in each pair had to stay below 18% total
+system CPU use averaged from the countdown through the sample.
+All four 16-car pairs and both six-car pairs met that condition.
+
+| Mean per real frame | v1.75 | Updated |
+| --- | ---: | ---: |
+| 16 cars, game thread | 14.5 ms | 13.6 ms |
+| 16 cars, presentation thread | 1.3 ms | 1.6 ms |
+| 16 cars, total CPU | 15.8 ms | 15.2 ms |
+| 16 cars, median render interval | 16.9 ms | 16.2 ms |
+| 16 cars, 95th percentile render interval | 21.2 ms | 22.4 ms |
+| 6 cars, total CPU | 11.3 ms | 10.7 ms |
+
+Three of the four 16-car pairs improved on CPU time. In the third,
+the updated build kept interpolating throughout the start. CPU time
+rose from 14.7 to 17.1 ms and the 95th percentile render interval rose
+from 19.3 to 27.4 ms. The table includes that pair. Both six-car
+pairs improved.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions

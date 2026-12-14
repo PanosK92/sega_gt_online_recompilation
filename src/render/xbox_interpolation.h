@@ -373,9 +373,7 @@ struct XboxFrameRecording
         dynamic_vb.clear();
         dynamic_ib.clear();
         shadow_casters.clear();
-        rt_dynamic_mesh.positions.clear();
-        rt_dynamic_mesh.indices.clear();
-        rt_dynamic_mesh.tri_attrs.clear();
+        rt_dynamic_mesh.clear();
         rt_dynamic_chunks.clear();
         curr_camera = {};
         prev_camera = {};

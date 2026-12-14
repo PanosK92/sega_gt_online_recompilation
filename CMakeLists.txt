@@ -464,6 +464,7 @@ if(WIN32)
         compile_rt_compute_shader(rt_gi_${PASS} "${SPARTAN_DIR}/rt_gi_${PASS}.hlsl"
             DEPENDS ${RTGI_DEPS} "${SPARTAN_DIR}/bindings.hlsli")
     endforeach()
+    compile_rt_compute_shader(rtgi_mesh "${SHADER_SRC_DIR}/rtgi_mesh.comp.hlsl")
     compile_rt_compute_shader(rtgi_reflect "${SHADER_SRC_DIR}/rtgi_reflect.comp.hlsl" DEPENDS ${RTGI_DEPS})
 endif()
 

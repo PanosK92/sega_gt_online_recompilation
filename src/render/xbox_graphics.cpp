@@ -1221,9 +1221,7 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
     filtered_scene_output = nullptr;
     shadow_casters.clear();
     shadow_casters_target = nullptr;
-    rt_dynamic_mesh.positions.clear();
-    rt_dynamic_mesh.indices.clear();
-    rt_dynamic_mesh.tri_attrs.clear();
+    rt_dynamic_mesh.clear();
     rt_dynamic_target = nullptr;
     split_shadow_viewports.clear();
     last_split_stage_slot = 0;
