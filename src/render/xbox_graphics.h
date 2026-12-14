@@ -249,6 +249,7 @@ class XboxGraphics
     uint64_t profile_rendered_cubes = 0;
     uint64_t profile_comparisons = 0, profile_equal_bytes = 0, profile_compare_ns = 0;
     uint64_t profile_direct_bytes = 0, profile_direct_ranges = 0;
+    uint64_t profile_frames = 0, profile_completed_draws = 0;
     uint64_t profile_draws = 0, profile_vertices = 0, profile_uploads = 0, profile_vertex_bytes = 0;
     uint64_t completed_draw_count = 0;
     uint64_t car_submission_count = 0;
@@ -1148,6 +1149,8 @@ class XboxGraphics
     static constexpr unsigned headlight_shadow_size = 1024;
     static constexpr unsigned headlight_atlas_cols = 3;
     static constexpr unsigned headlight_atlas_rows = 2;
+    SDL_GPUBuffer* shadow_arguments = nullptr;
+    SDL_GPUTransferBuffer* shadow_argument_upload = nullptr;
     SDL_GPUTexture* sun_shadow_atlas = nullptr;
     SDL_GPUTexture* player_shadow_map = nullptr;
     SDL_GPUTexture* point_shadow_atlas = nullptr;

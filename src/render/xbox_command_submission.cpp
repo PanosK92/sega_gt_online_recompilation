@@ -639,6 +639,7 @@ void XboxGraphics::begin_race_profile()
     profile_specular_packets = {};
     profile_texture_uploads = profile_texture_buffer_creates = 0;
     profile_direct_ranges = profile_direct_bytes = 0;
+    profile_frames = profile_completed_draws = 0;
     profile_draws = profile_vertices = profile_color_vertices = profile_normal_vertices = profile_uploads = profile_vertex_bytes = 0;
     profile_texgen_packets = profile_material_stages = profile_material_copies = profile_factor_packets = 0;
     profile_mesh_selections = profile_cull_packets = profile_material_draws = profile_fixed_declarations = 0;

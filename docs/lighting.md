@@ -150,6 +150,31 @@ The six-car runs showed no consistent gain. For a control run set
 a file for a separate four-second sampling run. Its samples include waits
 and replay work while the Xbox is idle. Use the game log for CPU timings.
 
+### Draw calls
+
+After the four-second grid test the profiler counts Xbox draws for ten
+seconds. The total includes any partial frame at the end. The per-frame
+average covers only complete game frames, before batching and shadow passes.
+
+Each sun cascade batches adjacent visible parts with the same transform,
+geometry buffers and depth state. Alpha-tested parts must also share a texture,
+sampler, comparison and threshold. Culling a part splits the batch. The depth
+textures use the same far depth at creation and at clear time.
+
+In three 16-car starts per build with the settings above, batching reduced
+Direct3D 12 draw calls from about 3,862 to 2,114 per rendered frame. Each
+direct draw and each indirect batch counted once. The GPU still processed
+about 5,175 draws per frame including shadows.
+
+Six pairs of 16-car starts without the counters compared v1.74 with the
+local changes. The run order reversed after three pairs. CPU time averaged
+16.2 ms and 15.8 ms respectively. Two pairs were slower with the changes,
+so the reduction in draw calls did not yield a consistent CPU gain.
+
+When Aether GI has no history, multiple inputs can reference the current
+geometry buffer. The D3D12 bridge transitions each distinct input once in
+each direction and keeps all shader slots intact.
+
 ## Material routing
 
 A Buffalo Hill title replay showed 416 opaque textured scenery submissions

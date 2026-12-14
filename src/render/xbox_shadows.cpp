@@ -21,6 +21,24 @@
 
 using sgt::render::load_shader;
 
+static SDL_GPUTexture* create_shadow_depth_texture(SDL_GPUDevice* device, Uint32 width, Uint32 height)
+{
+    SDL_GPUTextureCreateInfo desc{};
+    desc.type = SDL_GPU_TEXTURETYPE_2D;
+    desc.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    desc.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    desc.width = width;
+    desc.height = height;
+    desc.layer_count_or_depth = desc.num_levels = 1;
+    // All shadow passes clear to far depth. D3D12 needs that value at creation for fast clears.
+    desc.props = SDL_CreateProperties();
+    if (desc.props) SDL_SetFloatProperty(desc.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_DEPTH_FLOAT, 1.f);
+    auto* texture = SDL_CreateGPUTexture(device, &desc);
+    if (desc.props) SDL_DestroyProperties(desc.props);
+    if (!texture) throw std::runtime_error(SDL_GetError());
+    return texture;
+}
+
 SDL_GPUGraphicsPipeline* XboxGraphics::shadow_depth_pipeline(uint32_t stride, uint32_t uv_offset, bool strip, bool alpha_tested)
 {
     const uint32_t key = (stride & 0xfffu) | ((uv_offset & 0xfffu) << 12) | (uint32_t(strip) << 24) | (uint32_t(alpha_tested) << 25);
@@ -1012,29 +1030,9 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
     // Lazy-create shadow depth textures and comparison sampler once so contact_apply
     // always binds valid comparison-enabled shadow samplers even when a pass is skipped.
     if (!sun_shadow_atlas)
-    {
-        SDL_GPUTextureCreateInfo desc{};
-        desc.type = SDL_GPU_TEXTURETYPE_2D;
-        desc.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        desc.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        desc.width = sun_cascade_size * sun_atlas_cols;
-        desc.height = sun_cascade_size * sun_atlas_rows;
-        desc.layer_count_or_depth = desc.num_levels = 1;
-        sun_shadow_atlas = SDL_CreateGPUTexture(device, &desc);
-        if (!sun_shadow_atlas) throw std::runtime_error(SDL_GetError());
-    }
+        sun_shadow_atlas = create_shadow_depth_texture(device, sun_cascade_size * sun_atlas_cols, sun_cascade_size * sun_atlas_rows);
     if (!player_shadow_map)
-    {
-        SDL_GPUTextureCreateInfo desc{};
-        desc.type = SDL_GPU_TEXTURETYPE_2D;
-        desc.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        desc.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        desc.width = player_shadow_size;
-        desc.height = player_shadow_size;
-        desc.layer_count_or_depth = desc.num_levels = 1;
-        player_shadow_map = SDL_CreateGPUTexture(device, &desc);
-        if (!player_shadow_map) throw std::runtime_error(SDL_GetError());
-    }
+        player_shadow_map = create_shadow_depth_texture(device, player_shadow_size, player_shadow_size);
     ensure_shadow_compare_sampler();
     const bool has_local_point = !csm_only && stage_lighting.valid && stage_lighting.local_light_count > 0;
     const bool has_dir_light = depth_info.key_light[3] > 0.f;
@@ -1077,10 +1075,12 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
         if (d.indexed && d.ib_generation && d.ib_generation != strip_index_generation) return false;
         return true;
     };
-    const auto submit_caster = [&](SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const ShadowCasterDraw& d,
+    const auto submit_caster = [&](SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, size_t first,
                                    const std::array<float, 16>& eye_to_clip, SDL_GPUGraphicsPipeline*& bound_pipe,
-                                   SDL_GPUBuffer*& bound_vb, uint32_t& bound_vb_off, SDL_GPUBuffer*& bound_ib)
+                                   SDL_GPUBuffer*& bound_vb, uint32_t& bound_vb_off, SDL_GPUBuffer*& bound_ib,
+                                   uint32_t count = 1)
     {
+        const auto& d = shadow_casters[first];
         const bool use_alpha = d.alpha_tested && d.alpha_texture && d.alpha_sampler;
         auto* pipe = shadow_depth_pipeline(d.vb_stride, d.uv_offset, d.strip, use_alpha);
         if (pipe != bound_pipe)
@@ -1110,7 +1110,9 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
             const std::array<float, 4> alpha_params{d.alpha_ref, float(d.alpha_compare), 0.f, 0.f};
             SDL_PushGPUFragmentUniformData(cmd, 0, alpha_params.data(), sizeof(alpha_params));
         }
-        if (d.indexed) SDL_DrawGPUIndexedPrimitives(pass, d.count, 1, d.first_index, d.first_vertex, 0);
+        if (count > 1)
+            SDL_DrawGPUIndexedPrimitivesIndirect(pass, shadow_arguments, uint32_t(first * sizeof(SDL_GPUIndexedIndirectDrawCommand)), count);
+        else if (d.indexed) SDL_DrawGPUIndexedPrimitives(pass, d.count, 1, d.first_index, d.first_vertex, 0);
         else SDL_DrawGPUPrimitives(pass, d.count, 1, uint32_t(d.first_vertex), 0);
     };
 
@@ -1313,7 +1315,7 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
                 uint32_t bound_vb_off = UINT32_MAX;
                 for (size_t i = 0; i < shadow_casters.size(); ++i)
                     if (shadow_casters[i].is_player_car && world_info[i].valid)
-                        submit_caster(cmd, pass, shadow_casters[i], eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
+                        submit_caster(cmd, pass, i, eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
                 SDL_EndGPURenderPass(pass);
 
                 frame_shadows.has_player = true;
@@ -1408,25 +1410,31 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
                 frame_shadows.sun_depth_ranges[c] = {z_near, inv_z, split_near[c], split_far[c]};
             }
 
-            struct CasterCull { float min_x, max_x, min_y, max_y; bool bounded; bool valid; };
+            const auto can_batch = [](const ShadowCasterDraw& a, const ShadowCasterDraw& b)
+            {
+                if (!a.indexed || !b.indexed || a.vb != b.vb || a.vb_offset != b.vb_offset ||
+                    a.vb_stride != b.vb_stride || a.uv_offset != b.uv_offset || a.ib != b.ib ||
+                    a.strip != b.strip || a.alpha_tested != b.alpha_tested) return false;
+                if (a.alpha_tested && (a.alpha_texture != b.alpha_texture || a.alpha_sampler != b.alpha_sampler ||
+                    a.alpha_ref != b.alpha_ref || a.alpha_compare != b.alpha_compare)) return false;
+                return std::memcmp(a.model_view.data(), b.model_view.data(), sizeof(a.model_view)) == 0;
+            };
+            struct CasterCull { float min_x, max_x, min_y, max_y; bool bounded, valid, joins_previous; };
             static thread_local std::vector<CasterCull> culls;
             culls.clear();
             culls.resize(shadow_casters.size());
+            const bool allow_batches = !csm_only && shadow_casters.size() <= max_draws_per_submission;
+            bool has_batches = false;
             for (size_t i = 0; i < shadow_casters.size(); ++i)
             {
                 const auto& d = shadow_casters[i];
                 const auto& wi = world_info[i];
-                if (!wi.valid || (frame_shadows.has_player && d.is_player_car))
-                {
-                    culls[i].valid = false;
-                    continue;
-                }
-                culls[i].valid = true;
-                if (!wi.bounded)
-                {
-                    culls[i].bounded = false;
-                    continue;
-                }
+                if (!wi.valid || (frame_shadows.has_player && d.is_player_car)) continue;
+                auto& cu = culls[i];
+                cu.valid = true;
+                cu.joins_previous = allow_batches && i && culls[i - 1].valid && can_batch(shadow_casters[i - 1], d);
+                has_batches |= cu.joins_previous;
+                if (!wi.bounded) continue;
                 float x0 = FLT_MAX, x1 = -FLT_MAX, y0 = FLT_MAX, y1 = -FLT_MAX;
                 for (unsigned corner = 0; corner < 8u; ++corner)
                 {
@@ -1434,7 +1442,26 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
                     if (px < x0) x0 = px; if (px > x1) x1 = px;
                     if (py < y0) y0 = py; if (py > y1) y1 = py;
                 }
-                culls[i] = {x0, x1, y0, y1, true, true};
+                cu.min_x = x0; cu.max_x = x1;
+                cu.min_y = y0; cu.max_y = y1;
+                cu.bounded = true;
+            }
+
+            // Each cascade uses the same index ranges. Split a batch whenever its
+            // depth state changes or the cascade culls an intervening part.
+            if (has_batches)
+            {
+                using Command = SDL_GPUIndexedIndirectDrawCommand;
+                if (!shadow_arguments)
+                    create_draw_stream(shadow_arguments, shadow_argument_upload, SDL_GPU_BUFFERUSAGE_INDIRECT,
+                                       max_draws_per_submission * sizeof(Command));
+                auto* commands = static_cast<Command*>(map_draw_stream(shadow_arguments, shadow_argument_upload, true));
+                for (size_t i = 0; i < shadow_casters.size(); ++i)
+                {
+                    const auto& d = shadow_casters[i];
+                    commands[i] = {d.count, 1, d.first_index, d.first_vertex, 0};
+                }
+                finish_draw_stream(shadow_arguments, shadow_argument_upload, 0, uint32_t(shadow_casters.size() * sizeof(Command)), true);
             }
 
             SDL_GPUDepthStencilTargetInfo depth_target_info{};
@@ -1567,14 +1594,19 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
 
                 if (!csm_only)
                 {
-                    for (size_t i = 0; i < shadow_casters.size(); ++i)
+                    const auto visible = [&](const CasterCull& cu)
                     {
-                        const auto& cu = culls[i];
-                        if (!cu.valid) continue;
-                        if (cu.bounded && (cu.max_x < plan.cx - plan.radius || cu.min_x > plan.cx + plan.radius ||
-                                           cu.max_y < plan.cy - plan.radius || cu.min_y > plan.cy + plan.radius))
-                            continue;
-                        submit_caster(cmd, pass, shadow_casters[i], plan.eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
+                        if (!cu.valid) return false;
+                        return !cu.bounded || !(cu.max_x < plan.cx - plan.radius || cu.min_x > plan.cx + plan.radius ||
+                                                cu.max_y < plan.cy - plan.radius || cu.min_y > plan.cy + plan.radius);
+                    };
+                    for (size_t i = 0; i < culls.size(); ++i)
+                    {
+                        if (!visible(culls[i])) continue;
+                        const size_t first = i;
+                        while (i + 1 < culls.size() && culls[i + 1].joins_previous && visible(culls[i + 1])) ++i;
+                        submit_caster(cmd, pass, first, plan.eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib,
+                                      uint32_t(i - first + 1));
                     }
                 }
             }
@@ -1642,7 +1674,7 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
                     if (!wi.valid || (frame_shadows.has_player && d.is_player_car)) continue;
                     if (wi.bounded && (wi.wmax[1] > ceiling_cutoff || (wi.wmax[1] - wi.wmin[1]) < 0.08f)) continue;
                     if (!wi.bounded && !d.is_car) continue;
-                    submit_caster(cmd, pass, d, eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
+                    submit_caster(cmd, pass, i, eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
                 }
                 SDL_EndGPURenderPass(pass);
                 frame_shadows.has_csm = true;
@@ -1686,17 +1718,7 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
         };
 
         if (!point_shadow_atlas)
-        {
-            SDL_GPUTextureCreateInfo desc{};
-            desc.type = SDL_GPU_TEXTURETYPE_2D;
-            desc.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-            desc.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-            desc.width = point_shadow_size * point_atlas_cols;
-            desc.height = point_shadow_size * point_atlas_rows;
-            desc.layer_count_or_depth = desc.num_levels = 1;
-            point_shadow_atlas = SDL_CreateGPUTexture(device, &desc);
-            if (!point_shadow_atlas) throw std::runtime_error(SDL_GetError());
-        }
+            point_shadow_atlas = create_shadow_depth_texture(device, point_shadow_size * point_atlas_cols, point_shadow_size * point_atlas_rows);
 
         SDL_GPUDepthStencilTargetInfo depth_target_info{};
         depth_target_info.texture = point_shadow_atlas;
@@ -1755,7 +1777,7 @@ void XboxGraphics::render_shadow_maps(SDL_GPUTexture* source, const SceneDepth& 
                     const float max_extent = (std::max)(dz, 0.f) + wi.radius * 1.45f;
                     if (dx - wi.radius > max_extent || dy - wi.radius > max_extent) continue;
                 }
-                submit_caster(cmd, pass, d, eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
+                submit_caster(cmd, pass, i, eye_to_clip, bound_pipe, bound_vb, bound_vb_off, bound_ib);
             }
         }
         SDL_EndGPURenderPass(pass);
@@ -1965,17 +1987,7 @@ void XboxGraphics::render_headlight_shadow_maps(SDL_GPUTexture* source)
         return;
 
     if (!headlight_shadow_atlas)
-    {
-        SDL_GPUTextureCreateInfo desc{};
-        desc.type = SDL_GPU_TEXTURETYPE_2D;
-        desc.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        desc.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        desc.width = headlight_shadow_size * headlight_atlas_cols;
-        desc.height = headlight_shadow_size * headlight_atlas_rows;
-        desc.layer_count_or_depth = desc.num_levels = 1;
-        headlight_shadow_atlas = SDL_CreateGPUTexture(device, &desc);
-        if (!headlight_shadow_atlas) throw std::runtime_error(SDL_GetError());
-    }
+        headlight_shadow_atlas = create_shadow_depth_texture(device, headlight_shadow_size * headlight_atlas_cols, headlight_shadow_size * headlight_atlas_rows);
 
     const auto& inv = current_inv_view;
     const std::array<float, 16> eye_to_world_col{

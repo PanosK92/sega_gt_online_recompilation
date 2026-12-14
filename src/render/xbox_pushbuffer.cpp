@@ -1100,8 +1100,11 @@ void XboxGraphics::process_commands(Cpu& cpu, std::ostream& log, uint32_t put)
                 }
             log << "Native texture write tracking reused " << profile_watched_images << " images covering " << profile_watched_bytes << " bytes.\n";
             log << "SDL consumed " << profile_direct_vertex_bytes << " packed vertex bytes directly from complete SDK draws.\n";
+            if (profile_frames)
+                log << "Race graphics averaged " << double(profile_completed_draws) / profile_frames
+                    << " Xbox draws per game frame over " << profile_frames << " complete frames.\n";
             log << "Race graphics submitted " << profile_vertices << " vertices in " << profile_draws
-                << " draws (" << profile_color_vertices << " direct packed color vertices, " << profile_normal_vertices << " direct packed normal vertices, " << profile_interleaved_vertices << " interleaved expanded vertices) and " << profile_uploads << " mesh uploads (" << profile_vertex_bytes / 1048576.0 << " MiB). " << profile_rendered_cubes << " rendered cube bindings reused their face targets. Texture validation compared " << profile_comparisons << " resident images ("
+                << " Xbox draws total over the 10-second sample (" << profile_color_vertices << " direct packed color vertices, " << profile_normal_vertices << " direct packed normal vertices, " << profile_interleaved_vertices << " interleaved expanded vertices) and " << profile_uploads << " mesh uploads (" << profile_vertex_bytes / 1048576.0 << " MiB). " << profile_rendered_cubes << " rendered cube bindings reused their face targets. Texture validation compared " << profile_comparisons << " resident images ("
                 << profile_equal_bytes / 1048576.0 << " MiB identical) in " << profile_compare_ns / 1e6
                 << " ms elapsed over the sampling window.\n" << std::flush;
             log << "SDL submitted " << profile_sdk_draws << " indexed draws directly from the Xbox SDK arguments ("

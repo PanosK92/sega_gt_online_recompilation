@@ -1139,6 +1139,12 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         }
     }
     }
+    // The ten-second timer can expire mid-frame. Average only completed Xbox frames.
+    if (profile_end_ms)
+    {
+        ++profile_frames;
+        profile_completed_draws = profile_draws;
+    }
     if (profiling_grid && frame_stats.profile_finished())
     {
         profiling_grid = false;
@@ -1449,6 +1455,8 @@ XboxGraphics::~XboxGraphics()
     if (static_expanded_vb) SDL_ReleaseGPUBuffer(device, static_expanded_vb);
     if (static_ib) SDL_ReleaseGPUBuffer(device, static_ib);
     if (static_upload) SDL_ReleaseGPUTransferBuffer(device, static_upload);
+    if (shadow_argument_upload) SDL_ReleaseGPUTransferBuffer(device, shadow_argument_upload);
+    if (shadow_arguments) SDL_ReleaseGPUBuffer(device, shadow_arguments);
     if (argument_upload) SDL_ReleaseGPUTransferBuffer(device, argument_upload);
     if (argument_buffer) SDL_ReleaseGPUBuffer(device, argument_buffer);
     if (draw_table_upload) SDL_ReleaseGPUTransferBuffer(device, draw_table_upload);

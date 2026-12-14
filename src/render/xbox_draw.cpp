@@ -88,10 +88,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         !std::memcmp(vertex_program.data(), cpu.host(0x49cf24), 17 * 16);
     const bool preview = transform_mode == 6 && !context_write && !program_start &&
         !std::memcmp(vertex_program.data(), cpu.host(0x49fa4c), 9 * 16);
-    const float ui_fade_alpha = qol ? qol->ui_alpha() : 1.f;
-    const bool apply_ui_fade = ui_fade_alpha < 0.999f && cpu.rd32(0x5230d0) == 14 && !fixed && !preview &&
-                               !projected_texture && !points && !direct && !packed_normal && !packed_color &&
-                               !vertices.empty();
+    const bool ui_vertices = !fixed && !preview && !projected_texture && !points && !direct &&
+                             !packed_normal && !packed_color && !vertices.empty();
+    const float ui_fade_alpha = ui_vertices && qol ? qol->ui_alpha() : 1.f;
+    const bool apply_ui_fade = ui_fade_alpha < 0.999f && cpu.rd32(0x5230d0) == 14;
     if (apply_ui_fade && ui_fade_alpha <= 0.001f) return;
     struct UiFadeBlendGuard
     {
@@ -3643,8 +3643,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         const SDL_GPUTextureSamplerBinding hd_orm_binding{hd_pbr.orm, bindings[0].sampler};
         const auto match_pair = [](const auto& a, const auto& b) { return a.texture == b.texture && a.sampler == b.sampler; };
         unsigned slot = 0, slot1 = 0, slot_normal = 0, slot_orm = 0;
+        // Check for duplicate bindings only when adding all of them could overflow the group.
+        const unsigned max_new_slots = 1u + table_mix + has_hd_normal + has_hd_orm;
         bool table_full = false;
-        if (table && !vertex_only && !material.diffuse)
+        if (table && !vertex_only && !material.diffuse && group_texture_count + max_new_slots > group_textures.size())
         {
             unsigned need = 0;
             const auto check_binding = [&](const SDL_GPUTextureSamplerBinding& b, const SDL_GPUTextureSamplerBinding* added, unsigned added_count) -> unsigned {
