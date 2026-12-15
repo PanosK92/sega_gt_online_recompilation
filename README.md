@@ -22,6 +22,8 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
 4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** press **`Ctrl+G`** anytime in-game to flip visual upgrades on or off live. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
 
+On Linux, close the game window to return to the launcher. Closing the launcher also closes the game or wheel calibration window it opened. If cache cleanup is in progress, the launcher waits for it to finish.
+
 ---
 
 ## Before & After

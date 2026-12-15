@@ -8,7 +8,9 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <spawn.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -539,9 +542,7 @@ public:
 
     ~TextEngine()
     {
-        for (auto& [k, v] : cache_)
-            if (v.tex)
-                SDL_DestroyTexture(v.tex);
+        // SDL_DestroyRenderer releases all textures still in the cache.
         if (face_bold_)
             FT_Done_Face(face_bold_);
         if (face_reg_)
@@ -614,51 +615,66 @@ public:
     }
 };
 
+enum class ChildKind { game, settings, cleanup };
+
 struct ChildProcess
 {
     pid_t pid = -1;
     int read_fd = -1;
-    bool is_game = false;
+    ChildKind kind = ChildKind::game;
     std::string buffer;
 
     bool active() const { return pid > 0; }
 
-    void start(const std::vector<std::string>& args, bool game)
+    void start(const std::vector<std::string>& args, ChildKind child_kind)
     {
+        if (active())
+            throw std::runtime_error("A session is already running");
         if (args.empty())
             throw std::runtime_error("Empty launch command");
-        int pipefd[2]{-1, -1};
-        if (pipe(pipefd) != 0)
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& a : args)
+            argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+
+        // posix_spawn on Linux waits for exec, so a close right after launch
+        // can't be swallowed by the launcher's inherited SDL signal handler.
+        int pipefd[2];
+        if (pipe2(pipefd, O_CLOEXEC) != 0)
             throw std::runtime_error("Cannot create child output pipe");
-        pid_t child = fork();
-        if (child < 0)
+        posix_spawn_file_actions_t actions;
+        pid_t child = -1;
+        int error = posix_spawn_file_actions_init(&actions);
+        if (!error)
         {
-            close(pipefd[0]);
-            close(pipefd[1]);
-            throw std::runtime_error("Cannot start child process");
-        }
-        if (child == 0)
-        {
-            close(pipefd[0]);
-            dup2(pipefd[1], STDOUT_FILENO);
-            dup2(pipefd[1], STDERR_FILENO);
-            close(pipefd[1]);
-            std::vector<char*> argv;
-            argv.reserve(args.size() + 1);
-            for (const auto& a : args)
-                argv.push_back(const_cast<char*>(a.c_str()));
-            argv.push_back(nullptr);
-            execv(argv[0], argv.data());
-            _exit(127);
+            if (fcntl(pipefd[0], F_SETFL, O_NONBLOCK) < 0)
+                error = errno;
+            if (!error)
+                error = posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+            if (!error)
+                error = posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDERR_FILENO);
+            if (!error)
+                error = posix_spawn(&child, argv[0], &actions, nullptr, argv.data(), environ);
+            posix_spawn_file_actions_destroy(&actions);
         }
         close(pipefd[1]);
-        int flags = fcntl(pipefd[0], F_GETFL, 0);
-        if (flags >= 0)
-            fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+        if (error)
+        {
+            close(pipefd[0]);
+            throw std::runtime_error(std::string("Cannot start child process: ") + std::strerror(error));
+        }
         pid = child;
         read_fd = pipefd[0];
-        is_game = game;
+        kind = child_kind;
         buffer.clear();
+    }
+
+    bool request_close() const
+    {
+        // SDL turns SIGTERM into a quit event for the game and settings windows.
+        // Leave cache cleanup alone so it can finish deleting the requested files.
+        return !active() || kind == ChildKind::cleanup || kill(pid, SIGTERM) == 0 || errno == ESRCH;
     }
 
     void poll(std::vector<std::string>& log_lines, std::string& status_msg, bool& exited, int& exit_code)
@@ -699,7 +715,7 @@ struct ChildProcess
         {
             int status = 0;
             pid_t w = waitpid(pid, &status, WNOHANG);
-            if (w == pid)
+            if (w == pid || (w < 0 && errno == ECHILD))
             {
                 if (!buffer.empty())
                 {
@@ -713,7 +729,7 @@ struct ChildProcess
                 }
                 pid = -1;
                 exited = true;
-                exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+                exit_code = w > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
                 status_msg = exit_code == 0 ? "Session finished." : ("Exited with code " + std::to_string(exit_code));
             }
         }
@@ -876,7 +892,9 @@ int run(const Config& config)
         {
             if (field_dimmed_impl(field_dimmed_impl, f, 0))
                 return false;
-            if (child.active() && child.is_game && (f.restart || (!f.live && !f.next_start)))
+            if (child.active() && !f.disclosure && (f.kind == Kind::action || f.kind == Kind::binding))
+                return false;
+            if (child.active() && child.kind == ChildKind::game && (f.restart || (!f.live && !f.next_start)))
                 return false;
             return true;
         };
@@ -940,8 +958,8 @@ int run(const Config& config)
             }
         };
 
-        bool running = true;
-        while (running)
+        bool closing = false;
+        for (;;)
         {
             SDL_GetWindowSize(window, &win_w, &win_h);
             const float header_h = 88.f;
@@ -976,6 +994,8 @@ int run(const Config& config)
                 child.poll(activity_lines, msg, exited, code);
                 if (exited)
                 {
+                    if (closing)
+                        break;
                     dropdown = {};
                     status_text = msg;
                     status_color = code == 0 ? k_good : k_danger;
@@ -1142,11 +1162,28 @@ int run(const Config& config)
             SDL_Event ev;
             while (SDL_PollEvent(&ev))
             {
-                if (ev.type == SDL_EVENT_QUIT)
+                if (closing)
+                    continue;
+                if (ev.type == SDL_EVENT_QUIT ||
+                    (ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && ev.window.windowID == SDL_GetWindowID(window)))
                 {
-                    running = false;
+                    if (dirty)
+                        persist();
+                    closing = child.request_close();
+                    if (!child.active())
+                        break;
+
+                    // Keep draining output and pumping events until waitpid reaps the child.
+                    if (closing)
+                        status_text = child.kind == ChildKind::cleanup ? "Waiting for cache cleanup..." : "Closing session...";
+                    else
+                    {
+                        status_text = std::string("Cannot close session: ") + std::strerror(errno);
+                        status_color = k_danger;
+                    }
+                    continue;
                 }
-                else if (dropdown.field_index >= 0)
+                if (dropdown.field_index >= 0)
                 {
                     // The menu owns input until dismissed, including clicks outside its bounds.
                     auto& f = fields[dropdown.field_index];
@@ -1244,7 +1281,7 @@ int run(const Config& config)
                             const auto args = split_quoted_command(cmd);
                             activity_lines.clear();
                             activity_lines.push_back("Launching game...");
-                            child.start(args, true);
+                            child.start(args, ChildKind::game);
                             status_text = "Game running";
                             status_color = k_accent;
                         }
@@ -1267,7 +1304,7 @@ int run(const Config& config)
                             confirm_cleanup = false;
                             try
                             {
-                                child.start({executable().string(), "--clear-assets-confirmed"}, false);
+                                child.start({executable().string(), "--clear-assets-confirmed"}, ChildKind::cleanup);
                                 status_text = "Cleaning cache...";
                                 status_color = k_warn;
                             }
@@ -1367,7 +1404,7 @@ int run(const Config& config)
                                     {
                                         persist();
                                         const auto cmd = config.action_command(f.key, fields);
-                                        child.start(split_quoted_command(cmd), false);
+                                        child.start(split_quoted_command(cmd), ChildKind::settings);
                                         status_text = "Running tool...";
                                         status_color = k_accent;
                                     }
@@ -1383,7 +1420,7 @@ int run(const Config& config)
                                     {
                                         persist();
                                         const auto cmd = config.binding_command(f, fields);
-                                        child.start(split_quoted_command(cmd), false);
+                                        child.start(split_quoted_command(cmd), ChildKind::settings);
                                         status_text = "Calibrating control...";
                                         status_color = k_accent;
                                     }
@@ -1454,6 +1491,9 @@ int run(const Config& config)
                     }
                 }
             }
+
+            if (closing && !child.active())
+                break;
 
             // Render frame
             fill_rect(renderer, {0, 0, float(win_w), float(win_h)}, k_bg);
@@ -1688,8 +1728,6 @@ int run(const Config& config)
             SDL_RenderPresent(renderer);
         }
 
-        if (dirty)
-            persist();
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(window);
         return 0;
