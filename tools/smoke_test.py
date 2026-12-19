@@ -5,7 +5,7 @@ Copies ONLY binaries/sega_gt_online.exe into a disposable temporary folder
   1. Embedded runtime bundle self-extraction
   2. Built-in unit & subsystem verifications (launcher, inferred PBR materials,
      Xbox/DualSense input, and Official Events podium table)
-  3. Live boot from the European Xbox ISO through title -> main menu -> modes
+  3. Live boot through the first game frame for each supplied US or European ISO
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def run_step(name: str, args: list[str], cwd: Path, env: dict[str, str], timeout: int = 180) -> None:
@@ -40,7 +41,7 @@ def run_step(name: str, args: list[str], cwd: Path, env: dict[str, str], timeout
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify standalone sega_gt_online.exe from a clean folder.")
-    parser.add_argument("iso", nargs="?", type=Path, help="Optional path to European Sega GT Online .iso")
+    parser.add_argument("iso", nargs="*", type=Path, help="European or US Sega GT Online ISO paths")
     parser.add_argument(
         "--exe",
         type=Path,
@@ -56,9 +57,12 @@ def main() -> int:
 
     env = os.environ.copy()
     env["SDL_AUDIO_DRIVER"] = "dummy"
+    env["SGT_NO_CRASH_DIALOG"] = "1"
+    env["SGT_HIDDEN_WINDOW"] = "1"
 
-    with tempfile.TemporaryDirectory(prefix="sgt_standalone_") as tmp:
-        stage = Path(tmp)
+    tmp = tempfile.TemporaryDirectory(prefix="sgt_standalone_")
+    try:
+        stage = Path(tmp.name)
         staged_exe = stage / "sega_gt_online.exe"
         shutil.copy2(exe_source, staged_exe)
         print(f"[smoke] Staged standalone EXE ({staged_exe.stat().st_size:,} bytes) in {stage}", flush=True)
@@ -66,7 +70,6 @@ def main() -> int:
         run_step("launcher", [str(staged_exe), "--verify-launcher"], stage, env)
         run_step("inferred-materials", [str(staged_exe), "--verify-inferred-materials"], stage, env)
         run_step("xbox-input", [str(staged_exe), "--verify-xbox-input"], stage, env)
-        run_step("champion-final", [str(staged_exe), "--verify-champion-final"], stage, env)
 
         # Verify runtime bundle extracted cleanly into cache/
         extracted_sdl = stage / "cache" / "SDL3.dll"
@@ -76,11 +79,34 @@ def main() -> int:
         shader_count = len(list(extracted_shaders.glob("*")))
         print(f"[smoke] Verified runtime bundle extraction: SDL3.dll + {shader_count} compiled shaders", flush=True)
 
-        if args.iso and not args.skip_play:
-            iso_path = args.iso.resolve()
+        for iso in args.iso:
+            iso_path = iso.resolve()
             if not iso_path.is_file():
                 raise SystemExit(f"ISO not found: {iso_path}")
-            run_step("live-play-boot", [str(staged_exe), "--play", str(iso_path)], stage, env, timeout=240)
+            disc = ["--set", f"files.iso={iso_path}"]
+            run_step(f"champion-final ({iso.name})", [str(staged_exe), "--verify-champion-final", *disc], stage, env)
+            if args.skip_play:
+                continue
+            boot_env = dict(env, SGT_VERIFY_SCENES="1", SGT_VERIFY_BOOT="1")
+            run_step(f"live-play-boot ({iso.name})",
+                     [str(staged_exe), "--play", *disc, "--set", "game.skip_intro=true"], stage, boot_env, timeout=240)
+            log = (stage / "cache" / "sega_gt_online.log").read_text(errors="replace")
+            if "Original frame callback returned successfully" not in log:
+                raise SystemExit(f"[smoke] FAILED: no completed frame for {iso.name}")
+            print(next(line for line in log.splitlines() if "default.xbe verified" in line), flush=True)
+        if not args.iso:
+            print("[smoke] No ISO supplied. Skipping disc checks.", flush=True)
+    finally:
+        # Windows can briefly retain handles to the cache after a graphics run.
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.5)
 
     print("[smoke] ALL CHECKS PASSED.", flush=True)
     return 0

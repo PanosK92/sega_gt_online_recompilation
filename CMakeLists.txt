@@ -41,6 +41,13 @@ find_package(SDL3 3.4 CONFIG REQUIRED)
 
 include(tools/xbox_game_code.cmake)
 
+# The shared translation also needs its indirect branch targets on US discs.
+add_custom_command(OUTPUT "${generated}/translated_switches.inc"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/translate_switches.py"
+            "${xbe}" "${generated}/translated_switches.inc"
+    DEPENDS tools/translate_switches.py "${xbe}"
+    VERBATIM)
+
 add_executable(sega_gt_online
     # Application shell, launcher adapter, settings, paths, crash handling, auto-updater
     src/app/main.cpp
@@ -56,6 +63,9 @@ add_executable(sega_gt_online
     src/xbox/runtime.cpp
     src/xbox/guest_faults.cpp
     src/xbox/disc.cpp
+    src/xbox/us_disc.cpp
+    src/xbox/us_data.cpp
+    "${generated}/translated_switches.inc"
     src/xbox/native_services.cpp
     src/xbox/d3d_lighting_services.cpp
     src/xbox/d3d_device_services.cpp

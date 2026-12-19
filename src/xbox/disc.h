@@ -22,6 +22,12 @@ struct DiscEntry
     bool directory() const { return (attributes & 16) != 0; }
 };
 
+struct XboxExecutable
+{
+    std::vector<uint8_t> bytes;
+    bool us_disc;
+};
+
 class XboxDisc
 {
     std::ifstream input;
@@ -35,5 +41,5 @@ public:
     std::vector<DiscEntry> list(const DiscEntry& directory);
     std::optional<DiscEntry> find(std::string_view path, DiscEntry directory);
     void read(const DiscEntry& file, uint32_t offset, void* out, uint32_t bytes);
-    std::vector<uint8_t> executable();
+    XboxExecutable executable();
 };

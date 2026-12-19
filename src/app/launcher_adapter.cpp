@@ -917,7 +917,7 @@ Config configuration()
     config.title = L"Sega GT Online v" SGT_VERSION_WIDE;
     config.wordmark = L"SEGA GT";
     config.subtitle = L"ONLINE";
-    config.disc_prompt = L"Choose your European Sega GT Online disc image";
+    config.disc_prompt = L"Choose your European or US Sega GT Online disc image";
     config.disc_filter = L"Xbox disc images (*.iso)\0*.iso\0All files\0*.*\0";
     config.binding_hint = wheel_setup_hint;
     config.cleanup_warning = L"Delete the entire cache, including saved games, replays, photos and settings? This cannot be undone.";
@@ -970,7 +970,7 @@ Config configuration()
         std::istringstream input(serialize(fields));
         auto config = parse_pc_settings(input, preferences());
         if (!std::filesystem::is_regular_file(config.iso))
-            throw std::runtime_error("Choose your European Sega GT Online disc image first.");
+            throw std::runtime_error("Choose your European or US Sega GT Online disc image first.");
         auto exe = executable();
         std::wstring command = quote(exe.wstring()) + L" --play";
         for (const auto& f : fields)

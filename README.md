@@ -15,10 +15,12 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ## Quick Start
 
+**European and American (US) Xbox ISOs are supported.** You only need one disc image. The same executable [detects the region automatically](analysis/regions.md).
+
 1. **Download** the standalone executable from **[GitHub Releases](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)**:
    - **Windows:** `sega_gt_online_windows.exe` — drop in any writable folder and run.
    - **Linux:** `sega_gt_online_linux` — `chmod +x sega_gt_online_linux` and run.
-2. **Select your legally owned European Sega GT Online Xbox ISO** in the launcher and hit **Play** (your ISO is never modified).
+2. **Select your legally owned Sega GT Online Xbox ISO** in the launcher and hit **Play**. Your ISO stays unchanged.
 3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
 4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** press **`Ctrl+G`** anytime in-game to flip visual upgrades on or off live. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
 
@@ -178,7 +180,7 @@ Enable **Unreleased cars** to add both Opels, the Impreza WR and all three BMWs 
 
 ## Building from Source
 
-You need your own legally owned **European Sega GT Online Xbox ISO** (to extract `default.xbe` for ahead-of-time translation) plus Python 3 with [`capstone`](https://pypi.org/project/capstone/), CMake 3.24+, and shader compilers.
+Building from source requires your own legally owned **European Sega GT Online Xbox ISO** to extract `default.xbe` for the shared ahead-of-time translation, plus Python 3 with [`capstone`](https://pypi.org/project/capstone/), CMake 3.24+, and shader compilers. Players using a prebuilt executable only need their own US or European disc image.
 
 ### 1. Extract `original/default.xbe`
 ```bash
@@ -209,4 +211,4 @@ Output binary: `.local/build-linux/sega_gt_online`.
 
 ## Legal Notice
 
-This repository does **not** contain Sega GT Online, any ISO/disc image, or any original game assets. It provides only the recompilation source code and standalone PC executables to run your own **legally owned European Xbox copy**. Not affiliated with SEGA or WOW Entertainment.
+This repository does **not** contain Sega GT Online, any ISO/disc image, or any original game assets. It provides only the recompilation source code and standalone PC executables to run your own **legally owned European or American (US) Xbox copy**. Not affiliated with SEGA or WOW Entertainment.

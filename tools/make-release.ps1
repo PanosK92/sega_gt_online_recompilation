@@ -1,5 +1,5 @@
 # Packages the standalone sega_gt_online.exe without game data, saves, or cache.
-# On first launch the executable prompts for the player's European Xbox ISO.
+# On first launch the executable prompts for the player's European or US Xbox ISO.
 # Usage: source/tools/make-release.ps1 [-Version 1.0] [-OutDir <path>] [-Zip]
 param(
     [string]$Version = (Get-Date -Format 'yyyy-MM-dd'),

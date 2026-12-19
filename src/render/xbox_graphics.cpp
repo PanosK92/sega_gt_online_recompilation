@@ -362,11 +362,12 @@ void XboxGraphics::inspect_garage_scanout(std::vector<uint32_t> current, std::os
 
 void XboxGraphics::set_display_mode(uint32_t mode, uint32_t format, uint32_t pitch, uint32_t address)
 {
-    // The SDK mode table at 0x213348 supplies these PAL60 640x480 modes.
+    // SDK mode table (EU 0x213348, US 0x211a68), 640x480 component output.
+    constexpr uint32_t pal60 = 0x08010119, ntsc_m = 0x0801010d;
     const auto raster = mode & ~0x10000000u;
     for (size_t i = 0; i < display_textures.size(); ++i)
     {
-        if (raster == 0x08010119 && format == 0x12 && display_textures[i] &&
+        if ((raster == pal60 || raster == ntsc_m) && format == 0x12 && display_textures[i] &&
             surface_addresses[i] == address && surface_pitches[i] == pitch &&
             (surface_extents[i] & 0xffffff) == (479u << 12 | 639u))
         {

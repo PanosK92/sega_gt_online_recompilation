@@ -12,6 +12,7 @@
 #include <fstream>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace
 {
@@ -28,15 +29,14 @@ void read_at(std::ifstream& disc, uint64_t offset, void* out, size_t size)
         throw XboxDiscError("Truncated or unreadable Xbox disc image");
 }
 
-std::string canonical_xbe_sha256(std::vector<uint8_t> normalized)
+std::string canonical_xbe_sha256(std::vector<uint8_t> normalized, size_t media_check_offset)
 {
     // Normalize metadata and media-check fields commonly altered by Xbox ISO/HDD tools
     // (extract-xiso, Qwix, Craxtion, DVD2Xbox) while SHA-256-verifying the rest of the image:
     // - 0x0004..0x0103: 256-byte XBE RSA signature
     // - 0x0220..0x0227: Certificate AllowedMediaTypes & GameRegion flags
     // - 0x0394..0x03a7: .text section SHA-1 header digest
-    // - 0x17be46:       1-byte XDK media-check-2 jump opcode (0x7d retail Redump vs 0xeb extract-xiso)
-    constexpr size_t media_check_offset = 0x17be46;
+    // - Region-specific XDK media-check-2 opcode (0x7d retail Redump vs 0xeb extract-xiso)
     constexpr uint8_t media_check_retail = 0x7d;
     constexpr uint8_t media_check_patched = 0xeb;
     std::memset(normalized.data() + 0x0004, 0, 0x100);
@@ -245,31 +245,40 @@ std::optional<DiscEntry> XboxDisc::find(std::string_view path, DiscEntry directo
     return directory;
 }
 
-std::vector<uint8_t> XboxDisc::executable()
+XboxExecutable XboxDisc::executable()
 {
-    constexpr uint32_t expected_xbe_size = 8065024;
-    constexpr size_t media_check_offset = 0x17be46;
+    struct Release
+    {
+        uint32_t size, media_check_offset, allowed_media, region;
+        const char* retail_hash;
+        const char* canonical_hash;
+    };
+    constexpr Release europe{8065024, 0x17be46, 0x2, 4, XBE_SHA256,
+        "51ce274cdbf8c7b2d98df07f40daccfd140c867bebb436c1d68231b5380b31bd"};
+    constexpr Release usa{8056832, 0x17a556, 0x202, 1,
+        "5be11442d61efbea94b4e5cf19d44dcc7af4771203208fa2d7fe86a2a03ac7e4",
+        "8b7f18eef68a5afd01bdb6dba1f2e6eaa094110e5c2edab96b69a8fc36a45d68"};
     constexpr uint8_t media_check_retail = 0x7d;
     constexpr uint8_t media_check_patched = 0xeb;
-    constexpr uint32_t retail_allowed_media = 0x00000002u;
-    constexpr uint32_t retail_game_region = 0x00000004u;
-    constexpr const char* canonical_eu_sha256 = "51ce274cdbf8c7b2d98df07f40daccfd140c867bebb436c1d68231b5380b31bd";
 
     auto entry = find("default.xbe", root);
     if (!entry || entry->directory())
-        throw XboxDiscError("Missing default.xbe in Xbox disc root. Select the European Sega GT Online disc.");
-    if (entry->size != expected_xbe_size)
-        throw XboxDiscError("Unsupported default.xbe (size " + std::to_string(entry->size) + " bytes). Select the European Sega GT Online disc.");
+        throw XboxDiscError("Missing default.xbe in Xbox disc root. Select the European or US Sega GT Online disc.");
+    const bool us_disc = entry->size == usa.size;
+    const auto& release = us_disc ? usa : europe;
+    if (entry->size != release.size)
+        throw XboxDiscError("Unsupported default.xbe (size " + std::to_string(entry->size) + " bytes). Select the European or US Sega GT Online disc.");
     std::vector<uint8_t> xbe(entry->size);
     read(*entry, 0, xbe.data(), entry->size);
     const std::string raw_hash = sha256(xbe);
-    bool verified = (raw_hash == XBE_SHA256);
-    if (!verified && (xbe[media_check_offset] == media_check_retail || xbe[media_check_offset] == media_check_patched))
-        verified = (canonical_xbe_sha256(xbe) == canonical_eu_sha256);
+    bool verified = raw_hash == release.retail_hash;
+    const auto opcode = xbe[release.media_check_offset];
+    if (!verified && (opcode == media_check_retail || opcode == media_check_patched))
+        verified = canonical_xbe_sha256(xbe, release.media_check_offset) == release.canonical_hash;
     if (!verified)
-        throw XboxDiscError("Unsupported default.xbe (SHA-256: " + raw_hash + "). Select the European Sega GT Online disc.");
+        throw XboxDiscError("Unsupported default.xbe (SHA-256: " + raw_hash + "). Select the European or US Sega GT Online disc.");
     // Keep guest certificate flags identical across unmodified Redump and patched XISOs.
-    std::memcpy(xbe.data() + 0x0220, &retail_allowed_media, sizeof(retail_allowed_media));
-    std::memcpy(xbe.data() + 0x0224, &retail_game_region, sizeof(retail_game_region));
-    return xbe;
+    std::memcpy(xbe.data() + 0x0220, &release.allowed_media, sizeof(release.allowed_media));
+    std::memcpy(xbe.data() + 0x0224, &release.region, sizeof(release.region));
+    return {std::move(xbe), us_disc};
 }

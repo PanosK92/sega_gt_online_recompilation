@@ -13,6 +13,7 @@
 #include "xbox/guest_faults.h"
 #include "xbox/runtime.h"
 #include "xbox/disc.h"
+#include "xbox/us_disc.h"
 #include "cpu.h"
 #include "xbox/native_services.h"
 #include "xbox/dispatch.h"
@@ -257,8 +258,10 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
               std::atomic<RaceCheat>* race_cheat, const std::string& system_link_peer, unsigned console_language)
 {
     XboxDisc disc(iso);
-    const auto xbe = disc.executable();
-    // All offsets below are from the SHA-256-verified retail XBE.
+    auto [xbe, us_disc] = disc.executable();
+    if (us_disc)
+        prepare_us_image(xbe);
+    // Both verified images now use the virtual addresses of the shared translation.
     auto word = [&](size_t offset)
     {
         uint32_t value;
@@ -424,7 +427,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     XboxThreads threads;
     c.push32(XboxThreads::exit_pc);
     c.eip = word(0x128) ^ 0xa8fc57ab;
-    log << std::format("European default.xbe verified. Starting at 0x{:08x}\n", c.eip) << std::flush;
+    log << std::format("{} default.xbe verified. Starting at 0x{:08x}\n",
+                       us_disc ? "US" : "European", c.eip) << std::flush;
     reset_xbox_clock();
     std::multimap<int64_t, uint32_t> timers;
     XboxVirtualMemory virtual_memory;
@@ -506,11 +510,11 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     unsigned timer_poll = 0;
     uint32_t phy_state = 0;
     uint32_t av_saved_address = 0;
-    constexpr uint32_t pal_video_region = 0x00800300;
+    const uint32_t video_region = us_disc ? 0x00400100u : 0x00800300u; // NTSC-M or PAL-I
     const uint32_t video_flags = widescreen ? 0x10000 : 0;
     uint32_t ethernet_interrupt = 0;
     int64_t next_vblank = 0;
-    int64_t vblank_period = 200000; // 100 ns units, initially PAL50
+    int64_t vblank_period = us_disc ? 166667 : 200000; // 100 ns units before display setup
     uint64_t vblank_count = 0;
     uint64_t last_flip_vblank = 0;
     uint64_t flip_wait_target = 0;
@@ -619,6 +623,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     bool reported_language = false;
     bool entered_title = false;
     const bool trace_title = SDL_getenv("SGT_VERIFY_SCENES") != nullptr;
+    const bool verify_boot = trace_title && SDL_getenv("SGT_VERIFY_BOOT");
     const bool check_legacy_import = SDL_getenv("SGT_CHECK_2002_IMPORT") != nullptr;
     uint32_t last_title_phase = UINT32_MAX, opening_frame = 0;
     const bool check_title_attract = trace_title && SDL_getenv("SGT_CHECK_TITLE_ATTRACT");
@@ -3570,7 +3575,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             }
         }
         if (!threads.schedule(c, dispatch_time, interrupted.has_value())) break;
-        if (quit.load(std::memory_order_relaxed)) return;
+        if (quit.load(std::memory_order_relaxed) || (verify_boot && completed_frame)) return;
         if (c.eip == unwind_return)
         {
             unwind_frame(c, unwinds);
@@ -3594,7 +3599,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             c.push32(dpc_return);
             c.eip = c.rd32(ethernet_interrupt);
         }
-        // The active PAL mode supplies the retrace period.
+        // The active display mode supplies the retrace period.
         // Deliver the retrace even while a different Xbox worker is running.
         if (graphics && graphics->refresh_hz())
         {
@@ -3839,7 +3844,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             if (!c.rd32(device + 0x1dc0) && !(graphics && graphics->is_photo_active())) threads.wait(c, device + 0x1dbc);
             if (!saw_vblank_wait)
             {
-                log << "Xbox D3D waited for the PAL vertical blank.\n" << std::flush;
+                log << "Xbox D3D waited for the " << (us_disc ? "NTSC" : "PAL") << " vertical blank.\n" << std::flush;
                 saw_vblank_wait = true;
             }
             continue;
@@ -3971,7 +3976,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             const auto sp = c.r[4], option = c.rd32(sp + 8), value = c.rd32(sp + 12);
             const auto result = c.rd32(sp + 16);
             if (option == 6 && result)
-                c.wr32(result, pal_video_region | 0x400000 | video_flags | 4); // PAL50 and PAL60 on the component AV pack.
+                c.wr32(result, video_region | 0x400000 | video_flags | 4); // Component AV pack with 60 Hz support.
             else if (option == 9 && value <= 1 && !result)
                 graphics->blank_scanout(value != 0);
             else if (option == 15 && result && !value)
@@ -3992,7 +3997,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             vblank_count = (std::max)(vblank_count, now_vblank);
             next_vblank = int64_t(now_vblank) * vblank_period;
             last_flip_vblank = vblank_count;
-            log << "Xbox selected PAL60 scanout mode 0x" << std::hex << mode << std::dec << ".\n" << std::flush;
+            log << "Xbox selected " << (us_disc ? "NTSC-M" : "PAL60") << " scanout mode 0x"
+                << std::hex << mode << std::dec << ".\n" << std::flush;
             c.r[0] = 0;
             c.eip = c.pop32();
             c.r[4] += 24;
@@ -4140,8 +4146,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             case 0x07: value = xbox_console_language; break; // XC_LANGUAGE
             case 0x08: value = video_flags; break;
             case 0x09: break;               // stereo
-            case 0x104: value = 4; break;  // European retail console
-            case 0x103: value = pal_video_region; break;
+            case 0x104: value = us_disc ? 1 : 4; break; // XC_FACTORY_GAME_REGION
+            case 0x103: value = video_region; break;    // XC_FACTORY_AV_REGION
             case 0x0a: case 0x11: break;
             default:
                 throw std::runtime_error(std::format("Xbox nonvolatile setting 0x{:x} has no native implementation yet", index));
