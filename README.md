@@ -15,7 +15,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ## Quick Start
 
-**European and American (US) Xbox ISOs are supported.** You only need one disc image. The same executable [detects the region automatically](analysis/regions.md).
+**Version 1.80 and later support both European and American (US) Xbox ISOs.** You only need one disc image. The launcher [detects the region automatically](analysis/regions.md).
 
 1. **Download** the standalone executable from **[GitHub Releases](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)**:
    - **Windows:** `sega_gt_online_windows.exe` — drop in any writable folder and run.
@@ -76,13 +76,13 @@ On Linux, close the game window to return to the launcher. Closing the launcher 
 | :---: | :---: |
 | ![6-car grid picker in Quick Battle Single Race](docs/media/handpick-opponents.png) | ![The X category in Car Maker Select shows nine cut models alongside the restored Opel dealership](docs/media/unreleased-cars.png) |
 
-| **Greek Localization & 4× HD Fonts**<br>Full Greek translation alongside all 6 original European languages | **Optional HD Texture Pack (1.25 GB)**<br>~500 PBR track/showroom/garage/tire surfaces + 2,368 core BC7/BC5 UI sprites |
+| **Greek Localization & 4× HD Fonts**<br>Full Greek translation alongside the six original game languages | **Optional HD Texture Pack (1.25 GB)**<br>~500 PBR track/showroom/garage/tire surfaces + 2,368 core BC7/BC5 UI sprites |
 | :---: | :---: |
 | ![Official Races selected in the Greek career menu](docs/media/language-greek.png) | ![Ford GT Concept in Car Select with the HD texture pack enabled](docs/media/hd-textures-showcase.png) |
 
 ### Christmas mode · Holiday Drive
 
-Remember the candy canes over the starting straight? [Official Xbox Magazine Demo Disc 14](https://hiddenpalace.org/Official_Xbox_Magazine_Demo_Disc_14) included *Sega GT 2002: Holiday Drive*. The European *Sega GT Online* disc still has the decorated track, both custom liveries and A.K.I.O.’s original selection artwork.
+Remember the candy canes over the starting straight? [Official Xbox Magazine Demo Disc 14](https://hiddenpalace.org/Official_Xbox_Magazine_Demo_Disc_14) included *Sega GT 2002: Holiday Drive*. Both the European and US *Sega GT Online* discs contain the decorated track, both custom liveries and A.K.I.O.’s original selection artwork.
 
 Turn on **Mods → Cars and parts → Christmas mode**, restart the game and open **Quick Battle → Single Race**. Pick one of the three cars, then choose **Green Castle Pass Reverse**, the first course in the list, to race at **Christmas Fort Raceway**. The other tracks are still available.
 
@@ -92,7 +92,7 @@ Turn on **Mods → Cars and parts → Christmas mode**, restart the game and ope
 | **Ford Mustang GT390 · Wind** | **Dodge Charger R/T · Dragon** |
 | ![The blue and white Wind livery on the Mustang GT390](docs/media/holiday-drive-wind.png) | ![The orange and black Dragon livery on the Charger R/T](docs/media/holiday-drive-dragon.png) |
 
-Christmas mode is off by default. When enabled, it applies both liveries throughout the game and takes priority over **Handpick opponents**. You can drive all three cars without a Career save. The European disc is missing the demo music loop, so the game plays `race08.adx` from its regular soundtrack.
+Christmas mode is off by default. When enabled, it applies both liveries throughout the game and takes priority over **Handpick opponents**. You can drive all three cars without a Career save. On both discs, Christmas mode plays `race08.adx` from the regular soundtrack in place of the demo music loop.
 
 ---
 
@@ -180,7 +180,9 @@ Enable **Unreleased cars** to add both Opels, the Impreza WR and all three BMWs 
 
 ## Building from Source
 
-Building from source requires your own legally owned **European Sega GT Online Xbox ISO** to extract `default.xbe` for the shared ahead-of-time translation, plus Python 3 with [`capstone`](https://pypi.org/project/capstone/), CMake 3.24+, and shader compilers. Players using a prebuilt executable only need their own US or European disc image.
+To play with a **US or European Xbox ISO**, follow [Quick Start](#quick-start). You can skip extraction entirely.
+
+Developers building the shared translation from source need `default.xbe` from their own European Sega GT Online Xbox ISO, Python 3 with [`capstone`](https://pypi.org/project/capstone/), CMake 3.24+, and shader compilers.
 
 ### 1. Extract `original/default.xbe`
 ```bash

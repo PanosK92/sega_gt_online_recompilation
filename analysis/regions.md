@@ -1,6 +1,7 @@
 # Sega GT Online disc support
 
-Select a European or US Xbox ISO in the launcher. Either disc works on its own.
+Starting with v1.80, select a European or US Xbox ISO in the launcher. Either disc works on its own.
+If you have a US disc and an older build, [update the game](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest) first.
 The runtime reads the image without modifying it. The launcher language, speedometer
 units and save location remain the player's settings when changing discs.
 
