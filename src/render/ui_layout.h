@@ -21,7 +21,7 @@ public:
           previous_(SDL_GetBooleanProperty(props_, "sgt.ui_original_layout", false))
     {
         SDL_SetBooleanProperty(props_, "sgt.ui_original_layout",
-                               !SDL_GetBooleanProperty(props_, "sgt.ultrawide", false));
+                               renderer_aspect_ratio(renderer) != AspectRatio::ultrawide_21_9);
     }
 
     ~OriginalUiLayout()

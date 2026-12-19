@@ -84,6 +84,26 @@ struct GameplaySettings
     bool save_backup_rotation = true;
 };
 
+// These values are stored in launcher.ini. Keep existing choices stable.
+enum class AspectRatio
+{
+    standard_4_3 = 0,
+    wide_16_9 = 1,
+    ultrawide_21_9 = 2,
+    wide_16_10 = 3
+};
+
+constexpr SDL_Point logical_size(AspectRatio aspect)
+{
+    switch (aspect)
+    {
+    case AspectRatio::wide_16_10: return {640, 400};
+    case AspectRatio::wide_16_9: return {640, 360};
+    case AspectRatio::ultrawide_21_9: return {1120, 480};
+    default: return {640, 480};
+    }
+}
+
 struct GraphicsSettings
 {
     bool graphics_upgrades = true;
@@ -98,8 +118,7 @@ struct GraphicsSettings
     unsigned mirror_resolution_multiplier = 1;
     unsigned race_frame_limit = 60; // Global display cap; legacy key. Zero uncaps; logic stays at 60 Hz.
     bool vsync = false;
-    bool widescreen = false;
-    bool ultrawide = false;
+    AspectRatio aspect_ratio = AspectRatio::standard_4_3;
     bool xbox_hd = false;
     bool anisotropic_filtering = true;
     bool hdr = true;
@@ -165,6 +184,7 @@ bool renderer_graphics_upgrades(SDL_Renderer*);
 unsigned renderer_resolution_multiplier(SDL_Renderer*);
 unsigned renderer_race_frame_limit(SDL_Renderer*);
 bool renderer_anisotropic_filtering(SDL_Renderer*);
+AspectRatio renderer_aspect_ratio(SDL_Renderer*);
 bool renderer_widescreen_ui_layout(SDL_Renderer*);
 float renderer_camera_aspect(SDL_Renderer*);
 bool renderer_hdr(SDL_Renderer*);

@@ -134,8 +134,10 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
     const auto& graphics = settings.graphics;
     host::apply_wheel_settings(graphics.wheel);
     const bool hidden_window = verify_materials || SDL_getenv("SGT_HIDDEN_WINDOW") != nullptr;
+    const auto [width, height] = host::logical_size(graphics.aspect_ratio);
+    constexpr int window_width = 960;
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Sega GT Online", 960, graphics.widescreen ? 540 : 720,
+        SDL_CreateWindow("Sega GT Online", window_width, (window_width * height + width / 2) / width,
                          hidden_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE), SDL_DestroyWindow);
     if (!window) throw std::runtime_error(SDL_GetError());
     if (!hidden_window && graphics.window_mode != "windowed")
@@ -244,7 +246,7 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
     auto game = std::async(std::launch::async, [&] {
         try
         {
-            run_xbox(settings.iso, log, quit, XboxEntry::startup, graphics.widescreen || graphics.ultrawide,
+            run_xbox(settings.iso, log, quit, XboxEntry::startup, graphics.aspect_ratio != host::AspectRatio::standard_4_3,
                     &xbox_graphics, &xbox_input, settings.skip_intro, &difficulty, &extra_laps,
                     settings.developer_cheats ? &race_cheat : nullptr, settings.system_link_peer, settings.console_language);
             xbox_graphics.submit_draws();
@@ -451,7 +453,8 @@ int main(int argc, char** argv)
         if (verify_final)
         {
             const std::atomic_bool quit{false};
-            run_xbox(settings.iso, log, quit, XboxEntry::champion_final_check, settings.graphics.widescreen);
+            run_xbox(settings.iso, log, quit, XboxEntry::champion_final_check,
+                     settings.graphics.aspect_ratio != host::AspectRatio::standard_4_3);
         }
         else run(settings, log, verify_materials, verify_input, calibrate, focus_control);
         return 0;

@@ -178,7 +178,8 @@ struct ParseState
     bool seen_goods_rotation = false;
     bool seen_camera_orbit = false;
     bool seen_ai_difficulty = false;
-    int aspect_ratio = -1;
+    bool legacy_widescreen = false;
+    bool legacy_ultrawide = false;
     int ps5_controller = -1;
     std::set<std::string> seen_flags;
 
@@ -284,11 +285,10 @@ bool parse_game_only_setting(ParseState& s, std::string key, const std::string& 
     }
     if (key == "aspect_ratio")
     {
-        if (s.aspect_ratio >= 0)
-            s.fail("Duplicate aspect_ratio");
-        if (!one_of(value, {"0", "1", "2"}))
-            s.fail("aspect_ratio must be 0 (4:3), 1 (16:9) or 2 (21:9)");
-        s.aspect_ratio = value[0] - '0';
+        s.require_unique(key, key);
+        if (!one_of(value, {"0", "1", "2", "3"}))
+            s.fail("aspect_ratio must be 0 (4:3), 1 (16:9), 2 (21:9) or 3 (16:10)");
+        s.result.graphics.aspect_ratio = static_cast<AspectRatio>(value[0] - '0');
         return true;
     }
     if (key == "ps5_controller")
@@ -301,7 +301,7 @@ bool parse_game_only_setting(ParseState& s, std::string key, const std::string& 
     if (key == "ultrawide")
     {
         s.require_unique(key, key);
-        s.result.graphics.ultrawide = s.parse_bool(key, value);
+        s.legacy_ultrawide = s.parse_bool(key, value);
         return true;
     }
     if (key == "high_quality_fonts")
@@ -551,11 +551,9 @@ void finalize_settings(ParseState& s, bool migrate)
 {
     auto& gfx = s.result.graphics;
     auto& game = gfx.gameplay;
-    if (s.aspect_ratio >= 0)
-    {
-        gfx.widescreen = s.aspect_ratio == 1;
-        gfx.ultrawide = s.aspect_ratio == 2;
-    }
+    if (!s.seen_flags.count("aspect_ratio"))
+        gfx.aspect_ratio = s.legacy_ultrawide ? AspectRatio::ultrawide_21_9
+                         : s.legacy_widescreen ? AspectRatio::wide_16_9 : AspectRatio::standard_4_3;
     if (s.ps5_controller >= 0)
         game.ps5_haptics = game.ps5_controller_prompts = (s.ps5_controller == 1);
 
@@ -603,7 +601,9 @@ void log_parsed_settings(const std::filesystem::path& path, const GraphicsSettin
                 path.u8string().c_str(), gfx.backend.c_str(), gfx.window_mode.c_str(),
                 gfx.resolution_multiplier ? std::to_string(gfx.resolution_multiplier).c_str() : "auto", gfx.anisotropic_filtering ? "16x" : "off");
     std::printf("Presentation: %s.\n",
-                gfx.ultrawide ? "21:9 ultrawide" : gfx.widescreen ? "16:9 widescreen" : "4:3 standard");
+                gfx.aspect_ratio == AspectRatio::ultrawide_21_9 ? "21:9 ultrawide" :
+                gfx.aspect_ratio == AspectRatio::wide_16_10 ? "16:10 widescreen" :
+                gfx.aspect_ratio == AspectRatio::wide_16_9 ? "16:9 widescreen" : "4:3 standard");
     std::printf("Lighting passes: pbr=%s, ibl=%s, per_pixel=%s, gtao=%s, screen_space_shadows=%s.\n",
                 gfx.pbr ? "on" : "off", gfx.ibl ? "on" : "off", gfx.per_pixel_lighting ? "on" : "off",
                 gfx.gtao ? "on" : "off", gfx.shadows ? "on" : "off");
@@ -648,7 +648,7 @@ void migrate_settings_file(const std::filesystem::path& path, const PcSettings& 
     values["graphics.gtao"] = result.graphics.gtao ? "true" : "false";
     values["graphics.upscaler_mode"] = result.graphics.upscaler_mode;
     values["graphics.shadows"] = result.graphics.shadows ? "true" : "false";
-    values["game.aspect_ratio"] = result.graphics.ultrawide ? "2" : result.graphics.widescreen ? "1" : "0";
+    values["game.aspect_ratio"] = std::to_string(static_cast<int>(result.graphics.aspect_ratio));
     values["game.skip_intro"] = result.skip_intro ? "true" : "false";
     values["game.developer_cheats"] = result.developer_cheats ? "true" : "false";
     values["game.ps5_controller"] =
@@ -765,7 +765,7 @@ PcSettings parse_pc_settings(std::istream& file, const std::filesystem::path& pa
         if ((section == "game" || section == "graphics") && key == "widescreen")
         {
             s.require_unique("widescreen", "widescreen");
-            s.result.graphics.widescreen = s.parse_bool(key, value);
+            s.legacy_widescreen = s.parse_bool(key, value);
             continue;
         }
         if ((section == "graphics" || section == "anti_aliasing") && key == "upscaler")

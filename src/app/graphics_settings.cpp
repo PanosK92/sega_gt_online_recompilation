@@ -196,27 +196,17 @@ bool apply_occlusion_settings(SDL_Renderer* renderer, const OcclusionSettings& s
     return true;
 }
 
-bool apply_aspect_ratio(SDL_Renderer* renderer, SDL_Window* window, bool widescreen, bool ultrawide, bool resize_window)
+bool apply_aspect_ratio(SDL_Renderer* renderer, SDL_Window* window, AspectRatio aspect, bool resize_window)
 {
-    int logical_width = 640;
-    int logical_height = widescreen ? 360 : 480;
-    float scale_x = 1.f;
-    float scale_y = widescreen ? .75f : 1.f;
-    if (ultrawide)
+    auto [logical_width, logical_height] = logical_size(aspect);
+    if (aspect == AspectRatio::ultrawide_21_9 && window)
     {
-        logical_width = 1120;
-        logical_height = 480;
-        if (window)
+        if (const auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+            mode && mode->h > 0 && float(mode->w) / mode->h >= 2.25f && float(mode->w) / mode->h <= 2.6f)
         {
-            if (const auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
-                mode && mode->h > 0 && float(mode->w) / mode->h >= 2.25f && float(mode->w) / mode->h <= 2.6f)
-            {
-                logical_width = mode->w;
-                logical_height = mode->h;
-            }
+            logical_width = mode->w;
+            logical_height = mode->h;
         }
-        scale_x = logical_width / 640.f;
-        scale_y = logical_height / 480.f;
     }
     if (resize_window && window && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)))
     {
@@ -235,11 +225,11 @@ bool apply_aspect_ratio(SDL_Renderer* renderer, SDL_Window* window, bool widescr
             return false;
     }
     const auto props = SDL_GetRendererProperties(renderer);
-    return SDL_SetBooleanProperty(props, "sgt.widescreen", widescreen || ultrawide) &&
-           SDL_SetBooleanProperty(props, "sgt.ultrawide", ultrawide) &&
-           SDL_SetFloatProperty(props, "sgt.ultrawide_aspect", float(logical_width) / logical_height) &&
+    // Keep the Xbox canvas at 640x480 and use the same aspect for projection and presentation.
+    return SDL_SetNumberProperty(props, "sgt.aspect_ratio", static_cast<Sint64>(aspect)) &&
+           SDL_SetFloatProperty(props, "sgt.camera_aspect", float(logical_width) / logical_height) &&
            SDL_SetRenderLogicalPresentation(renderer, logical_width, logical_height, SDL_LOGICAL_PRESENTATION_LETTERBOX) &&
-           SDL_SetRenderScale(renderer, scale_x, scale_y);
+           SDL_SetRenderScale(renderer, logical_width / 640.f, logical_height / 480.f);
 }
 
 struct FileStamp
@@ -393,11 +383,7 @@ void toggle_window_fullscreen(SDL_Window* window, SDL_Renderer* renderer)
         if (!apply_window_mode(window, "windowed"))
             std::fprintf(stderr, "Cannot switch to windowed mode: %s\n", SDL_GetError());
         else if (renderer)
-        {
-            const bool ultrawide = read_bool(renderer, "sgt.ultrawide", false);
-            const bool widescreen = !ultrawide && read_bool(renderer, "sgt.widescreen", false);
-            apply_aspect_ratio(renderer, window, widescreen, ultrawide, true);
-        }
+            apply_aspect_ratio(renderer, window, renderer_aspect_ratio(renderer), true);
         return;
     }
     const char* configured = renderer
@@ -464,9 +450,9 @@ void poll_graphics_settings(SDL_Renderer* renderer)
                 throw std::runtime_error(SDL_GetError());
             std::puts("Settings: HD fonts updated.");
         }
-        if (next.widescreen != previous.widescreen || next.ultrawide != previous.ultrawide)
+        if (next.aspect_ratio != previous.aspect_ratio)
         {
-            if (!apply_aspect_ratio(renderer, SDL_GetRenderWindow(renderer), next.widescreen, next.ultrawide, true))
+            if (!apply_aspect_ratio(renderer, SDL_GetRenderWindow(renderer), next.aspect_ratio, true))
                 throw std::runtime_error(SDL_GetError());
             std::puts("Settings: aspect ratio updated.");
         }
@@ -477,7 +463,7 @@ void poll_graphics_settings(SDL_Renderer* renderer)
                 throw std::runtime_error(SDL_GetError());
             SDL_SetStringProperty(props, "sgt.window_mode", next.window_mode.c_str());
             if (next.window_mode == "windowed")
-                apply_aspect_ratio(renderer, window, next.widescreen, next.ultrawide, true);
+                apply_aspect_ratio(renderer, window, next.aspect_ratio, true);
             std::printf("Settings: display mode updated (%s).\n", next.window_mode.c_str());
         }
         const bool restart_needed =
@@ -623,7 +609,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
         SDL_SetNumberProperty(rprops, "sgt.race_frame_limit", race_frame_limit) &&
         SDL_SetNumberProperty(rprops, "sgt.mirror_resolution_multiplier", mirror_resolution_multiplier) &&
         SDL_SetBooleanProperty(rprops, "sgt.hd", xbox_hd) &&
-        apply_aspect_ratio(renderer, window, widescreen, ultrawide, ultrawide) &&
+        apply_aspect_ratio(renderer, window, aspect_ratio, aspect_ratio == AspectRatio::ultrawide_21_9) &&
         apply_gameplay_bools(rprops, gameplay) &&
         apply_camera_tuning(rprops, gameplay) &&
         SDL_SetNumberProperty(rprops, "sgt.ai_difficulty", gameplay.ai_difficulty) &&
@@ -841,18 +827,19 @@ bool renderer_auto_exposure(SDL_Renderer* r)
     return read_upgraded_bool(r, "sgt.auto_exposure", true);
 }
 
+AspectRatio renderer_aspect_ratio(SDL_Renderer* r)
+{
+    return static_cast<AspectRatio>(read_int(r, "sgt.aspect_ratio", 0));
+}
+
 bool renderer_widescreen_ui_layout(SDL_Renderer* r)
 {
-    return read_bool(r, "sgt.widescreen", false) && !read_bool(r, "sgt.ui_original_layout", false);
+    return renderer_aspect_ratio(r) != AspectRatio::standard_4_3 && !read_bool(r, "sgt.ui_original_layout", false);
 }
 
 float renderer_camera_aspect(SDL_Renderer* r)
 {
-    const bool wide = read_bool(r, "sgt.widescreen", false);
-    if (wide && read_bool(r, "sgt.ultrawide", false))
-        return read_float(r, "sgt.ultrawide_aspect", 21.f / 9.f);
-    // 0x16b7a0 stores these original standard/anamorphic camera aspects.
-    return wide ? 16.f / 9.f : 4.f / 3.f;
+    return read_float(r, "sgt.camera_aspect", 4.f / 3.f);
 }
 
 bool renderer_driving_camera_orbit(SDL_Renderer* r)

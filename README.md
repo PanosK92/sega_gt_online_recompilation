@@ -120,7 +120,7 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | :--- | :--- |
 | **Graphics API & display** | Native Direct3D 12 (default on Windows) or Vulkan 1.1 or later (Windows & Linux) with Windowed, Borderless, or Fullscreen modes (`Alt+Enter`) |
 | **Scale & upscaling** | Auto or any whole scale from 1× to 12× (`640×480` to `7680×5760`) with pixel dimensions in the launcher, independent 1×–8× mirror scale, DLSS/DLAA, FSR, XeSS, and 2× Frame Generation (DX12) |
-| **Aspect & frame rate** | 4:3, 16:9, or 21:9 with auto-anchored HUD; 30–1000 FPS cap (or uncapped) while simulation physics remain at 60 Hz |
+| **Aspect & frame rate** | Switch live between 4:3, 16:10, 16:9 and 21:9 with an auto-anchored HUD. Set a 30–1000 FPS cap or run uncapped while physics stay at 60 Hz. |
 | **Live camera & FOV** | Driving FOV (`40°–85°`), speed FOV (`+0°–15°`), chase distance (`-2.0 m` to `+3.0 m`), height (`-0.4 m` to `+1.2 m`), yaw stiffness, look-to-apex (`0°–15°`), hood camera, and 360° right-stick orbit |
 | **Fonts & audio** | 4× re-rasterized HD bitmap fonts, HRTF 3D spatial audio, and Xbox custom soundtrack (`MUSIC` / `ST.DB`) support |
 

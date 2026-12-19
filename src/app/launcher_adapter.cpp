@@ -145,7 +145,7 @@ const Presentation presentation[]{
     {"graphics", "window_mode", display_section, L"Display mode", "Windowed, borderless windowed, or fullscreen (Alt+Enter)"},
     {"graphics", "race_frame_limit", display_section, L"Frame limit", "0 = uncapped, or 30-1000 FPS"},
     {"graphics", "vsync", display_section, L"VSync", "Sync to display refresh rate"},
-    {"game", "aspect_ratio", display_section, L"Aspect ratio", "4:3 original, 16:9 wide, or 21:9 ultrawide"},
+    {"game", "aspect_ratio", display_section, L"Aspect ratio", "4:3 original, 16:10, 16:9 or 21:9 ultrawide"},
     {"graphics", "resolution_multiplier", display_section, L"Render resolution", nullptr},
     {"graphics", "upscaler", display_section, L"Upscaler", "Auto uses DLSS on NVIDIA, XeSS on Intel and FSR on AMD"},
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
@@ -262,7 +262,7 @@ void present(Field& f, int index)
     if (f.key == "window_mode")
         f.choices = {"windowed", "borderless", "fullscreen"};
     if (f.key == "aspect_ratio")
-        f.choices = {"0", "1", "2"};
+        f.choices = {"0", "3", "1", "2"};
     if (f.key == "upscaler")
     {
         f.choices = {"auto", "off", "dlss", "fsr", "xess"};
@@ -625,7 +625,7 @@ std::wstring segment_label(const Field& f, const std::string& value)
     if (f.key == "ai_difficulty")
         return value == "auto" ? L"Auto" : value == "1" ? L"1 (Easy)" : value == "5" ? L"5 (Hard)" : wide(value);
     if (f.key == "aspect_ratio")
-        return value == "0" ? L"4:3" : value == "1" ? L"16:9" : L"21:9";
+        return value == "0" ? L"4:3" : value == "3" ? L"16:10" : value == "1" ? L"16:9" : L"21:9";
     if (value == "auto" && f.section == "graphics") return L"Auto";
     if (f.key == "resolution_multiplier" || f.key == "mirror_resolution_multiplier")
         return wide(value) + L"\u00D7";
@@ -1060,6 +1060,12 @@ int verify_launcher()
             launch_settings({"graphics.resolution_multiplier=" + resolution.value}).graphics.resolution_multiplier != n)
             throw std::runtime_error("Render resolution dropdown does not match the renderer");
     }
+    const auto& aspect = control_by_key("aspect_ratio");
+    const auto [width, height] = logical_size(launch_settings({"game.aspect_ratio=3"}).graphics.aspect_ratio);
+    if (!aspect.dropdown || !aspect.live || aspect.restart || aspect.initial != "1" ||
+        aspect.choices != std::vector<std::string>{"0", "3", "1", "2"} ||
+        ui.segment_label(aspect, "3") != L"16:10" || width * 10 != height * 16)
+        throw std::runtime_error("Unexpected aspect ratio choices or live display settings");
     const auto& difficulty = control_by_key("ai_difficulty");
     const auto& language = control_by_key("language");
     if (!difficulty.dropdown || difficulty.choices != std::vector<std::string>{"auto", "1", "2", "3", "4", "5"} ||
@@ -1154,7 +1160,7 @@ int verify_launcher()
         else if (field.key == "mirror_resolution_multiplier")
             field.value = "8";
         else if (field.key == "aspect_ratio")
-            field.value = "2";
+            field.value = "3";
         else if (field.key == "race_frame_limit")
             field.value = "143";
         else if (field.key == "vsync")
@@ -1280,7 +1286,7 @@ int verify_launcher()
         stored.count("game.realistic_car_physics") || stored.at("graphics.frame_generation") != "true")
         throw std::runtime_error("Legacy settings migration failed");
     auto saved = load_pc_settings(saved_path, true, false);
-    if (saved.online_name != "Panos" || !saved.graphics.ultrawide ||
+    if (saved.online_name != "Panos" || saved.graphics.aspect_ratio != AspectRatio::wide_16_10 ||
         saved.graphics.gameplay.starting_cash != 9999 ||
         saved.graphics.mirror_resolution_multiplier != 8 || saved.graphics.race_frame_limit != 143 ||
         !saved.graphics.vsync || saved.graphics.window_mode != "borderless" ||
@@ -1358,7 +1364,7 @@ int verify_launcher()
     if (settings.graphics.backend != "vulkan" || settings.graphics.window_mode != "fullscreen" ||
         settings.graphics.resolution_multiplier != 5 ||
         settings.graphics.mirror_resolution_multiplier != 4 ||
-        !settings.graphics.ultrawide || settings.skip_intro ||
+        settings.graphics.aspect_ratio != AspectRatio::ultrawide_21_9 || settings.skip_intro ||
         settings.iso != (package() / "disc with spaces.iso").lexically_normal())
         throw std::runtime_error("Launch settings round-trip failed");
     for (const auto& options :
@@ -1366,6 +1372,7 @@ int verify_launcher()
                                                {"graphics.window_mode=exclusive"},
                                                {"graphics.window_mode=borderless", "graphics.window_mode=fullscreen"},
                                                {"game.skip_intro=yes"},
+                                               {"game.aspect_ratio=4"},
                                                {"graphics.race_frame_limit=29"},
                                                {"graphics.race_frame_limit=1001"},
                                                {"graphics.race_frame_limit=-1"},
