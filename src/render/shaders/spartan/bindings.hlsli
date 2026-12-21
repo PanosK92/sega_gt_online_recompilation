@@ -67,12 +67,31 @@ float3 get_position(float depth, float2 uv)
     return rtgiViewToWorldPos(rtgiViewPosFromGeom(uv, 1.0f - depth));
 }
 
-float4 previous_clip(float3 position)
+// Keep nearby surfaces in camera-relative space. The previous rows include
+// the change in camera origin and the previous viewport offset and jitter.
+float3 rt_gi_camera_previous(float2 screen_uv, float depth)
 {
-    float4 p = float4(position, 1.0f);
-    // Xbox clip w includes the projection scale. Match the geometry buffer's
-    // reciprocal view depth after the homogeneous divide.
-    return float4(dot(p, previousClipX), dot(p, previousClipY), length(previousClipW.xyz), dot(p, previousClipW));
+    float3 eye = rtgiViewPosFromGeom(screen_uv, 1.0f - depth) * viewSign.xyz;
+    float4 p = float4(dot(eye, invViewRow0.xyz), dot(eye, invViewRow1.xyz), dot(eye, invViewRow2.xyz), 1.0f);
+    float w = dot(p, previousClipW);
+    if (w <= 1e-4f)
+        return float3(-1.0f, -1.0f, 0.0f);
+
+    // Xbox clip w includes the projection scale. Undo it for reciprocal view depth.
+    float2 ndc = float2(dot(p, previousClipX), dot(p, previousClipY)) / w;
+    return float3(ndc * float2(0.5f, -0.5f) + 0.5f, length(previousClipW.xyz) / w);
+}
+
+// A surface moving with the camera has little screen motion or change in
+// view depth, even when its world position changes substantially.
+float rt_gi_surface_stability(float motion_px, float depth, float previous_z)
+{
+    if (previous_z <= 0.0f || previous_z >= FLT_MAX_16U)
+        return 0.0f;
+
+    float z            = linearize_depth(depth);
+    float depth_change = abs(z - previous_z) / max(z, 0.1f);
+    return (1.0f - smoothstep(1.0f, 3.0f, motion_px)) * (1.0f - smoothstep(0.005f, 0.02f, depth_change));
 }
 
 float4 motion_at(uint2 pixel)
@@ -83,19 +102,15 @@ float4 motion_at(uint2 pixel)
     return velocity_map[p];
 }
 
-float2 get_velocity_uv(uint2 pixel)
+// Xbox motion stores unjittered UV displacement and scaled previous view depth.
+// Where the object has no motion sample, use the camera's reprojection.
+float3 rt_gi_motion(uint2 pixel, float2 camera_velocity)
 {
     float4 motion = motion_at(pixel);
-    if (motion.w != 0.0f) return motion.xy * float2(2.0f, -2.0f);
-    float2 uv = (pixel + 0.5f) * invSizes.xy;
-    float4 clip = previous_clip(get_position(read_depth(pixel), uv));
-    return (uv - 0.5f) * float2(2.0f, -2.0f) - clip.xy / max(clip.w, 1e-4f) + jitter_delta;
-}
+    if (motion.w == 0.0f)
+        return float3(jitter_delta - camera_velocity * float2(2.0f, -2.0f), 0.0f);
 
-float previous_z(uint2 pixel)
-{
-    float4 motion = motion_at(pixel);
-    return motion.w != 0.0f ? abs(motion.z) / max(camForward.w, 1e-5f) : 0.0f;
+    return float3(motion.xy * float2(2.0f, -2.0f), abs(motion.z) / max(camForward.w, 1e-5f));
 }
 
 float rt_trace_occluder(float3 origin, float3 direction, float t_min, float t_max)

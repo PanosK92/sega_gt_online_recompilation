@@ -9,6 +9,8 @@ struct RaySurface
     float3 normal;
     float3 albedo;
     float3 emission;
+    float roughness;
+    float metallic;
 };
 
 RaySurface ray_surface_trace(RayDesc ray)
@@ -30,6 +32,8 @@ RaySurface ray_surface_trace(RayDesc ray)
     float4 packed = rtgiUnpackRgba8(attr.packedAlbedo);
     hit.albedo = packed.rgb;
     hit.emission = hit.albedo * packed.a;
+    hit.roughness = float(attr.packedMaterial & 255u) / 255.0f;
+    hit.metallic = float((attr.packedMaterial >> 8u) & 255u) / 255.0f;
     return hit;
 }
 
@@ -47,27 +51,21 @@ bool rtgiTraceShadowRay(float3 origin, float3 dir, float maxT)
     return q.CommittedStatus() != COMMITTED_NOTHING;
 }
 
-// Evaluate direct lighting + multi-bounce radiance cache + hybrid on-screen radiance at a hit point.
-float3 direct_light(float3 hitPos, float3 hitN)
+// Keep the directional component separate for the probe's sunlight BRDF.
+// The cache holds incident light from all sources, including headlights.
+float3 direct_sun(float3 hitPos, float3 hitN)
 {
-    float3 directIrr = 0.0;
+    float3 sunlight = radiance_cache_sun_diffuse(hitN);
+    if (!any(sunlight > 0.0f)) return 0.0f;
+    return rtgiTraceShadowRay(hitPos + hitN * 0.06f, sunDirStrength.xyz, 220.0f) ? 0.0f : sunlight;
+}
 
-    // 1. Primary directional sun/moon with exact hardware-RT shadow ray.
-    if (sunDirStrength.w > 0.01)
-    {
-        float3 L = sunDirStrength.xyz;
-        float NoL = dot(hitN, L);
-        if (NoL > 0.01)
-        {
-            bool occluded = rtgiTraceShadowRay(hitPos + hitN * 0.06, L, 220.0);
-            if (!occluded)
-            {
-                directIrr += sunColorShadow.rgb * NoL;
-            }
-        }
-    }
+float3 direct_light(float3 hitPos, float3 hitN, out float3 sunlight)
+{
+    sunlight = direct_sun(hitPos, hitN);
+    float3 directIrr = 0.0f;
 
-    // 2. Local point/spot lights (Showroom / Garage studio lamps, tunnel lights).
+    // Local point/spot lights (Showroom / Garage studio lamps, tunnel lights).
     uint localCount = frameFlags.w & 255u;
     for (uint li = 0u; li < localCount && li < 4u; ++li)
     {
@@ -101,7 +99,7 @@ float3 direct_light(float3 hitPos, float3 hitN)
         }
     }
 
-    // 3. Car headlights at night/dusk (bounces warm headlight illumination off walls, curbs, cars).
+    // Car headlights at night/dusk (bounces warm headlight illumination off walls, curbs, cars).
     uint hlCount = (frameFlags.w >> 8u) & 255u;
     for (uint hi = 0u; hi < hlCount && hi < 6u; ++hi)
     {
@@ -123,7 +121,13 @@ float3 direct_light(float3 hitPos, float3 hitN)
         }
     }
 
-    return directIrr * RTGI_INV_PI;
+    return sunlight + directIrr * RTGI_INV_PI;
+}
+
+float3 direct_light(float3 hitPos, float3 hitN)
+{
+    float3 sunlight;
+    return direct_light(hitPos, hitN, sunlight);
 }
 
 float sky_visibility(float3 p, float3 n)
@@ -139,5 +143,6 @@ float3 shade_secondary(RaySurface hit)
     float weight = saturate(confidence * 4.0f);
     if (confidence <= 0.05f) openness = sky_visibility(hit.position, hit.normal);
     float3 indirect = lerp(rtgiSampleSky(hit.normal) * openness, cached, weight);
-    return hit.emission + hit.albedo * (direct_light(hit.position, hit.normal) + indirect);
+    float3 diffuse = hit.albedo * (1.0f - hit.metallic);
+    return hit.emission + diffuse * (direct_light(hit.position, hit.normal) + indirect);
 }

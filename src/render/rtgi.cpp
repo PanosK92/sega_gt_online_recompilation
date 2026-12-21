@@ -68,6 +68,7 @@ static size_t transform_range(const RtMeshRange& range, const RtDynamicMesh::Pos
         RtTriangleAttr attr;
         if (!RtDynamicMesh::triangle_normal(output[i], output[j], output[k], attr)) continue;
         attr.packed_albedo = range.albedo;
+        attr.packed_material = range.packed_material;
         indices[written * 3] = range.first_vertex + i;
         indices[written * 3 + 1] = range.first_vertex + j;
         indices[written * 3 + 2] = range.first_vertex + k;
@@ -93,7 +94,7 @@ void RtDynamicMesh::finish_on_cpu()
 }
 
 void RtDynamicMesh::append(const std::vector<Position>& vertices, const std::vector<uint32_t>& local_indices,
-                           const float* world, uint32_t albedo, bool gpu_transform)
+                           const float* world, uint32_t albedo, uint32_t packed_material, bool gpu_transform)
 {
     const size_t count = local_indices.size() / 3;
     if (!count || vertices.empty() || vertices.size() > max_vertices - positions.size()) return;
@@ -102,7 +103,8 @@ void RtDynamicMesh::append(const std::vector<Position>& vertices, const std::vec
     if (count > max_triangles - triangles() || ranges.size() == max_ranges || !gpu_transform)
         finish_on_cpu();
     if (count > max_triangles - triangles()) return;
-    RtMeshRange range{uint32_t(positions.size()), uint32_t(vertices.size()), uint32_t(triangles()), uint32_t(count), {}, albedo};
+    RtMeshRange range{uint32_t(positions.size()), uint32_t(vertices.size()), uint32_t(triangles()), uint32_t(count),
+                      {}, albedo, packed_material};
     std::memcpy(range.world.data(), world, sizeof(range.world));
     if (gpu_transform && (positions.empty() || !ranges.empty()))
     {
@@ -140,7 +142,7 @@ constexpr uint32_t kMaxDynamicIndices = kMaxDynamicTris * 3u;
 constexpr uint32_t kStaticAttrOffset = kFrameRing * kMaxDynamicTris;
 static_assert(kStaticAttrOffset < (1u << 24));
 constexpr uint32_t kSceneDescriptors = 11u; // t0..1, t3..7, u0..2, u4
-constexpr uint32_t kDescriptorsPerPass = 3u; // t8, t9, u3
+constexpr uint32_t kDescriptorsPerPass = 4u; // t8, t9, u3, u8
 constexpr uint32_t kPassesPerFrame = 13u; // 2 placement, trace, 4 filter, integrate, temporal, 3 denoise, reflections
 constexpr uint32_t kDescriptorsPerFrame = 2u * kSceneDescriptors + kDescriptorsPerPass * kPassesPerFrame;
 constexpr uint32_t kTotalHeapDescriptors = kDescriptorsPerFrame * kFrameRing;
@@ -172,7 +174,9 @@ struct alignas(256) RtgiConstantsGpu
     std::array<float, 4> old_cam_right;
     std::array<float, 4> old_cam_up;
     std::array<float, 4> old_cam_forward;
-    std::array<float, 4> sizes;
+    std::array<float, 2> sizes;
+    uint32_t radiance_cache_reset_frame;
+    uint32_t padding;
     std::array<float, 4> inv_sizes;
     std::array<float, 4> mirror_rect;
     std::array<float, 4> sun_dir_strength;
@@ -337,7 +341,8 @@ struct RtgiSystem::Impl
     // World-space Spatial Hash Radiance Cache (Spartan).
     ComPtr<ID3D12Resource> hash_buffer;
     ComPtr<ID3D12Resource> hash_clear_upload;
-    bool hash_needs_clear = true;
+    bool cache_reset_pending = true;
+    uint32_t cache_reset_frame = 0;
 
     // Static course geometry + BLAS.
     uint64_t static_revision = 0;
@@ -376,9 +381,10 @@ struct RtgiSystem::Impl
     unsigned out_w = 0;
     unsigned out_h = 0;
     uint32_t grid_w = 0, grid_h = 0, adaptive_capacity = 0;
-    std::array<ComPtr<ID3D12Resource>, 2> probes, radiance, history;
+    std::array<ComPtr<ID3D12Resource>, 2> probes, radiance, coverage, history;
     ComPtr<ID3D12Resource> adaptive_grid, filtered, irradiance, raw;
     std::array<float, 4> previous_x{}, previous_y{}, previous_w{};
+    std::array<float, 3> previous_eye{};
     SDL_GPUTexture* sdl_output = nullptr;
     SDL_GPUTexture* sdl_refl_output = nullptr;
     bool refl_ran_last_frame = false;
@@ -447,6 +453,7 @@ struct RtgiSystem::Impl
             status = "Aether GI unavailable: failed to wait for buffered frames";
             return false;
         }
+        if (frame_ring_cursor) hash_clear_upload.Reset();
         resources_in_flight = false;
         return true;
     }
@@ -471,9 +478,8 @@ struct RtgiSystem::Impl
 
     bool create_pipelines_and_persistent_resources()
     {
-        // Bind the scene once for all diffuse passes. Only the two inputs and
-        // the output change between dispatches. Reflections use their own scene
-        // table because t5 holds the specular surface instead of the old depth.
+        // Bind the scene once for all diffuse passes. Reflections use their own
+        // scene table because t5 holds the specular surface instead of the old depth.
         const D3D12_DESCRIPTOR_RANGE scene_ranges[]{
             {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0},
             {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 3, 0, 2},
@@ -481,7 +487,8 @@ struct RtgiSystem::Impl
             {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 4, 0, 10}};
         const D3D12_DESCRIPTOR_RANGE pass_ranges[]{
             {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 8, 0, 0},
-            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3, 0, 2}};
+            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3, 0, 2},
+            {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 8, 0, 3}};
 
         D3D12_ROOT_PARAMETER params[10]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -588,7 +595,7 @@ struct RtgiSystem::Impl
         }
         desc_inc = device5->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-        // Allocate Spartan spatial hash radiance cache + zeroed upload buffer for clean clears.
+        // Zero the hash table once. Later scene changes expire entries by frame number.
         const uint64_t hash_bytes = uint64_t(kCacheWords) * sizeof(uint32_t);
         hash_buffer = create_buffer(device5.Get(), hash_bytes, D3D12_HEAP_TYPE_DEFAULT,
                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -758,7 +765,7 @@ struct RtgiSystem::Impl
                 static_ib.Reset();
                 static_blas.Reset();
                 static_blas_scratch.Reset();
-                hash_needs_clear = true;
+                cache_reset_pending = true;
             }
             return;
         }
@@ -819,7 +826,7 @@ struct RtgiSystem::Impl
                                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         static_blas_dirty = (static_blas != nullptr && static_blas_scratch != nullptr);
         tri_attrs_static_dirty = true;
-        hash_needs_clear = true;
+        cache_reset_pending = true;
     }
 
     bool ensure_targets(unsigned w, unsigned h)
@@ -858,7 +865,8 @@ struct RtgiSystem::Impl
             if (!data) return false;
         }
 
-        const auto texture = [&](ComPtr<ID3D12Resource>& target, unsigned width, unsigned height)
+        const auto texture = [&](ComPtr<ID3D12Resource>& target, unsigned width, unsigned height,
+                                 DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT)
         {
             D3D12_HEAP_PROPERTIES hp{};
             hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -868,18 +876,19 @@ struct RtgiSystem::Impl
             desc.Height = height;
             desc.DepthOrArraySize = 1;
             desc.MipLevels = 1;
-            desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            desc.Format = format;
             desc.SampleDesc.Count = 1;
             desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             target.Reset();
             return SUCCEEDED(device5->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&target)));
         };
-        const auto atlas = [&](ComPtr<ID3D12Resource>& target)
+        const auto atlas = [&](ComPtr<ID3D12Resource>& target, DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT)
         {
-            return texture(target, grid_w * 8u, atlas_h * 8u);
+            return texture(target, grid_w * 8u, atlas_h * 8u, format);
         };
         if (!atlas(radiance[0]) || !atlas(radiance[1]) || !atlas(filtered) || !atlas(irradiance) ||
+            !atlas(coverage[0], DXGI_FORMAT_R16G16_FLOAT) || !atlas(coverage[1], DXGI_FORMAT_R16G16_FLOAT) ||
             !texture(history[0], w, h) || !texture(history[1], w, h) || !texture(raw, w, h))
             return false;
 
@@ -910,7 +919,6 @@ struct RtgiSystem::Impl
         uint32_t mesh_ranges = 0;
         bool use_static = false;
         bool use_dynamic = false;
-        bool clear_hash = false;
     };
 
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_at(uint32_t index) const
@@ -954,11 +962,13 @@ struct RtgiSystem::Impl
     }
 
     void bind_pass(ID3D12GraphicsCommandList4* cmd, uint32_t base,
-                   ID3D12Resource* input, ID3D12Resource* input2, ID3D12Resource* output)
+                   ID3D12Resource* input, ID3D12Resource* input2, ID3D12Resource* output,
+                   ID3D12Resource* coverage_out = nullptr)
     {
         write_tex2d_srv(device5.Get(), input, cpu_at(base));
         write_tex2d_srv(device5.Get(), input2, cpu_at(base + 1));
         write_tex2d_uav(device5.Get(), output, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(base + 2));
+        write_tex2d_uav(device5.Get(), coverage_out, DXGI_FORMAT_R16G16_FLOAT, cpu_at(base + 3));
         cmd->SetComputeRootDescriptorTable(2, gpu_at(base));
     }
 
@@ -1009,8 +1019,8 @@ struct RtgiSystem::Impl
         const uint32_t slot = ctx.ring;
         const uint32_t dyn_attr_offset = slot * kMaxDynamicTris;
 
-        // 1. Optional Spartan spatial hash clear on course/scene transitions.
-        if (ctx.clear_hash)
+        // 1. Initialize the cache before the first trace.
+        if (self.frame_ring_cursor == 0 && self.hash_clear_upload)
         {
             D3D12_RESOURCE_BARRIER b{};
             b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1156,27 +1166,34 @@ struct RtgiSystem::Impl
 
         uint32_t pass_index = 0;
         const auto dispatch = [&](ID3D12PipelineState* pipeline, uint32_t phase, uint32_t gx, uint32_t gy,
-                                  ID3D12Resource* input, ID3D12Resource* input2, ID3D12Resource* output)
+                                  ID3D12Resource* input, ID3D12Resource* input2, ID3D12Resource* output,
+                                  ID3D12Resource* coverage_out = nullptr)
         {
             const uint32_t base = scene_base + kSceneDescriptors + pass_index++ * kDescriptorsPerPass;
-            self.bind_pass(cmd.Get(), base, input ? input : res_scene, input2 ? input2 : res_scene, output);
+            self.bind_pass(cmd.Get(), base, input ? input : res_scene, input2 ? input2 : res_scene, output, coverage_out);
             const uint32_t constants[] = {self.grid_w, self.grid_h, self.adaptive_capacity, phase};
             cmd->SetComputeRoot32BitConstants(3, 4, constants, 0);
             cmd->SetPipelineState(pipeline);
 
             // SDL owns the final output transition. Internal atlases and histories
             // stay readable between dispatches. Probe buffers stay in UAV state.
-            D3D12_RESOURCE_BARRIER transition{};
-            transition.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            transition.Transition.pResource = output;
-            transition.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            transition.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            if (output != res_full_out) cmd->ResourceBarrier(1, &transition);
-            cmd->Dispatch(gx, gy, 1);
-            if (output != res_full_out)
+            D3D12_RESOURCE_BARRIER transitions[2]{};
+            const UINT transition_count = coverage_out ? 2u : (output != res_full_out ? 1u : 0u);
+            for (UINT i = 0; i < transition_count; ++i)
             {
-                std::swap(transition.Transition.StateBefore, transition.Transition.StateAfter);
-                cmd->ResourceBarrier(1, &transition);
+                auto& b = transitions[i];
+                b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                b.Transition.pResource = i == 0 ? output : coverage_out;
+                b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                b.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            }
+            if (transition_count) cmd->ResourceBarrier(transition_count, transitions);
+            cmd->Dispatch(gx, gy, 1);
+            if (transition_count)
+            {
+                for (UINT i = 0; i < transition_count; ++i)
+                    std::swap(transitions[i].Transition.StateBefore, transitions[i].Transition.StateAfter);
+                cmd->ResourceBarrier(transition_count, transitions);
             }
             if (pipeline == self.pso_place.Get() || pipeline == self.pso_trace.Get() ||
                 (pipeline == self.pso_filter.Get() && phase == 3))
@@ -1194,11 +1211,13 @@ struct RtgiSystem::Impl
         auto* current = self.radiance[curr].Get();
         auto* filtered = self.filtered.Get();
         auto* irradiance = self.irradiance.Get();
-        dispatch(self.pso_trace.Get(), 0, self.grid_w, atlas_rows, nullptr, self.radiance[prev].Get(), current);
-        // Preserve unblurred radiance for next frame. The fourth pass converts to SH3 irradiance.
+        auto* current_coverage = self.coverage[curr].Get();
+        dispatch(self.pso_trace.Get(), 0, self.grid_w, atlas_rows,
+                 self.coverage[prev].Get(), self.radiance[prev].Get(), current, current_coverage);
+        // Preserve sharp radiance and sky/emitter coverage together for next frame's reprojection.
         ID3D12Resource* chain[] = {current, filtered, irradiance, filtered, irradiance};
         for (uint32_t phase = 0; phase < 4; ++phase)
-            dispatch(self.pso_filter.Get(), phase, self.grid_w, atlas_rows, chain[phase], nullptr, chain[phase + 1]);
+            dispatch(self.pso_filter.Get(), phase, self.grid_w, atlas_rows, chain[phase], current_coverage, chain[phase + 1]);
 
         const uint32_t gx = (self.out_w + 7u) / 8u;
         const uint32_t gy = (self.out_h + 7u) / 8u;
@@ -1263,6 +1282,8 @@ struct RtgiSystem::Impl
         if (!is_supported || !command || !scene_color || !ao_geometry || !ao_w || !ao_h)
             return nullptr;
 
+        cache_reset_pending |= params.reset_radiance_cache;
+
         // The last course can remain resident after leaving a race. Parked
         // scenes supply both the room and the car through the dynamic mesh.
         const bool parked = params.sky_sun_side[3] > 0.5f;
@@ -1318,7 +1339,10 @@ struct RtgiSystem::Impl
         cb.old_cam_right = params.old_cam_right;
         cb.old_cam_up = params.old_cam_up;
         cb.old_cam_forward = params.old_cam_forward;
-        cb.sizes = {float(out_w), float(out_h), 0.f, 0.f};
+        cb.sizes = {float(out_w), float(out_h)};
+        if (cache_reset_pending) cache_reset_frame = frame_ring_cursor;
+        cb.radiance_cache_reset_frame = cache_reset_frame;
+        cb.padding = 0;
         cb.inv_sizes = {1.0f / float(out_w), 1.0f / float(out_h), 0.f, 0.f};
         cb.mirror_rect = params.mirror_rect;
         cb.sun_dir_strength = params.sun_dir_strength;
@@ -1327,11 +1351,12 @@ struct RtgiSystem::Impl
         cb.sky_horizon = params.sky_horizon;
         cb.sky_sun_side = params.sky_sun_side;
         cb.sky_ground = params.sky_ground;
-        const bool history_ok = params.history_valid && history_valid && !params.reset_radiance_cache &&
-            !hash_needs_clear && old_ao_geometry && velocity;
+        const bool history_ok = params.history_valid && history_valid && !cache_reset_pending && old_ao_geometry && velocity;
         history_valid = false;
+        // Direct rendering, interpolated frames and photo snapshots each use a
+        // different guest clock. Age the cache once per successful GI dispatch.
         cb.frame_flags = {
-            params.frame_index,
+            frame_ring_cursor,
             history_ok ? 1u : 0u,
             params.pbr_spec_valid && pbr_spec ? 1u : 0u,
             (params.local_light_count & 255u) | ((params.headlight_count & 255u) << 8u)};
@@ -1347,10 +1372,20 @@ struct RtgiSystem::Impl
         ctx.mesh_ranges = mesh_ranges;
         ctx.use_static = use_static;
         ctx.use_dynamic = use_dynamic;
-        ctx.clear_hash = hash_needs_clear || params.reset_radiance_cache;
-        cb.previous_clip_x = previous_x;
-        cb.previous_clip_y = previous_y;
-        cb.previous_clip_w = previous_w;
+
+        // Reproject positions relative to the current eye. Apply the small camera
+        // displacement here so nearby surfaces retain precision far from the origin.
+        const std::array<float, 3> eye{params.inv_view_row0[3], params.inv_view_row1[3], params.inv_view_row2[3]};
+        const auto relative_clip_row = [&](std::array<float, 4> row)
+        {
+            row[3] = row[0] * (eye[0] - previous_eye[0]) +
+                     row[1] * (eye[1] - previous_eye[1]) +
+                     row[2] * (eye[2] - previous_eye[2]);
+            return row;
+        };
+        cb.previous_clip_x = relative_clip_row(previous_x);
+        cb.previous_clip_y = relative_clip_row(previous_y);
+        cb.previous_clip_w = relative_clip_row(previous_w);
 
         SDL_GPUTexture* textures[6]{
             scene_color,
@@ -1391,7 +1426,8 @@ struct RtgiSystem::Impl
         previous_x = params.view_proj_row0;
         previous_y = params.view_proj_row1;
         previous_w = params.view_proj_row3;
-        hash_needs_clear = false;
+        previous_eye = eye;
+        cache_reset_pending = false;
         history_valid = true;
         history_slot ^= 1u;
         ++frame_ring_cursor;

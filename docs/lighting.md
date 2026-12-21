@@ -12,17 +12,18 @@ The original graphics toggle bypasses the enhancements.
 
 ## Diffuse transport
 
-The [Aether GI implementation in Spartan Engine](https://github.com/PanosK92/SpartanEngine/blob/61eb7ca9d393d8a8ce9156cbbeca4764fd630057/docs/rendering.md#how-aether-works)
-at revision `61eb7ca9d393d8a8ce9156cbbeca4764fd630057` is the source for the shaders in
+The [Aether GI implementation in Spartan Engine](https://github.com/PanosK92/SpartanEngine/blob/5b29cfcec8f749d52a02d301b43ceffa4ca12b0e/docs/rendering.md#how-aether-works)
+at revision `5b29cfcec8f749d52a02d301b43ceffa4ca12b0e` is the source for the shaders in
 [`src/render/shaders/spartan`](../src/render/shaders/spartan/).
 Its [license](../src/render/shaders/spartan/license.md) is also bundled as
 `licenses/spartan/rtgi.md`.
 
 - `rtgi.cpp` places probes on 16-pixel tiles with 8-pixel subdivisions at
-  discontinuities. Each update traces one ray in each of 64 directions.
-  Samples move within eight strata over time. Stationary probes can reuse
-  the unblurred atlas between updates. Adaptive probes search a 5×5 region
-  of the previous frame's grid for a match.
+  discontinuities. Each workgroup has a fixed budget for adaptive probes.
+  Each updated probe samples 64 directions across eight temporal strata.
+  Directions with partial emitter coverage in history use four rays instead
+  of one. Stationary probes can reuse the unblurred radiance and coverage
+  atlases. Adaptive probes search a 5×5 region of the previous grid.
 - A rotating subset of probes traces an extra diffuse bounce. One in eight
   seeds low-confidence cells and one in 32 refreshes populated cells. A hit
   can reuse light gathered at earlier hits, so the number of bounces depends
@@ -30,7 +31,9 @@ Its [license](../src/render/shaders/spartan/license.md) is also bundled as
 - Filtered probes and reflections both update the world-space radiance cache.
   Each 8×8 reflection tile rotates through one sample per frame. Visible hits
   with sufficient history refresh direct light. Other hits can trace a diffuse
-  ray to gather indirect light from surfaces outside the view.
+  ray to gather indirect light from surfaces outside the view. Direct and
+  bounced light age separately. Scene changes and camera cuts invalidate
+  old entries by frame number. Cache writes resume after eight GI frames.
 - Three spatial passes filter radiance before conversion to nine spherical
   harmonic coefficients. Integration combines nearby probes, cache and sky
   fallback, and short-range visibility. Full-resolution here means the game's
@@ -43,16 +46,18 @@ Its [license](../src/render/shaders/spartan/license.md) is also bundled as
   Lambertian division by pi. All three composite paths use unit gain.
 - `bindings.hlsli` converts Xbox AO depth, view normals, motion and jitter.
   `surface.hlsli` uses the game's world-space acceleration structures,
-  per-triangle material averages, stage sky, lights and headlights. Secondary
-  rays use those averages in place of Spartan's full textured hit materials.
+  stage sky, lights and headlights. Ray hits use per-triangle albedo,
+  emission, roughness and metallic values. Bounced sunlight uses the
+  diffuse and GGX response of the hit material. The Xbox geometry buffer
+  supplies one normal per pixel and has no separate leaf classification.
   The reflection shader keeps the game's specular sampling and screen detail
   separate from the light it writes to the cache.
 
 The camera projection used by reflection hits and probe history includes
 both the Xbox viewport offset and the current temporal jitter. Motion vectors
 exclude jitter, so reprojection adds the previous minus current jitter once.
-Sky visibility uses a smooth transition near the trace limit because the
-probe stores an average hit distance. It attenuates diffuse lighting only.
+Camera-relative reprojection preserves precision on nearby surfaces.
+Probes track sky and emitter coverage separately from average hit distance.
 Reflection rays test sky visibility until a cache cell has measured enough
 of its surroundings. A hit contributes premultiplied radiance so bilinear
 filtering across a miss fades to the cubemap once. Parked scenes trace the

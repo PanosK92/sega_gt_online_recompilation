@@ -12,35 +12,75 @@ Commercial use requires written permission and negotiated payment terms.
 // Step 1 decodes both age and visibility from temporal history.
 // Subsequent steps carry visibility in alpha and read age from untouched history.
 
+// Each 8x8 group shares irradiance and reconstructed guides for steps 1, 2 and 4.
+// Preserve the unflipped normal so each center orients taps with its own view vector.
+struct RtGiDenoiseGuide
+{
+    float3 position;
+    float3 normal;
+    float4 irradiance;
+    uint   valid;
+};
+
+// The largest filter is a cross. Its bottom four rows only use columns 4..11,
+// which fit in the unused corners of the top four rows by toggling bit 3 of x.
+// The two square filters fit in the first twelve rows without wrapping.
+groupshared RtGiDenoiseGuide gs_guides[12][16];
+
 [numthreads(8, 8, 1)]
-void main(uint3 thread_id : SV_DispatchThreadID)
+void main(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThreadID)
 {
     float2 resolution;
     tex_uav.GetDimensions(resolution.x, resolution.y);
     uint2 active_res = uint2(resolution);
+    int step_size = clamp(int(pass_phase), 1, 4);
+    int2 center   = int2(local_id.xy) + step_size;
+    int2 origin   = int2(thread_id.xy) - center;
+
+    // Distribute the 10x10 square, 12x12 square or 16x16 cross over 64 lanes.
+    uint count = step_size == 1 ? 100u : (step_size == 2 ? 144u : 192u);
+    [loop]
+    for (uint i = local_id.y * 8u + local_id.x; i < count; i += 64u)
+    {
+        uint x = step_size == 1 ? i % 10u : (step_size == 2 ? i % 12u : i % 16u);
+        uint y = step_size == 1 ? i / 10u : (step_size == 2 ? i / 12u : i / 16u);
+        bool bottom = step_size == 4 && y < 4u && (x < 4u || x >= 12u);
+        int2 offset = bottom ? int2(x ^ 8u, y + 12u) : int2(x, y);
+        int2 p = clamp(origin + offset, int2(0, 0), int2(active_res) - 1);
+        float depth = read_depth(p);
+        if (depth > 0.0f)
+        {
+            float2 uv = (float2(p) + 0.5f) / resolution;
+            gs_guides[y][x].irradiance = tex[uint2(p)];
+            gs_guides[y][x].valid      = 1u;
+            gs_guides[y][x].position   = get_position(depth, uv);
+            gs_guides[y][x].normal     = read_normal(uint2(p));
+        }
+        else
+            gs_guides[y][x].valid = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (any(thread_id.xy >= active_res))
         return;
 
-    float depth = read_depth(thread_id.xy);
-    if (depth <= 0.0f)
+    if (gs_guides[center.y][center.x].valid == 0u)
     {
         tex_uav[thread_id.xy] = 0.0f;
         return;
     }
 
     // multi-scale steps (1, 2, 4) cancel 1-px stochastic penumbra noise on pass 0 without smearing contact shadows
-    int    step_size     = max(int(pass_phase), 1);
-    float4 center_sample = tex[thread_id.xy];
+    float4 center_sample = gs_guides[center.y][center.x].irradiance;
     float3 center_rgb    = center_sample.rgb;
     float2 history       = decode_history(step_size == 1 ? center_sample.a : tex2[thread_id.xy].a);
     float  center_age    = history.x;
     float  visibility    = step_size == 1 ? history.y : center_sample.a;
 
-    float2 uv            = (float2(thread_id.xy) + 0.5f) / resolution;
-    float3 pos           = get_position(depth, uv);
-    float  cam_dist      = length(pos - get_camera_position());
-    float3 guide_n = read_normal(thread_id.xy);
-    float3 view_dir      = normalize(get_camera_position() - pos);
+    float3 pos      = gs_guides[center.y][center.x].position;
+    float  cam_dist = length(pos - get_camera_position());
+    float3 guide_n  = gs_guides[center.y][center.x].normal;
+    float3 view_dir = get_camera_position() - pos; // only the sign of the dot product matters
     if (dot(guide_n, view_dir) < 0.0f)
     {
         guide_n = -guide_n;
@@ -72,13 +112,13 @@ void main(uint3 thread_id : SV_DispatchThreadID)
     [loop]
     for (uint i = 0u; i < tap_count; i++)
     {
-        int2  offset = k_offsets_8[i];
-        int2  np     = clamp(int2(thread_id.xy) + offset * step_size, int2(0, 0), int2(active_res) - 1);
-        float nd     = read_depth(np);
-        if (nd <= 0.0f)
+        int2 tap = center + k_offsets_8[i] * step_size;
+        if (tap.y >= 12)
+            tap = int2(tap.x ^ 8, tap.y - 12);
+        if (gs_guides[tap.y][tap.x].valid == 0u)
             continue;
 
-        float3 nn = read_normal(uint2(np));
+        float3 nn = gs_guides[tap.y][tap.x].normal;
         if (dot(nn, view_dir) < 0.0f)
         {
             nn = -nn;
@@ -87,24 +127,23 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         if (ndot <= 0.82f)
             continue;
 
-        float2 nuv       = (float2(np) + 0.5f) / resolution;
-        float3 npos      = get_position(nd, nuv);
-        float3 diff      = npos - pos;
-        float  plane_err = max(abs(dot(diff, guide_n)), abs(dot(diff, nn)));
-        float  w_plane   = exp2(-plane_err * inv_plane_tol);
-        if (w_plane < 0.02f)
+        float3 npos       = gs_guides[tap.y][tap.x].position;
+        float3 diff       = npos - pos;
+        float  plane_err  = max(abs(dot(diff, guide_n)), abs(dot(diff, nn)));
+        float  plane_cost = plane_err * inv_plane_tol;
+        if (plane_cost > -log2(0.02f))
             continue;
 
-        float4 neighbor  = tex[uint2(np)];
+        float4 neighbor  = gs_guides[tap.y][tap.x].irradiance;
         float3 nrgb      = neighbor.rgb;
         float  ref_luma  = max(center_luma, luminance(nrgb));
         float  phi_color = max(ref_luma * color_scale + color_floor, color_floor);
         float  n2        = ndot * ndot;
         float  n4        = n2 * n2;
         float  w_norm    = n4 * n4 * n4 * n2;
-        float  w_color   = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
+        float  bilateral = exp2(-plane_cost - length(nrgb - center_rgb) * rcp(phi_color));
         float  w_diag    = (i >= 4u) ? 0.70f : 1.0f;
-        float  w         = step_weight * w_diag * w_plane * w_norm * w_color;
+        float  w         = step_weight * w_diag * w_norm * bilateral;
 
         visibility += (step_size == 1 ? decode_history(neighbor.a).y : neighbor.a) * w;
         sum   += nrgb * w;
@@ -113,5 +152,5 @@ void main(uint3 thread_id : SV_DispatchThreadID)
 
     // The game composites E/pi with 1 + sky visibility in alpha.
     visibility = saturate(visibility / w_sum) + (step_size == 4 ? 1.0f : 0.0f);
-    tex_uav[thread_id.xy] = validate_output(float4(max(sum / max(w_sum, 1e-4f), 0.0f), visibility));
+    tex_uav[thread_id.xy] = validate_output(float4(max(sum / w_sum, 0.0f), visibility));
 }

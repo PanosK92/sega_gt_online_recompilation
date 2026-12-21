@@ -13,7 +13,8 @@ static const float FLT_MIN = 1.17549435e-38f;
 struct RtTriangleAttr
 {
     float3 normal;       // World-space geometric normal
-    uint packedAlbedo;   // R8G8B8A8_UNORM: linear RGB albedo in .rgb, emissive/material class in .a
+    uint packedAlbedo;   // R8G8B8A8_UNORM: linear RGB albedo in .rgb, emissive in .a
+    uint packedMaterial; // R8G8_UNORM: roughness, metallic
 };
 
 struct RtLocalLight
@@ -48,7 +49,9 @@ cbuffer RtgiConstants : register(b0, space0)
     float4 oldCamRight;     // xyz = previous camera world right, w = jitterX
     float4 oldCamUp;        // xyz = previous camera world up, w = jitterY
     float4 oldCamForward;   // xyz = previous camera world forward, w = cameraStatic (0/1)
-    float4 sizes;           // x = fullW, y = fullH, zw reserved
+    float2 sizes;           // x = fullW, y = fullH
+    uint radiance_cache_reset_frame;
+    uint padding;
     float4 invSizes;        // x = 1/fullW, y = 1/fullH, zw reserved
     float4 mirrorRect;      // normalized UV rect (x0, y0, x1, y1) of rear-view mirror
     float4 sunDirStrength;  // xyz = world dir TOWARD sun, w = sunStrength (0..1)
@@ -60,6 +63,7 @@ cbuffer RtgiConstants : register(b0, space0)
     uint4 frameFlags;       // x = frameIndex, y = historyValid, z = pbrSpecValid, w = localLightCount | (headlightCount << 8)
     RtLocalLight localLights[4];
     RtHeadlight headlights[6];
+    // Current eye-relative world position to previous clip coordinates.
     float4 previousClipX, previousClipY, previousClipW;
 };
 
@@ -136,5 +140,6 @@ float3 get_camera_position()
 
 static const float FLT_MAX_16U = 65504.0f;
 #define luminance rtgiLuma
+#include "spartan/common_hash.hlsl"
 #include "spartan/common_radiance_cache.hlsl"
 #endif

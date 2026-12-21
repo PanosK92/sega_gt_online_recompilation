@@ -1471,7 +1471,6 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             const bool cache_reset = (cur_scene != rtgi_last_scene_id || cur_course != rtgi_last_course_id || camera_cut);
             rtgi_last_scene_id = cur_scene;
             rtgi_last_course_id = cur_course;
-            rp.frame_index = uint32_t(guest_frame);
             rp.history_valid = rtgi_history_valid;
             rp.pbr_spec_valid = pbr_spec_valid_rt;
             rp.reset_radiance_cache = cache_reset;

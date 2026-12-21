@@ -469,12 +469,12 @@ if(WIN32)
 
     set(SPARTAN_DIR "${SHADER_SRC_DIR}/spartan")
     set(RTGI_DEPS "${SHADER_SRC_DIR}/rtgi_common.hlsli" "${SHADER_SRC_DIR}/srgb.hlsli"
-        "${SPARTAN_DIR}/common_radiance_cache.hlsl" "${SPARTAN_DIR}/rt_gi_common.hlsl" "${SPARTAN_DIR}/surface.hlsli")
+        "${SPARTAN_DIR}/common_hash.hlsl" "${SPARTAN_DIR}/common_radiance_cache.hlsl" "${SPARTAN_DIR}/rt_gi_common.hlsl" "${SPARTAN_DIR}/surface.hlsli")
     foreach(PASS probe_place probe_trace probe_filter integrate temporal denoise)
         compile_rt_compute_shader(rt_gi_${PASS} "${SPARTAN_DIR}/rt_gi_${PASS}.hlsl"
             DEPENDS ${RTGI_DEPS} "${SPARTAN_DIR}/bindings.hlsli")
     endforeach()
-    compile_rt_compute_shader(rtgi_mesh "${SHADER_SRC_DIR}/rtgi_mesh.comp.hlsl")
+    compile_rt_compute_shader(rtgi_mesh "${SHADER_SRC_DIR}/rtgi_mesh.comp.hlsl" DEPENDS ${RTGI_DEPS})
     compile_rt_compute_shader(rtgi_reflect "${SHADER_SRC_DIR}/rtgi_reflect.comp.hlsl" DEPENDS ${RTGI_DEPS})
 endif()
 

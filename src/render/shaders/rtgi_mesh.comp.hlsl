@@ -1,3 +1,5 @@
+#include "rtgi_common.hlsli"
+
 // One group owns the vertex and triangle ranges of one cached draw.
 // Order the arithmetic as in RtDynamicMesh so world-space edges and the
 // small-face thresholds agree with the CPU replay path.
@@ -5,7 +7,7 @@ struct MeshRange
 {
     uint first_vertex, vertex_count, first_triangle, triangle_count;
     float4 x, y, z, translation;
-    uint albedo;
+    uint albedo, packedMaterial;
 };
 
 StructuredBuffer<float3> vertices : register(t10);
@@ -13,7 +15,7 @@ StructuredBuffer<uint3> triangles : register(t11);
 StructuredBuffer<MeshRange> ranges : register(t12);
 RWStructuredBuffer<float3> world : register(u5);
 RWStructuredBuffer<uint3> faces : register(u6);
-RWStructuredBuffer<uint4> attributes : register(u7);
+RWStructuredBuffer<RtTriangleAttr> attributes : register(u7);
 
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -44,6 +46,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (!(length2 > 1e-12f)) ids = mesh.first_vertex;
         if (length2 < 1e-8f) n *= 128.0f;
         faces[index] = ids;
-        attributes[index] = uint4(asuint(n), mesh.albedo);
+        RtTriangleAttr attr = {n, mesh.albedo, mesh.packedMaterial};
+        attributes[index] = attr;
     }
 }

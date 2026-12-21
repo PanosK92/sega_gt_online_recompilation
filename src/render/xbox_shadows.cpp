@@ -649,6 +649,11 @@ void XboxGraphics::build_course_shadow_cache(Cpu& cpu)
             const uint32_t mesh_array = cpu.rd32(mat + 0x7cu);
             if (mesh_count <= 0 || mesh_count > 256 || !mesh_array || !readable(mesh_array, uint32_t(mesh_count) * 0x48u)) continue;
             const uint32_t mat_rt_albedo = resolve_mat_rt_albedo(mat);
+            const auto& inferred = unlit_material(tex_key, sorted_alpha).inferred;
+            const auto& pbr = inferred.material;
+            const uint32_t packed_material = inferred.confidence && pbr.surface != sgt::host::PbrSurface::Unknown
+                ? sgt::host::pack_rt_material(pbr.roughness, pbr.metallic)
+                : sgt::host::pack_rt_material();
 
             bool emitted_any = false;
 
@@ -806,7 +811,7 @@ void XboxGraphics::build_course_shadow_cache(Cpu& cpu)
                             tri_x[ti] = v.x; tri_y[ti] = v.y; tri_z[ti] = v.z;
                         }
                     }
-                    // Emit triangle + world geometric normal + linear albedo into static course RT BLAS mesh.
+                    // Keep each static triangle's world normal and material with its DXR primitive.
                     {
                         const float e1x = tri_x[1] - tri_x[0], e1y = tri_y[1] - tri_y[0], e1z = tri_z[1] - tri_z[0];
                         const float e2x = tri_x[2] - tri_x[0], e2y = tri_y[2] - tri_y[0], e2z = tri_z[2] - tri_z[0];
@@ -820,7 +825,7 @@ void XboxGraphics::build_course_shadow_cache(Cpu& cpu)
                             rt_mesh.indices.push_back(rt_tri[0]);
                             rt_mesh.indices.push_back(rt_tri[1]);
                             rt_mesh.indices.push_back(rt_tri[2]);
-                            rt_mesh.tri_attrs.push_back({nx * inv_n, ny * inv_n, nz * inv_n, mat_rt_albedo});
+                            rt_mesh.tri_attrs.push_back({nx * inv_n, ny * inv_n, nz * inv_n, mat_rt_albedo, packed_material});
                         }
                     }
                     const int tile_x = int(std::floor(((tri_x[0] + tri_x[1] + tri_x[2]) * (1.f / 3.f)) * inv_shadow_tile));

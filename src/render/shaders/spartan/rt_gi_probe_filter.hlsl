@@ -5,7 +5,6 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 #include "bindings.hlsli"
-
 #include "rt_gi_common.hlsl"
 
 // lumen-style multi-pass screen probe filtering & 3rd-order sh irradiance conversion:
@@ -16,6 +15,20 @@ Commercial use requires written permission and negotiated payment terms.
 //     texel (0, 0)           = exact unbiased E / PI for probe.normal
 //     interior [1..6]x[1..6] = sh3-convolved tangent-space upper-hemisphere irradiance for normal-mapped surfaces
 
+// The 64 directions of one probe share the same spatial neighbors. There
+// are at most eight uniform taps and eight adaptive taps.
+struct RtGiFilterTap
+{
+    float3 position;
+    float  weight;
+    float3 normal;
+    float  alignment;
+    float3 tangent;
+    float3 bitangent;
+    uint2  origin;
+};
+
+groupshared RtGiFilterTap gs_filter_taps[16];
 groupshared float4 gs_rad[64];
 groupshared float  gs_luma[64];
 groupshared float  gs_weighted_basis[64][9];
@@ -128,9 +141,10 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float3 max1_rad  = center_rad;
         float  max1_w    = 1.0f;
 
-        [loop]
-        for (uint ti = 0u; ti < total_taps; ti++)
+        // One lane per candidate. Rejected taps have zero weight.
+        for (uint ti = lane; ti < total_taps; ti += 64u)
         {
+            gs_filter_taps[ti].weight = 0.0f;
             uint n_idx = rt_gi_probe_invalid;
             uint dir_i = ti < tap_count ? ti : (ti - tap_count);
             if (ti < tap_count)
@@ -175,31 +189,46 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             if (w_geom < 0.02f)
                 continue;
 
-            uint2  n_origin = rt_gi_probe_atlas_origin(n_idx, atlas_probes_x);
+            RtGiFilterTap tap;
+            tap.position  = np.position;
+            tap.weight    = w_geom;
+            tap.normal    = np.normal;
+            tap.alignment = n_dot;
+            tap.origin    = rt_gi_probe_atlas_origin(n_idx, atlas_probes_x);
+            rt_gi_build_basis(np.normal, tap.tangent, tap.bitangent);
+            gs_filter_taps[ti] = tap;
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        // Preserve the accumulation order and per-direction parallax correction.
+        [loop]
+        for (uint ti = 0u; ti < total_taps; ti++)
+        {
+            if (gs_filter_taps[ti].weight == 0.0f)
+                continue;
+            RtGiFilterTap tap = gs_filter_taps[ti];
             float4 n_sample;
 
             // zero-blur direct texel load for coplanar far rays, parallax tangent-frame lookup for curved/near geometry
-            if (n_dot >= 0.995f && center_dist > 6.0f)
+            if (tap.alignment >= 0.995f && center_dist > 6.0f && rt_gi_same_basis(probe.normal, tap.normal))
             {
-                n_sample = tex[n_origin + local_id.xy];
+                n_sample = tex[tap.origin + local_id.xy];
             }
             else
             {
-                float3 n_to_hit = hit_pos - np.position;
+                float3 n_to_hit = hit_pos - tap.position;
                 float  n_len    = length(n_to_hit);
                 float3 n_dir    = (center_dist < rt_gi_max_trace_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
-                if (dot(n_dir, np.normal) <= 0.02f)
+                if (dot(n_dir, tap.normal) <= 0.02f)
                     continue;
 
-                float3 nt_vec, nb_vec;
-                rt_gi_build_basis(np.normal, nt_vec, nb_vec);
-                float3 local_ndir = float3(dot(n_dir, nt_vec), dot(n_dir, nb_vec), max(dot(n_dir, np.normal), 0.0f));
+                float3 local_ndir = float3(dot(n_dir, tap.tangent), dot(n_dir, tap.bitangent), max(dot(n_dir, tap.normal), 0.0f));
                 float  len_l      = length(local_ndir);
                 local_ndir        = len_l > 1e-4f ? (local_ndir / len_l) : float3(0.0f, 0.0f, 1.0f);
 
                 float2 n_uv01     = rt_gi_hemi_encode_local(local_ndir);
                 float2 n_local_px = clamp(n_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
-                n_sample          = tex.SampleLevel(sampler_bilinear_clamp, (float2(n_origin) + n_local_px) * inv_atlas_res, 0.0f);
+                n_sample          = tex.SampleLevel(sampler_bilinear_clamp, (float2(tap.origin) + n_local_px) * inv_atlas_res, 0.0f);
             }
 
             float n_dist = abs(n_sample.a);
@@ -209,7 +238,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // lumen hit-distance-clamped parallax angle weight + occlusion-boundary distance ratio test:
             // prevents unshadowed rays from bleeding across shadow casters into shadowed neighbor probes
             float  clamped_n_dist = min(n_dist, center_dist);
-            float3 n_hit_pos      = np.position + dir * clamped_n_dist;
+            float3 n_hit_pos      = tap.position + dir * clamped_n_dist;
             float3 to_n_hit       = n_hit_pos - probe.position;
             float  to_n_len       = length(to_n_hit);
             float  cos_angle      = to_n_len > 1e-4f ? clamp(dot(to_n_hit, dir) / to_n_len, -1.0f, 1.0f) : 1.0f;
@@ -221,7 +250,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  near_occ       = 1.0f - saturate((min(center_dist, n_dist) - 8.0f) / 8.0f);
             float  w_occ          = lerp(1.0f, smoothstep(0.25f, 0.65f, dist_ratio), near_occ);
 
-            float w = w_geom * w_angle * w_occ;
+            float w = tap.weight * w_angle * w_occ;
             if (w < 0.01f)
                 continue;
 
@@ -248,15 +277,10 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float3 rem_avg     = (rad_sum - max1_rad * max1_w) / rem_w;
             float  rem_luma    = luminance(rem_avg);
             float  trim        = smoothstep(rem_luma * 2.0f + paper_white * 0.15f, rem_luma * 3.5f + paper_white * 0.40f, max1_luma);
-            // Preserve finite, temporally averaged light from small panels. A bright
-            // direction can legitimately be present in only one neighboring probe.
-            trim *= smoothstep(1.0f, 4.0f, max1_luma);
-            if (trim > 0.0f)
-            {
-                float drop = max1_w * trim;
-                rad_sum   -= max1_rad * drop;
-                w_sum     -= drop;
-            }
+            // One probe can be the only one that sees a sunlit patch. Limit
+            // its excess above the angular filter's floor without deleting the tap.
+            float excess = saturate(1.0f - 4.0f / max(max1_luma, 1e-5f));
+            rad_sum -= max1_rad * (max1_w * trim * excess);
         }
 
         float3 filtered_rad = max(rad_sum / max(w_sum, 1e-4f), 0.0f);
@@ -265,9 +289,10 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     }
 
     // phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion
-    // Distance is already averaged over rays and history. A binary test near
-    // the trace limit makes a single hit switch the whole cell to occluded.
-    float center_open = smoothstep(0.5f, 1.0f, center_dist / rt_gi_max_trace_dist);
+    // The average distance of alternating sky and wall hits is neither.
+    // Integrate their observed sky fraction independently of parallax distance.
+    float2 coverage    = tex2[atlas_px].rg;
+    float  center_open = coverage.x;
     float3 local_d     = float3(dot(dir, basis_t), dot(dir, basis_b), max(dot(dir, probe.normal), 0.0f));
     float  len_ld      = length(local_d);
     local_d            = len_ld > 1e-4f ? (local_d / len_ld) : float3(0.0f, 0.0f, 1.0f);
@@ -308,9 +333,13 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // neighbor-relative angular cap: multi-cell windows have high ang_mean and pass at full daylight energy,
     // while isolated 1-cell bulb/LED/1-over-r2 spikes surrounded by dark walls are suppressed cleanly
     float  ang_cap     = min(6.0f, max(ang_mean * 3.5f + paper_white * 0.30f, paper_white * 0.90f));
-    // After spatial filtering a single direction may still contain an entire
-    // local area light. Keep the stricter angular limit for distant sky samples.
-    ang_cap = max(ang_cap, 4.0f * (1.0f - center_open));
+    // Keep reflected sunlight up to the white diffuse response. Sky and
+    // emissive rays have separate limits and do not contribute to this allowance.
+    float surface_fraction = saturate(1.0f - coverage.x - coverage.y);
+    float daylight = 0.0f;
+    if (sunDirStrength.w > 0.01f)
+        daylight = luminance(sunColorShadow.rgb) * RTGI_INV_PI;
+    ang_cap = max(ang_cap, max(4.0f * (1.0f - center_open), daylight * surface_fraction));
     float3 clamped_r = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
     gs_rad[lane] = float4(clamped_r, center_open);
@@ -362,21 +391,20 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float  r2       = min(dot(disk, disk), 0.9995f);
         float3 n_local  = normalize(float3(disk.x, disk.y, sqrt(max(1.0f - r2, 1e-4f))));
 
-        float3 sh_irr   = rt_gi_sh3_eval_irradiance(n_local);
-        float3 sh_at_n  = rt_gi_sh3_eval_irradiance(float3(0.0f, 0.0f, 1.0f));
-        float  sh_luma  = luminance(sh_at_n);
-        float  ex_luma  = luminance(gs_exact_irrad.rgb);
-        float  match_s  = sh_luma > 1e-4f ? clamp(ex_luma / sh_luma, 0.75f, 1.35f) : 1.0f;
-
-        gs_irrad[local_id.y][local_id.x] = float4(sh_irr * match_s, gs_exact_irrad.a);
+        gs_irrad[local_id.y][local_id.x] = float4(rt_gi_sh3_eval_irradiance(n_local), gs_exact_irrad.a);
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    // cleanly clamp all border texels from [1..6] x [1..6] so bilinear sampling has zero seam and zero corner bleeding
+    // The probe normal lands between four texels. Match their bilinear RGB
+    // average to the cosine-weighted mean without changing each channel's angular shape.
+    float3 center = (gs_irrad[3][3].rgb + gs_irrad[3][4].rgb + gs_irrad[4][3].rgb + gs_irrad[4][4].rgb) * 0.25f;
+    float3 scale  = clamp(gs_exact_irrad.rgb / max(center, 1e-20f), 0.75f, 1.35f);
+
+    // Clamp border texels to the same corrected values as the interior.
     uint sx = clamp(local_id.x, 1u, 6u);
     uint sy = clamp(local_id.y, 1u, 6u);
-    tex_uav[atlas_px] = validate_output(gs_irrad[sy][sx]);
+    tex_uav[atlas_px] = validate_output(float4(gs_irrad[sy][sx].rgb * scale, gs_exact_irrad.a));
 
     // multi-bounce feedback: smoothly jittered uniform-probe irradiance write into the world radiance cache so all
     // visible 0.25m floor/wall/ceiling cells converge cleanly from 3-pass filtered probes instead of noisy 1-spp rays

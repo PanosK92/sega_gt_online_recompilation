@@ -42,19 +42,40 @@ float3 rtgiSampleGgxHalf(float3 worldN, float roughness, float2 u)
 }
 
 // Adapted from Spartan Engine's reflection shading (c) 2015-2026 Panos Karabelas.
-// The triangle stream supplies diffuse albedo, emission and a world normal.
-// Until a cell has enough samples, test the sky instead of lighting enclosed hits.
-float3 rtgiReflectionLighting(RaySurface hit, bool secondary, out float3 direct)
+float2 ray_env_brdf(float roughness, float n_dot_v)
 {
-    float confidence, openness;
+    const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
+    const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
+    float4 r        = roughness * c0 + c1;
+    float  a004     = min(r.x * r.x, exp2(-9.28f * n_dot_v)) * r.x + r.y;
+    return float2(-1.04f, 1.04f) * a004 + r.zw;
+}
+
+// Secondary hits use the split sum for their reflected fraction. Reserve it
+// before applying the unit-albedo lighting from the cache, as in primary IBL.
+void ray_surface_energy(RaySurface s, float3 view_dir, out float3 diffuse, out float3 specular)
+{
+    float  n_dot_v = max(saturate(dot(s.normal, view_dir)), 0.04f);
+    float3 f0      = lerp(0.04f, s.albedo, s.metallic);
+    float2 env     = ray_env_brdf(s.roughness, n_dot_v);
+    specular       = saturate(f0 * env.x + env.y);
+    diffuse        = s.albedo * (1.0f - s.metallic) * (1.0f - specular);
+}
+
+float3 rtgiReflectionLighting(RaySurface hit, float3 viewDir, bool secondary, out float3 direct)
+{
+    float confidence, openness, directConfidence;
     float3 cachedDirect;
-    float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, openness, cachedDirect);
+    float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, openness, cachedDirect, directConfidence);
     bool noLights = sunDirStrength.w <= 0.01f && (frameFlags.w & 0xffffu) == 0u;
-    if (secondary && confidence >= 0.85f && (any(cachedDirect > 0.0f) || noLights))
+    if (noLights)
+        direct = 0.0f;
+    else if (secondary && directConfidence >= 0.85f)
         direct = cachedDirect;
     else
         direct = direct_light(hit.position, hit.normal);
 
+    float measuredOpen = confidence * openness;
     float3 indirect = cached;
     if (confidence < 1.0f)
     {
@@ -62,7 +83,10 @@ float3 rtgiReflectionLighting(RaySurface hit, bool secondary, out float3 direct)
             openness = sky_visibility(hit.position, hit.normal);
         indirect = lerp(rtgiSampleSky(hit.normal) * openness, cached, confidence);
     }
-    return hit.emission + hit.albedo * (direct + indirect);
+    float3 diffuse, specular;
+    ray_surface_energy(hit, viewDir, diffuse, specular);
+    float3 reflected = reflect(-viewDir, hit.normal);
+    return hit.emission + diffuse * (direct + indirect) + rtgiSampleSky(reflected) * specular * measuredOpen;
 }
 
 // See spartan/license.md. Screen probes supply filtered irradiance for visible
@@ -85,7 +109,7 @@ void rtgiFeedReflectionCache(RaySurface hit, uint2 pixel, float3 direct, bool on
     }
 
     uint seed = (pixel.x * 1973u + pixel.y * 9277u + frameFlags.x * 26699u) | 1u;
-    float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
+    float2 xi = float2(pcg_random(seed), pcg_random(seed));
     float3 t, b;
     rt_gi_build_basis(hit.normal, t, b);
     float radius = sqrt(xi.x);
@@ -98,21 +122,24 @@ void rtgiFeedReflectionCache(RaySurface hit, uint2 pixel, float3 direct, bool on
     if (farEnd.hit)
     {
         float3 farDirect;
-        incoming = rtgiReflectionLighting(farEnd, true, farDirect);
+        incoming = rtgiReflectionLighting(farEnd, -bounce, true, farDirect);
     }
     else
         incoming = rtgiSampleSky(bounce);
     bool emissive = farEnd.hit && any(farEnd.emission > 1e-4f);
+    float bounceSunLuma = farEnd.hit
+        ? luminance(farEnd.albedo * (1.0f - farEnd.metallic) * radiance_cache_sun_diffuse(farEnd.normal)) : 0.0f;
     if (!emissive)
-        incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 2.0f, 4.0f);
-    radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, farEnd.hit ? 0.0f : 1.0f, direct, emissive);
+        incoming = rt_gi_compress_radiance(max(incoming, 0.0f), max(2.0f, bounceSunLuma), 4.0f);
+    radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, farEnd.hit ? 0.0f : 1.0f, direct, emissive, bounceSunLuma);
 }
 
-float3 rtgiShadeReflHit(RaySurface hit, float3 camPos, uint2 pixel, bool feedCache)
+float3 rtgiShadeReflHit(RaySurface hit, float3 viewDir, uint2 pixel, bool feedCache)
 {
+    float3 camPos = get_camera_position();
     float3 hitPos = hit.position;
     float3 direct;
-    float3 worldOut = rtgiReflectionLighting(hit, false, direct);
+    float3 worldOut = rtgiReflectionLighting(hit, viewDir, false, direct);
     bool onScreen = false;
 
     // Recover rendered texture detail for visible hits that agree with the depth buffer.
@@ -251,7 +278,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     RaySurface hit = ray_surface_trace(ray);
     if (hit.hit)
     {
-        float3 reflRad = rtgiShadeReflHit(hit, camPos, px, feedCache);
+        float3 reflRad = rtgiShadeReflHit(hit, -R, px, feedCache);
         // Smooth range fade into live sky/horizon cubemap at max trace distance.
         float distFade = 1.0 - smoothstep(ray.TMax * 0.78, ray.TMax, hit.hit_distance);
         // Premultiply before the full-resolution resolve interpolates hits with misses.

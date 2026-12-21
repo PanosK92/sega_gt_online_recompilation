@@ -5,20 +5,84 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 #include "bindings.hlsli"
-
 #include "rt_gi_common.hlsl"
 #include "surface.hlsli"
 
-// tex2    = rt_gi_probe_radiance_prev (previous frame probe radiance atlas for lumen-style probe-space temporal filtering)
-// tex_uav = rt_gi_probe_radiance (rgb = radiance, a = hit distance)
+RWTexture2D<float2> coverage_out : register(u8);
+
+// Spartan brdf.hlsl, restricted to the directional response used by Aether.
+float pow5(float x)
+{
+    float x2 = x * x;
+    return x2 * x2 * x;
+}
+
+float3 F_Schlick(float3 f0, float3 f90, float v_dot_h)
+{
+    return f0 + (f90 - f0) * pow5(1.0 - v_dot_h);
+}
+
+float F_Schlick(float f0, float f90, float v_dot_h)
+{
+    return f0 + (f90 - f0) * pow5(1.0 - v_dot_h);
+}
+
+float D_GGX_Alpha(float roughness)
+{
+    float gloss = 1.0 - roughness;
+    return sqrt(2.0 / (1.0 + exp2(18.0 * gloss)));
+}
+
+float D_GGX(float n_dot_h, float a2)
+{
+    float d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d + FLT_MIN);
+}
+
+float V_SmithGGX(float n_dot_v, float n_dot_l, float a2)
+{
+    float ggxv = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
+    float ggxl = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
+    return 0.5 / max(ggxv + ggxl, FLT_MIN);
+}
+
+// Sunlight returned by direct_light already includes N.L / pi.
+// Match the reference's Frostbite diffuse and GGX lobes at the ray hit. Only
+// the probe sees this directional response, the cache stores incident light.
+float3 rt_gi_reflected_sun(RaySurface hit, float3 diffuse, float3 view_dir, float3 sunlight)
+{
+    float3 light_dir = sunDirStrength.xyz;
+    float nl = saturate(dot(hit.normal, light_dir));
+    float nv = saturate(dot(hit.normal, view_dir));
+    if (nl <= 0.0f || nv <= 0.0f)
+        return 0.0f;
+
+    float3 h = normalize(light_dir + view_dir);
+    float nh = saturate(dot(hit.normal, h));
+    float vh = saturate(dot(view_dir, h));
+    float f90 = hit.roughness * (0.5f + 2.0f * vh * vh);
+    float scatter = F_Schlick(1.0f, f90, nl) * F_Schlick(1.0f, f90, nv) * lerp(1.0f, 1.0f / 1.51f, hit.roughness);
+
+    // A lobe narrower than a directional cell aliases into isolated bright probes.
+    float alpha = max(D_GGX_Alpha(hit.roughness), rcp(float(rt_gi_oct_res)));
+    float a2 = alpha * alpha;
+    float3 f = F_Schlick(lerp(0.04f, hit.albedo, hit.metallic), 1.0f, vh);
+    float3 specular = f * (PI * D_GGX(nh, a2) * V_SmithGGX(nv, nl, a2));
+    return sunlight * (diffuse * scatter + specular);
+}
+
+// tex = previous directional coverage (sky, emitter), tex2 = previous radiance.
+// The two histories always use the same reprojection and weights.
 
 float4 rt_gi_trace_single_ray(
     float3    ray_origin,
     float3    dir,
     uint      light_count,
+    float     paper_white,
     uint      feedback_slot,
     inout uint seed,
-    out bool   emitter_hit)
+    out float2 coverage,
+    out float sun_luma)
 {
     // hardware rt inline ray query against tlas (100% view-independent: zero screen-edge pops, zero specular leakage)
     RayDesc ray;
@@ -27,75 +91,119 @@ float4 rt_gi_trace_single_ray(
     ray.TMin      = 0.01f;
     ray.TMax      = rt_gi_max_trace_dist;
 
-    RaySurface hit = ray_surface_trace(ray);
-
-    // if a probe on a thin panel or coarse LOD started slightly inside its own mesh and immediately hit a backface,
-    // step past that backface once so the probe does not turn pitch black from self-trapping
-    if (hit.hit && !hit.front_face && hit.hit_distance < 0.20f)
+    // A thin panel can catch a probe behind its own surface. Keep the one
+    // retry in the same loop so it shares the large material evaluation.
+    RaySurface hit;
+    [loop]
+    for (uint attempt = 0u; attempt < 2u; ++attempt)
     {
+        hit = ray_surface_trace(ray);
+        if (attempt != 0u || !hit.hit || hit.front_face || hit.hit_distance >= 0.20f)
+            break;
         ray.Origin = hit.position + dir * 0.02f;
         ray.TMin   = 0.005f;
         ray.TMax   = max(rt_gi_max_trace_dist - hit.hit_distance, 1.0f);
-        hit        = ray_surface_trace(ray);
     }
 
     float3 radiance = 0.0f;
     float  hit_dist = rt_gi_max_trace_dist;
 
-    emitter_hit = hit.hit && any(hit.emission > 1e-4f);
+    sun_luma = 0.0f;
+    bool emitter_hit = hit.hit && any(hit.emission > 1e-4f);
+    coverage = float2(!hit.hit, emitter_hit);
     if (!hit.hit)
     {
         radiance = rtgiSampleSky(dir);
+        float sky_knee = min(8.0f,  paper_white * 32.0f);
+        float sky_sh   = min(16.0f, paper_white * 64.0f);
+        radiance       = rt_gi_compress_radiance(max(radiance, 0.0f), sky_knee, sky_sh);
     }
     else
     {
         hit_dist = hit.hit_distance;
 
-        float3 hit_diffuse = hit.albedo;
+        float3 hit_diffuse = hit.albedo * (1.0f - hit.metallic);
         bool has_diffuse   = any(hit_diffuse > 0.0f);
         bool feedback_probe = (feedback_slot & 7u) == 0u && !emitter_hit && has_diffuse;
         bool refresh_probe  = feedback_probe && feedback_slot == 0u;
 
-        float  cache_conf    = 0.0f;
-        float  cache_open    = 0.0f;
-        float3 cache_direct  = 0.0f;
-        float3 cache_bounced = 0.0f;
-        // Near hits only use this unfiltered sample for cache feedback.
-        [branch]
-        if ((hit_dist > 10.0f && has_diffuse) || feedback_probe)
-            cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
-
-        bool cache_direct_trusted = any(cache_direct > 0.0f) || (light_count == 0u);
         if (!has_diffuse)
         {
             radiance = hit.emission;
-        }
-        else if (!refresh_probe && cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
-        {
-            radiance = hit.emission + hit_diffuse * (cache_direct + cache_bounced);
+            // A conductor can still reflect sunlight into the receiving probe.
+            if (any(radiance_cache_sun_diffuse(hit.normal) > 0.0f))
+            {
+                float3 sunlight = direct_sun(hit.position, hit.normal);
+                float3 reflected_sun = rt_gi_reflected_sun(hit, hit_diffuse, -dir, sunlight);
+                radiance += reflected_sun;
+                sun_luma = luminance(reflected_sun);
+            }
         }
         else
         {
-            // Ordinary hits and cache feedback use the same direct light and
-            // shadow rays. Share that work before diverging for the extra bounce.
-            bool feed_cache = feedback_probe && (cache_conf < 0.25f || refresh_probe);
-            if (!feed_cache || (hit_dist <= 10.0f && cache_conf >= 0.25f))
-                cache_bounced = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
+            // Only the destination cell decides whether it needs a new sample.
+            // Neighbours can shade this hit but must not starve a cold cell.
+            bool feed_cache = refresh_probe;
+            if (feedback_probe && !refresh_probe)
+            {
+                float cell_conf, cell_open;
+                float3 cell_direct;
+                radiance_cache_lookup(hit.position, hit.normal, 0.0f, cell_conf, cell_open, cell_direct);
+                feed_cache = cell_conf < 0.25f;
+            }
 
-            float3 direct_at_hit = direct_light(hit.position, hit.normal);
+            float cache_conf, cache_open, direct_conf;
+            float3 cache_direct;
+            float3 cache_bounced = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f,
+                cache_conf, cache_open, cache_direct, direct_conf);
+            // A recent shadow is valid black. Fade to the filtered estimate only
+            // when its direct samples are fresh. Never write it back as new light.
+            float reuse = (feed_cache || light_count == 0u) ? 0.0f :
+                smoothstep(8.0f, 12.0f, hit_dist) * smoothstep(0.5f, 0.85f, direct_conf);
+            float3 direct_at_hit = cache_direct;
+            // The cache stores the sum of all lights. If a fully reused cell
+            // might contain sunlight and lamps, check only the sun's visibility.
+            float3 sun_bound = min(cache_direct, radiance_cache_sun_diffuse(hit.normal));
+            float3 sunlight = sun_bound;
+            [branch]
+            if (reuse < 1.0f || (light_count > 1u && any(sun_bound > 0.0f)))
+            {
+                float3 fresh_sun;
+                float3 fresh;
+                if (reuse < 1.0f)
+                    fresh = direct_light(hit.position, hit.normal, fresh_sun);
+                else
+                    fresh = fresh_sun = direct_sun(hit.position, hit.normal);
+                direct_at_hit = lerp(fresh, cache_direct, reuse);
+                sunlight = lerp(fresh_sun, min(fresh_sun, cache_direct), reuse);
+            }
             float  cache_weight  = saturate(cache_conf * 4.0f);
             float3 indirect      = cache_bounced;
             if (cache_weight < 1.0f)
             {
-                float sky_vis = cache_conf > 0.05f ? cache_open : sky_visibility(hit.position, hit.normal);
+                float sky_vis = cache_open;
+                [branch]
+                if (cache_conf <= 0.05f)
+                {
+                    sky_vis = sky_visibility(hit.position, hit.normal);
+                }
                 indirect = lerp(rtgiSampleSky(hit.normal) * sky_vis, cache_bounced, cache_weight);
             }
-            radiance = hit.emission + hit_diffuse * (direct_at_hit + indirect);
+            radiance = hit.emission + hit_diffuse * (max(direct_at_hit - sunlight, 0.0f) + indirect);
+            if (any(sunlight > 0.0f))
+            {
+                float3 reflected_sun = rt_gi_reflected_sun(hit, hit_diffuse, -dir, sunlight);
+                radiance += reflected_sun;
+                sun_luma = luminance(reflected_sun);
+            }
+            // Retain the diffuse history allowance across filtered shadow edges.
+            if (light_count > 1u)
+                sun_luma = max(sun_luma, reuse * luminance(hit_diffuse * sun_bound));
 
             // Seed cold hits at 1/8 and refresh converged cells at 1/32.
             if (feed_cache)
             {
-                float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
+                float2 xi = float2(pcg_random(seed), pcg_random(seed));
                 float3 t_vec, b_vec;
                 rt_gi_build_basis(hit.normal, t_vec, b_vec);
                 float  rad_b      = sqrt(xi.x);
@@ -109,49 +217,108 @@ float4 rt_gi_trace_single_ray(
                 bounce_ray.TMax      = 40.0f;
 
                 RaySurface far_end  = ray_surface_trace(bounce_ray);
-                float3     incoming = 0.0f;
+                float3     incoming;
+                float      bounce_sun_luma = 0.0f;
+                bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
                 if (!far_end.hit)
                 {
                     incoming = rtgiSampleSky(bounce_dir);
+                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, paper_white * 12.0f), min(6.0f, paper_white * 24.0f));
                 }
                 else
                 {
                     incoming = shade_secondary(far_end);
+                    float3 diffuse = far_end.albedo * (1.0f - far_end.metallic);
+                    bounce_sun_luma = luminance(diffuse * radiance_cache_sun_diffuse(far_end.normal));
                 }
-                // A known mesh emitter is a real sample of incoming light. The cache
-                // bounds it separately from indirect outliers and isolated sky hits.
-                bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
-                if (!emissive_bounce)
-                {
-                    float paper_white = 1.0f;
-                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, paper_white * 12.0f), min(6.0f, paper_white * 24.0f));
-                }
-                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit, emissive_bounce);
+                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f,
+                    direct_at_hit, emissive_bounce, bounce_sun_luma);
             }
         }
 
-        // Bound the emitted component independently. A dim prior sample in this
-        // direction may have missed the emitter entirely.
-        float paper_white = 1.0f;
+        // Bound reflected light here. Emission is limited once directional
+        // history is available, including on a probe's first trace.
         float knee        = min(8.0f,  paper_white * 20.0f);
         float shoulder    = min(16.0f, paper_white * 40.0f);
-        radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), knee, shoulder)
-                 + rt_gi_compress_radiance(hit.emission, 12.0f, 8.0f);
-    }
-
-    // also bound extreme unoccluded sun-disc sky-miss spikes without dimming normal daylight entering windows
-    if (!hit.hit)
-    {
-        float paper_white = 1.0f;
-        float sky_knee    = min(8.0f,  paper_white * 32.0f);
-        float sky_sh      = min(16.0f, paper_white * 64.0f);
-        radiance          = rt_gi_compress_radiance(max(radiance, 0.0f), sky_knee, sky_sh);
+        radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), max(knee, sun_luma), shoulder)
+                 + hit.emission;
     }
 
     return float4(radiance, hit_dist);
 }
 
 groupshared uint gs_prev_match_packed;
+
+// A probe's 64 directions share the four previous receivers. Only the atlas
+// coordinates within each receiver and the hit-distance test vary by direction.
+struct RtGiHistoryTap
+{
+    float3 normal;
+    float  weight;
+    float3 tangent;
+    uint   aligned;
+    float3 bitangent;
+    uint2  origin;
+};
+
+groupshared RtGiHistoryTap gs_history_taps[4];
+
+RtGiHistoryTap rt_gi_history_tap(RtGiProbe probe, uint index, float2 prev_px_unjit, uint2 grid,
+    uint atlas_probes_x, bool dynamic_receiver, float expected_prev_z, float plane_tol, float dist_tol)
+{
+    RtGiHistoryTap tap = (RtGiHistoryTap)0;
+    // The center of uniform tile t is t * tile_size + tile_size/2 + 0.5.
+    float2 prev_grid = (prev_px_unjit - float(rt_gi_tile_size / 2u) - 0.5f) / float(rt_gi_tile_size);
+    int2   base_pt   = int2(floor(prev_grid));
+    float2 frac_pt   = saturate(prev_grid - float2(base_pt));
+    int    dx        = int(index & 1u);
+    int    dy        = int(index >> 1u);
+    int2   pt        = base_pt + int2(dx, dy);
+    if (any(pt < 0) || any(pt >= int2(grid)))
+        return tap;
+
+    uint      p_idx = uint(pt.y) * grid.x + uint(pt.x);
+    RtGiProbe pp    = rt_gi_probes_prev[p_idx];
+    if (!rt_gi_probe_is_valid(pp))
+        return tap;
+
+    float ndot = dot(probe.normal, pp.normal);
+    if (ndot < (dynamic_receiver ? 0.92f : 0.85f))
+        return tap;
+
+    float w_geom;
+    if (dynamic_receiver)
+    {
+        float pz      = linearize_depth(pp.depth);
+        float rel_err = abs(expected_prev_z - pz) / max(expected_prev_z, 0.1f);
+        if (rel_err > 0.035f)
+            return tap;
+        w_geom = (1.0f - smoothstep(0.01f, 0.035f, rel_err)) * pow(saturate(ndot), 12.0f);
+    }
+    else
+    {
+        float3 diff      = probe.position - pp.position;
+        float  dist      = length(diff);
+        float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
+        if (plane_err > plane_tol || dist > dist_tol)
+            return tap;
+        w_geom = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
+    }
+
+    float w_bi = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
+    tap.weight = w_bi * w_geom;
+    if (tap.weight <= 1e-3f)
+        return tap;
+
+    tap.origin  = rt_gi_probe_atlas_origin(p_idx, atlas_probes_x);
+    tap.aligned = ndot >= 0.995f && rt_gi_same_basis(probe.normal, pp.normal) ? 1u : 0u;
+    if (tap.aligned == 0u)
+    {
+        tap.normal = pp.normal;
+        rt_gi_build_basis(pp.normal, tap.tangent, tap.bitangent);
+    }
+    return tap;
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
@@ -160,18 +327,19 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     uint grid_h         = grid_size.y;
     uint max_adaptive   = adaptive_capacity;
     uint atlas_probes_x = grid_size.x;
-    uint light_count    = frameFlags.w + uint(sunDirStrength.w > 0.01f);
+    uint light_count    = (frameFlags.w & 255u) + ((frameFlags.w >> 8u) & 255u) + uint(sunDirStrength.w > 0.01f);
 
     uint uniform_count  = grid_w * grid_h;
     uint adaptive_count = min(rt_gi_adaptive_grid[0], max_adaptive);
     uint active_probes  = uniform_count + adaptive_count;
 
     uint  probe_index = group_id.y * atlas_probes_x + group_id.x;
-    uint2 atlas_px    = rt_gi_probe_atlas_origin(probe_index, atlas_probes_x) + local_id.xy;
+    uint2 atlas_px    = group_id.xy * rt_gi_oct_res + local_id.xy;
 
     if (probe_index >= active_probes)
     {
         tex_uav[atlas_px] = 0.0f;
+        coverage_out[atlas_px] = 0.0f;
         if (local_id.x == 0u && local_id.y == 0u && probe_index < uniform_count + max_adaptive)
         {
             rt_gi_probes[probe_index].screen_packed = rt_gi_probe_invalid;
@@ -183,6 +351,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (!rt_gi_probe_is_valid(probe))
     {
         tex_uav[atlas_px] = 0.0f;
+        coverage_out[atlas_px] = 0.0f;
         return;
     }
 
@@ -200,9 +369,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (prev_valid && have_grid)
         prev_valid = rt_gi_adaptive_grid[capacity - 2u] == rt_gi_pack_pixel(uint2(grid_w, grid_h));
 
-    float2 full_res;
-    geometry.GetDimensions(full_res.x, full_res.y);
-    float2 active_res = full_res;
+    float2 active_res = sizes;
 
     // reproject probe into previous frame BEFORE ray tracing so stationary probes can lock their exact world position
     // and normal, and dynamic-object probes (e.g. moving vehicles) track their own surface via the velocity buffer
@@ -211,21 +378,23 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float2 curr_px_center  = float2(probe_px) + 0.5f;
     float  plane_tol       = max(0.03f, cam_dist * 0.015f);
     float  dist_tol        = max(0.75f, cam_dist * 0.18f);
-    // tex_velocity.xy is already unjittered (curr_unjit_ndc - prev_unjit_ndc in g_buffer.hlsl)
-    float2 vel_ndc         = get_velocity_uv(probe_px);
+    float2 curr_screen_uv  = curr_px_center * invSizes.xy;
+    float3 prev_cam        = rt_gi_camera_previous(curr_screen_uv, probe.depth);
+    float2 vel_matrix      = prev_cam.xy - curr_screen_uv;
+    float3 motion          = rt_gi_motion(probe_px, vel_matrix);
+    float2 vel_ndc         = motion.xy;
     float  obj_vel_px      = length(vel_ndc * float2(0.5f, -0.5f) * active_res);
+    float  object_prev_z   = motion.z;
     float  probe_dyn_blend = 0.0f;
     float  expected_prev_z = linearize_depth(probe.depth);
+    bool   stable_motion   = rt_gi_surface_stability(obj_vel_px, probe.depth, object_prev_z) > 0.5f;
 
     if (prev_valid)
     {
-        float2 curr_screen_uv = curr_px_center / full_res;
-        float4 prev_clip      = previous_clip(probe.position);
-        if (prev_clip.w > 1e-4f)
+        // A camera-mounted surface can move behind the old eye in world
+        // space while its object velocity still leads to the correct pixel.
+        if (prev_cam.z > 0.0f || stable_motion)
         {
-            float3 prev_ndc        = prev_clip.xyz / prev_clip.w;
-            float2 prev_cam_uv     = prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f;
-            float2 vel_matrix      = prev_cam_uv - curr_screen_uv;
             float2 vel_buffer      = (jitter_delta - vel_ndc) * float2(0.5f, -0.5f);
             float  vel_disagree_px = length((vel_buffer - vel_matrix) * active_res);
             probe_dyn_blend        = smoothstep(0.6f, 1.8f, vel_disagree_px);
@@ -233,12 +402,11 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float2 prev_uv = curr_screen_uv + lerp(vel_matrix, vel_buffer, probe_dyn_blend);
             if (all(prev_uv >= 0.0f) && all(prev_uv <= 1.0f))
             {
-                float2 jitter_delta_px = (jitter_delta) * float2(0.5f, -0.5f) * active_res;
+                float2 jitter_delta_px = jitter_delta * float2(0.5f, -0.5f) * active_res;
                 prev_px_unjit          = prev_uv * active_res - jitter_delta_px;
-                float object_prev_z    = previous_z(probe_px);
                 expected_prev_z        = (probe_dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
                     ? object_prev_z
-                    : linearize_depth(prev_ndc.z);
+                    : linearize_depth(prev_cam.z);
                 reproj_valid           = true;
             }
         }
@@ -246,11 +414,12 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     // Uniform probes keep their indices. Adaptive indices are allocated afresh each frame.
     uint locked_prev_idx = rt_gi_probe_invalid;
-    bool is_stationary   = reproj_valid && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
+    bool is_stationary   = reproj_valid && probe_dyn_blend < 0.05f && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
+    bool follows_camera  = reproj_valid && stable_motion && probe_dyn_blend > 0.5f;
 
     if (probe_index < uniform_count)
     {
-        if (is_stationary)
+        if (is_stationary || follows_camera)
         {
             RtGiProbe pp = rt_gi_probes_prev[probe_index];
             if (rt_gi_probe_is_valid(pp))
@@ -258,7 +427,12 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 float  ndot      = dot(probe.normal, pp.normal);
                 float3 diff      = probe.position - pp.position;
                 float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
-                if (ndot >= 0.88f && plane_err <= plane_tol && length(diff) <= dist_tol)
+                // Match a moving receiver in the previous view. Only a world-static
+                // match may pin the ray origin or skip tracing below.
+                bool matches = follows_camera
+                    ? ndot >= 0.92f && abs(linearize_depth(pp.depth) - object_prev_z) <= object_prev_z * 0.02f
+                    : ndot >= 0.88f && plane_err <= plane_tol && length(diff) <= dist_tol;
+                if (matches)
                 {
                     locked_prev_idx = probe_index;
                 }
@@ -336,6 +510,14 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
     }
 
+    // Finish sharing the receiver data before the per-direction history return.
+    if (reproj_valid && locked_prev_idx == rt_gi_probe_invalid && cell_idx < 4u)
+    {
+        gs_history_taps[cell_idx] = rt_gi_history_tap(probe, cell_idx, prev_px_unjit, uint2(grid_w, grid_h),
+            atlas_probes_x, probe_dyn_blend > 0.5f, expected_prev_z, plane_tol, dist_tol);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     // lock stationary probe position & normal to previous frame ONLY when matched to the exact same probe pixel
     // so rays trace from a bit-exact constant world anchor without ever drifting onto a neighboring adaptive probe
     bool exact_lock = false;
@@ -359,7 +541,10 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // can be reused. Stagger refreshes over three frames to visit all eight ray
     // phases. Always trace cache feedback, new surfaces and moving probes.
     uint frame         = frameFlags.x;
-    uint feedback_slot = (radiance_cache_hash(probe_index) + frame + (frame >> 5u)) & 31u;
+    // Rotate the refresh within each eight-frame cycle so cache updates
+    // sample different subcells without clustering at the cycle boundary.
+    uint feedback_frame = (frame & ~7u) | ((frame + (frame >> 3u) + (frame >> 5u)) & 7u);
+    uint feedback_slot = (pcg_hash(probe.screen_packed) + feedback_frame) & 31u;
     if (exact_lock && (feedback_slot & 7u) != 0u && (sub_tile.x + sub_tile.y + frame) % 3u != 0u)
     {
         uint2 prev_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
@@ -367,6 +552,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         if (history.a > 0.0f && all(isfinite(history)))
         {
             tex_uav[atlas_px] = history;
+            coverage_out[atlas_px] = tex[prev_origin + local_id.xy].rg;
             return;
         }
     }
@@ -380,13 +566,6 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     // Cover all eight subcells per direction before changing the sample within
     // each stratum. Neighboring probes use complementary phases.
-    static const float2 k_stratified_sub[4][2] =
-    {
-        { float2(0.25f, 0.125f), float2(0.75f, 0.625f) },
-        { float2(0.75f, 0.375f), float2(0.25f, 0.875f) },
-        { float2(0.25f, 0.625f), float2(0.75f, 0.125f) },
-        { float2(0.75f, 0.875f), float2(0.25f, 0.375f) }
-    };
     uint tile_phase = (probe_index < uniform_count)
         ? ((probe_tile.x & 1u) + ((probe_tile.y & 1u) << 1u))
         : ((sub_tile.x & 1u) + ((sub_tile.y & 1u) << 1u));
@@ -397,21 +576,60 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float  origin_bias = max(0.015f, cam_dist * 0.004f);
     float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
 
-    // One ray per directional cell. A fixed 512-direction pattern can miss a
-    // narrow light forever. Decorrelate probes and advance the R2 sequence once
-    // per cycle, keeping each sample inside its 2x4 stratum.
-    uint   scramble    = radiance_cache_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
-    float2 jitter      = rt_gi_r2(scramble + (frameFlags.x >> 3u)) - 0.5f;
-    float2 sub_uv      = k_stratified_sub[phase8 & 3u][phase8 >> 2u] + jitter * float2(0.5f, 0.25f);
-    float2 uv01        = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
-    float3 dir         = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
-    bool   emitter_hit;
-    float4 sample_ray = rt_gi_trace_single_ray(ray_origin, dir, light_count, feedback_slot, seed, emitter_hit);
+    // Advance the R2 sequence once per cycle inside the 2x4 stratum.
+    uint   scramble    = pcg_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
+    float2 jitter      = rt_gi_r2(scramble + (frameFlags.x >> 3u));
+    // The second half of the cycle flips the column and shifts the row by two.
+    uint2 stratum_id   = uint2((phase8 ^ (phase8 >> 2u)) & 1u, (phase8 & 3u) ^ ((phase8 >> 1u) & 2u));
+    float2 stratum     = (float2(stratum_id) + 0.5f) * float2(0.5f, 0.25f);
+
+    // A small panel shares its directional cell with a much darker background.
+    // Decide the budget from the previous frame only. Refining on a current
+    // bright hit would bias the integral because misses would keep full weight.
+    uint sample_count = 1u;
+    if (reproj_valid)
+    {
+        uint hint = locked_prev_idx;
+        if (hint == rt_gi_probe_invalid)
+        {
+            uint2 tile = min(uint2(max(prev_px_unjit, 0.0f)) / rt_gi_tile_size, uint2(grid_w, grid_h) - 1u);
+            hint = tile.y * grid_w + tile.x;
+        }
+        uint2 origin = rt_gi_probe_atlas_origin(hint, atlas_probes_x);
+        float fraction = tex[origin + local_id.xy].g;
+        if (fraction > 0.02f && fraction < 0.98f)
+            sample_count = 4u;
+    }
+    float sun_luma = 0.0f;
+    float4 sample_ray = 0.0f;
+    float2 coverage = 0.0f;
+    float paper_white = 1.0f;
+    [loop]
+    for (uint i = 0u; i < sample_count; ++i)
+    {
+        // Offset within the stratum as well as between quadrants, otherwise
+        // the four rays repeat the same eight directions over a full cycle.
+        float2 offset = float2(i & 1u, i >> 1u) * 0.5f;
+        float2 sub_uv = stratum + (frac(jitter + offset) - 0.5f) * float2(0.5f, 0.25f);
+        float2 uv01   = (float2(local_id.xy) + frac(sub_uv + offset)) / float(rt_gi_oct_res);
+        float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
+        float ray_sun;
+        float2 ray_coverage;
+        sample_ray += rt_gi_trace_single_ray(ray_origin, dir, light_count, paper_white,
+            i == 0u ? feedback_slot : 1u, seed, ray_coverage, ray_sun);
+        sun_luma += ray_sun;
+        coverage += ray_coverage;
+    }
+    sample_ray /= float(sample_count);
+    coverage /= float(sample_count);
+    sun_luma /= float(sample_count);
+    bool emitter_hit = coverage.y > 0.0f;
     float3 final_rad  = sample_ray.rgb;
     float  final_dist = sample_ray.a;
 
     // lumen-style probe-space temporal filter (TemporalFilterProbes):
     // uses exact locked match for stationary uniform & adaptive probes, and unbiased 2x2 uniform reprojection in motion
+    float prev_wsum = 0.0f;
     if (reproj_valid)
     {
         float2 atlas_res;
@@ -421,20 +639,22 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float2 cell_uv01 = (float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res);
         float3 cell_dir  = rt_gi_hemi_decode(cell_uv01, basis_t, basis_b, probe.normal);
 
-        float3 prev_rad_sum  = 0.0f;
-        float  prev_dist_sum = 0.0f;
-        float  prev_wsum     = 0.0f;
-        bool   used_lock     = false;
+        float3 prev_rad_sum    = 0.0f;
+        float  prev_dist_sum   = 0.0f;
+        float2 prev_coverage_sum = 0.0f;
+        bool   stable_receiver = false;
 
         if (locked_prev_idx != rt_gi_probe_invalid)
         {
             uint2  p_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
             float4 prev_s;
+            float2 prev_coverage;
             RtGiProbe pp = rt_gi_probes_prev[locked_prev_idx];
             float ndot = dot(probe.normal, pp.normal);
-            if (exact_lock || ndot >= 0.995f)
+            if (exact_lock || (ndot >= 0.995f && rt_gi_same_basis(probe.normal, pp.normal)))
             {
                 prev_s = tex2[p_origin + local_id.xy];
+                prev_coverage = tex[p_origin + local_id.xy].rg;
             }
             else
             {
@@ -445,100 +665,67 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
                 float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
                 float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
-                prev_s         = tex2.SampleLevel(sampler_bilinear_clamp, (float2(p_origin) + p_lpx) * inv_atlas_res, 0.0f);
+                float2 prev_uv = (float2(p_origin) + p_lpx) * inv_atlas_res;
+                prev_s = tex2.SampleLevel(sampler_bilinear_clamp, prev_uv, 0.0f);
+                prev_coverage = tex.SampleLevel(sampler_bilinear_clamp, prev_uv, 0.0f).rg;
             }
             float prev_d = abs(prev_s.a);
             if (prev_d > 0.0f && !any(isnan(prev_s)) && !any(isinf(prev_s)))
             {
-                prev_rad_sum  = max(prev_s.rgb, 0.0f);
-                prev_dist_sum = prev_d;
-                prev_wsum     = 1.0f;
-                used_lock     = exact_lock;
+                prev_rad_sum    = max(prev_s.rgb, 0.0f);
+                prev_dist_sum   = prev_d;
+                prev_coverage_sum = prev_coverage;
+                prev_wsum       = 1.0f;
+                stable_receiver = exact_lock || (follows_camera && pp.screen_packed == probe.screen_packed);
             }
         }
         else
         {
-            // moving camera: gather enclosing 2x2 previous-frame uniform probes with exact unbiased grid coordinates
-            // uniform tile (tx, ty) has its probe pixel center at (tx * tile_size + tile_size/2 + 0.5)
-            float2 prev_grid = (prev_px_unjit - float(rt_gi_tile_size / 2u) - 0.5f) / float(rt_gi_tile_size);
-            int2   base_pt   = int2(floor(prev_grid));
-            float2 frac_pt   = saturate(prev_grid - float2(base_pt));
-
+            // Preserve row-major bilinear accumulation and per-direction occlusion.
             [unroll]
-            for (int dy = 0; dy <= 1; dy++)
+            for (uint i = 0u; i < 4u; ++i)
             {
-                [unroll]
-                for (int dx = 0; dx <= 1; dx++)
+                RtGiHistoryTap tap = gs_history_taps[i];
+                if (tap.weight <= 1e-3f)
+                    continue;
+
+                float4 prev_s;
+                float2 prev_coverage;
+                if (tap.aligned != 0u)
                 {
-                    int2 pt = base_pt + int2(dx, dy);
-                    if (pt.x < 0 || pt.y < 0 || pt.x >= int(grid_w) || pt.y >= int(grid_h))
-                        continue;
+                    prev_s = tex2[tap.origin + local_id.xy];
+                    prev_coverage = tex[tap.origin + local_id.xy].rg;
+                }
+                else
+                {
+                    float3 local_d = float3(dot(cell_dir, tap.tangent), dot(cell_dir, tap.bitangent), max(dot(cell_dir, tap.normal), 0.0f));
+                    float  len_l   = length(local_d);
+                    local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
+                    float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
+                    float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
+                    float2 prev_uv = (float2(tap.origin) + p_lpx) * inv_atlas_res;
+                    prev_s = tex2.SampleLevel(sampler_bilinear_clamp, prev_uv, 0.0f);
+                    prev_coverage = tex.SampleLevel(sampler_bilinear_clamp, prev_uv, 0.0f).rg;
+                }
 
-                    uint      p_idx = uint(pt.y) * grid_w + uint(pt.x);
-                    RtGiProbe pp    = rt_gi_probes_prev[p_idx];
-                    if (!rt_gi_probe_is_valid(pp))
-                        continue;
+                float prev_d = abs(prev_s.a);
+                if (prev_d <= 0.0f || any(isnan(prev_s)) || any(isinf(prev_s)))
+                    continue;
 
-                    float ndot = dot(probe.normal, pp.normal);
-                    if (ndot < (probe_dyn_blend > 0.5f ? 0.92f : 0.85f))
-                        continue;
+                // softly downweight previous taps whose occluder distance disagrees sharply with this frame's ray hit
+                // (avoids hard-discarding all 4 bilinear neighbors on a silhouette edge while still preventing shadow bleed)
+                float tap_min_d  = min(final_dist, prev_d);
+                float tap_max_d  = max(max(final_dist, prev_d), 1e-3f);
+                float tap_d_jump = abs(final_dist - prev_d) / tap_max_d;
+                float w_occ_tap  = (tap_min_d < 6.0f) ? lerp(1.0f, 0.25f, smoothstep(0.45f, 0.80f, tap_d_jump)) : 1.0f;
 
-                    float w_geom = 1.0f;
-                    if (probe_dyn_blend > 0.5f)
-                    {
-                        float pz      = linearize_depth(pp.depth);
-                        float rel_err = abs(expected_prev_z - pz) / max(expected_prev_z, 0.1f);
-                        if (rel_err > 0.035f)
-                            continue;
-                        w_geom = (1.0f - smoothstep(0.01f, 0.035f, rel_err)) * pow(saturate(ndot), 12.0f);
-                    }
-                    else
-                    {
-                        float3 diff      = probe.position - pp.position;
-                        float  dist      = length(diff);
-                        float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
-                        if (plane_err > plane_tol || dist > dist_tol)
-                            continue;
-                        w_geom = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
-                    }
-
-                    uint2  p_origin = rt_gi_probe_atlas_origin(p_idx, atlas_probes_x);
-                    float4 prev_s;
-                    if (ndot >= 0.995f)
-                    {
-                        prev_s = tex2[p_origin + local_id.xy];
-                    }
-                    else
-                    {
-                        float3 pt_vec, pb_vec;
-                        rt_gi_build_basis(pp.normal, pt_vec, pb_vec);
-                        float3 local_d = float3(dot(cell_dir, pt_vec), dot(cell_dir, pb_vec), max(dot(cell_dir, pp.normal), 0.0f));
-                        float  len_l   = length(local_d);
-                        local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
-                        float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
-                        float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
-                        prev_s         = tex2.SampleLevel(sampler_bilinear_clamp, (float2(p_origin) + p_lpx) * inv_atlas_res, 0.0f);
-                    }
-
-                    float prev_d = abs(prev_s.a);
-                    if (prev_d <= 0.0f || any(isnan(prev_s)) || any(isinf(prev_s)))
-                        continue;
-
-                    // softly downweight previous taps whose occluder distance disagrees sharply with this frame's ray hit
-                    // (avoids hard-discarding all 4 bilinear neighbors on a silhouette edge while still preventing shadow bleed)
-                    float tap_min_d  = min(final_dist, prev_d);
-                    float tap_max_d  = max(max(final_dist, prev_d), 1e-3f);
-                    float tap_d_jump = abs(final_dist - prev_d) / tap_max_d;
-                    float w_occ_tap  = (tap_min_d < 6.0f) ? lerp(1.0f, 0.25f, smoothstep(0.45f, 0.80f, tap_d_jump)) : 1.0f;
-
-                    float w_bi = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
-                    float w    = w_bi * w_geom * w_occ_tap;
-                    if (w > 1e-3f)
-                    {
-                        prev_rad_sum  += max(prev_s.rgb, 0.0f) * w;
-                        prev_dist_sum += prev_d * w;
-                        prev_wsum     += w;
-                    }
+                float w = tap.weight * w_occ_tap;
+                if (w > 1e-3f)
+                {
+                    prev_rad_sum  += max(prev_s.rgb, 0.0f) * w;
+                    prev_dist_sum += prev_d * w;
+                    prev_coverage_sum += prev_coverage * w;
+                    prev_wsum     += w;
                 }
             }
         }
@@ -550,28 +737,31 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  min_d          = min(final_dist, prev_dist);
             float  max_d          = max(max(final_dist, prev_dist), 1e-3f);
             float  d_jump         = abs(final_dist - prev_dist) / max_d;
-            // A near occluder (< 4m, e.g. a moving car chassis) suddenly clearing to open sky or distant geometry
-            // is a genuine disocclusion, NOT a stray firefly spike; never compress true radiance against stale dark history.
-            bool   occluder_cleared = !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
-            if (!occluder_cleared && !emitter_hit)
+            // Rays in one cell can alternate between a nearby panel and the
+            // sky through a window even when the receiver is unchanged.
+            bool   occluder_cleared = !stable_receiver && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
+            if (emitter_hit)
+            {
+                final_rad = radiance_limit_emitter(final_rad, prev_rad);
+            }
+            else if (!occluder_cleared)
             {
                 // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
                 // so indoor probes peeking through narrow gaps do not pop into glowing clouds
-                float paper_white = 1.0f;
                 float prev_luma   = luminance(prev_rad);
-                float spike_cap   = used_lock
+                float spike_cap   = stable_receiver
                     ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
                     : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
-                final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
+                final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), max(spike_cap, sun_luma), spike_cap);
             }
             // A stationary tile traces on 1/3 + 2/3 * 1/8 of frames. Preserve
             // the previous time constant (0.97 raised to 12/5 updates).
-            float  history_weight = used_lock ? 0.9295f : (0.86f * saturate(prev_wsum * 2.0f));
+            float  history_weight = exact_lock ? 0.9295f : (0.86f * saturate(prev_wsum * 2.0f));
             // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
             // so moving vehicles never leave dark GI trails behind them on static asphalt.
             // A thin emitter entering a directional cell is not a new receiver.
             // Keep its history so a single sample cannot dominate during a pan.
-            if (!used_lock && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
+            if (!stable_receiver && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
             {
                 float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
                 history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));
@@ -580,15 +770,23 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // hijack final_dist to 100m and isolate the probe from its spatial neighbors in rt_gi_probe_filter
             final_rad  = lerp(final_rad, prev_rad, history_weight);
             final_dist = lerp(final_dist, prev_dist, history_weight);
+            coverage   = lerp(coverage, prev_coverage_sum / prev_wsum, history_weight);
         }
-        else
+    }
+
+    // New probes and disocclusions both lack a prior directional sample.
+    if (prev_wsum <= 1e-3f)
+    {
+        if (emitter_hit)
+            final_rad = radiance_limit_emitter(final_rad, 0.0f);
+        else if (reproj_valid)
         {
             // freshly allocated / disoccluded probe with zero temporal history: bound raw 1-ray spikes on frame 0
             // so thin-geometry adaptive probes popping under TAA jitter never inject 40x single-ray blobs
-            float paper_white = 1.0f;
-            final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), min(4.0f, paper_white * 5.0f), min(8.0f, paper_white * 8.0f));
+            final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), max(sun_luma, min(4.0f, paper_white * 5.0f)), min(8.0f, paper_white * 8.0f));
         }
     }
 
     tex_uav[atlas_px] = validate_output(float4(final_rad, final_dist));
+    coverage_out[atlas_px] = saturate(coverage);
 }

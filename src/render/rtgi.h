@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -9,14 +10,22 @@
 namespace sgt::host
 {
 
+// Match the opaque scenery fallback when the draw has no classified material.
+constexpr uint32_t pack_rt_material(float roughness = 0.78f, float metallic = 0.0f)
+{
+    return uint32_t(std::clamp(roughness, 0.f, 1.f) * 255.f + 0.5f) |
+           (uint32_t(std::clamp(metallic, 0.f, 1.f) * 255.f + 0.5f) << 8u);
+}
+
 struct RtTriangleAttr
 {
     float nx = 0.0f;
     float ny = 1.0f;
     float nz = 0.0f;
     uint32_t packed_albedo = 0x00808080u; // R8G8B8A8_UNORM: linear RGB albedo in RGB, emissive in A
+    uint32_t packed_material = pack_rt_material(); // R8G8_UNORM: roughness, metallic
 };
-static_assert(sizeof(RtTriangleAttr) == 16, "RtTriangleAttr must match HLSL layout");
+static_assert(sizeof(RtTriangleAttr) == 20, "RtTriangleAttr must match HLSL layout");
 
 struct RtStaticCourseMesh
 {
@@ -32,9 +41,9 @@ struct RtMeshRange
 {
     uint32_t first_vertex, vertex_count, first_triangle, triangle_count;
     std::array<float, 16> world;
-    uint32_t albedo;
+    uint32_t albedo, packed_material;
 };
-static_assert(sizeof(RtMeshRange) == 84);
+static_assert(sizeof(RtMeshRange) == 88);
 
 struct RtDynamicMesh
 {
@@ -59,7 +68,7 @@ struct RtDynamicMesh
     size_t triangles() const { return indices.size() / 3; }
     void finish_on_cpu();
     void append(const std::vector<Position>& vertices, const std::vector<uint32_t>& local_indices,
-                const float* world, uint32_t albedo, bool gpu_transform);
+                const float* world, uint32_t albedo, uint32_t packed_material, bool gpu_transform);
     static bool triangle_normal(const Position& p0, const Position& p1, const Position& p2, RtTriangleAttr& attr);
 };
 
@@ -102,7 +111,6 @@ struct RtgiFrameParams
     std::array<float, 4> sky_horizon{};      // xyz = linear horizon sky, w = isNight
     std::array<float, 4> sky_sun_side{};     // xyz = linear sun-side sky, w = isParked
     std::array<float, 4> sky_ground{};       // xyz = linear ground bounce, w = bounceGain
-    uint32_t frame_index = 0;
     bool history_valid = false;
     bool pbr_spec_valid = false;
     bool reset_radiance_cache = false;

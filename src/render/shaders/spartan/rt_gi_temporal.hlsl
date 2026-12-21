@@ -5,28 +5,13 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 #include "bindings.hlsli"
+#include "rt_gi_common.hlsl"
 
 // tex                 = rt_gi_raw (current frame integrated indirect irradiance)
 // tex2                = rt_gi_history_prev (previous frame temporally accumulated irradiance, a = encoded age and visibility)
 // tex_uav             = rt_gi_history_curr
 
 static const float k_max_history_frames = 64.0f;
-
-float2 rt_gi_velocity_uv(uint2 pixel)
-{
-    float2 velocity_ndc = get_velocity_uv(pixel);
-    return (jitter_delta - velocity_ndc) * float2(0.5f, -0.5f);
-}
-
-// previous frame uv and ndc depth for world-static geometry (camera motion only, exact without jitter bias)
-float3 rt_gi_camera_previous(float3 pos)
-{
-    float4 clip = previous_clip(pos);
-    if (clip.w <= 1e-4f)
-        return float3(-1.0f, -1.0f, 0.0f);
-    float3 ndc = clip.xyz / clip.w;
-    return float3(ndc.xy * float2(0.5f, -0.5f) + 0.5f, ndc.z);
-}
 
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID)
@@ -48,11 +33,10 @@ void main(uint3 thread_id : SV_DispatchThreadID)
 
     float4 current_raw = tex[thread_id.xy];
 
-    float2 uv            = (float2(thread_id.xy) + 0.5f) / resolution;
-    float2 screen_uv     = uv;
+    float2 screen_uv     = (float2(thread_id.xy) + 0.5f) / resolution;
     float3 pos           = get_position(depth, screen_uv);
     float  cam_dist      = length(pos - get_camera_position());
-    float3 guide_n = read_normal(thread_id.xy);
+    float3 guide_n       = read_normal(thread_id.xy);
     float3 view_dir      = normalize(get_camera_position() - pos);
     if (dot(guide_n, view_dir) < 0.0f)
     {
@@ -118,20 +102,22 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    float3 cur_smoothed = smooth_sum / max(smooth_w, 1e-4f);
-    float3 mean         = m1 / max(stat_count, 1.0f);
-    float3 variance     = max(m2 / max(stat_count, 1.0f) - mean * mean, 0.0f);
+    float3 cur_smoothed = smooth_sum / smooth_w;
+    float3 mean         = m1 / stat_count;
+    float3 variance     = max(m2 / stat_count - mean * mean, 0.0f);
     float3 sigma        = sqrt(variance);
 
     // hybrid static-matrix + dynamic-velocity reprojection (exact for world-static geometry, tracks moving objects)
-    float3 prev_cam        = rt_gi_camera_previous(pos);
+    float3 prev_cam        = rt_gi_camera_previous(screen_uv, depth);
     float2 vel_matrix      = prev_cam.xy - screen_uv;
-    float2 vel_buffer      = rt_gi_velocity_uv(thread_id.xy);
+    float3 motion          = rt_gi_motion(thread_id.xy, vel_matrix);
+    float2 vel_buffer      = (jitter_delta - motion.xy) * float2(0.5f, -0.5f);
     float  vel_disagree_px = length((vel_buffer - vel_matrix) * float2(active_res));
     float  dyn_blend       = smoothstep(0.6f, 1.8f, vel_disagree_px);
+    float  object_prev_z   = motion.z;
     float2 velocity        = lerp(vel_matrix, vel_buffer, dyn_blend);
     float2 prev_screen_uv  = screen_uv + velocity;
-    float2 jitter_delta_uv = (jitter_delta) * float2(0.5f, -0.5f);
+    float2 jitter_delta_uv = jitter_delta * float2(0.5f, -0.5f);
     float  vel_px          = length((velocity - jitter_delta_uv) * float2(active_res));
 
     // 2x2 bilinear bilateral history fetch
@@ -175,8 +161,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         int2   prev_base       = int2(floor(prev_fpx));
         float2 frac_px         = saturate(prev_fpx - float2(prev_base));
 
-        float object_prev_z = previous_z(thread_id.xy);
-        float expected_z    = (dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
+        float expected_z = (dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
             ? object_prev_z
             : linearize_depth(prev_cam.z);
 
@@ -224,19 +209,19 @@ void main(uint3 thread_id : SV_DispatchThreadID)
             }
         }
 
-        // stationary thin-geometry TAA jitter rescue: on 2-4 px spokes or silhouette edges, Halton jitter can shift
-        // a surface across adjacent integer pixels; rescue history from the immediate 3x3 previous neighborhood before resetting
+        // Jitter can move thin spokes or silhouettes past all four taps.
+        // Search around their predicted previous position before resetting.
         if (hist_wsum <= 1e-4f && vel_px < 0.35f && dyn_blend < 0.10f)
         {
-            [unroll]
+            [loop]
             for (int sy = -1; sy <= 1; sy++)
             {
-                [unroll]
+                [loop]
                 for (int sx = -1; sx <= 1; sx++)
                 {
                     if (sx == 0 && sy == 0)
                         continue;
-                    int2  tap_px = clamp(int2(thread_id.xy) + int2(sx, sy), int2(0, 0), int2(prev_active_res) - 1);
+                    int2  tap_px = clamp(int2(round(prev_fpx)) + int2(sx, sy), int2(0, 0), int2(prev_active_res) - 1);
                     float pd     = previous_depth(tap_px);
                     if (pd <= 0.0f)
                         continue;
@@ -282,7 +267,12 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         float cur_luma     = luminance(cur_smoothed);
         float rel_change   = abs(prev_luma - cur_luma) / max(max(prev_luma, cur_luma), paper_white * 0.08f);
         float motion_t     = saturate((vel_px - 2.0f) / 12.0f);
-        float is_static_px = (1.0f - motion_t) * (1.0f - dyn_blend);
+        // A surface moving with the camera can have a reliable motion vector
+        // even when it disagrees with the static world reprojection.
+        float support          = saturate(hist_wsum);
+        float stability        = rt_gi_surface_stability(vel_px, depth, object_prev_z) * support;
+        float dynamic_response = dyn_blend * (1.0f - 0.90f * stability);
+        float is_static_px = (1.0f - motion_t * (1.0f - 0.8f * support)) * (1.0f - dynamic_response);
         float react_lo     = lerp(0.14f, 0.55f, is_static_px);
         float react_hi     = lerp(0.40f, 1.05f, is_static_px);
         float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
@@ -294,11 +284,11 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + paper_white * 0.045f);
         float3 dyn_bound    = lerp(loose_bound, tight_bound, shadow_react);
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
-        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
+        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dynamic_response, shadow_react * (1.0f - 0.80f * is_static_px)));
 
-        float static_max_age = lerp(k_max_history_frames, 6.0f, motion_t);
-        float static_alpha   = lerp(0.018f, 0.28f, motion_t);
-        float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.15f, is_static_px));
+        float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 15.0f, support), motion_t);
+        float static_alpha   = lerp(0.018f, lerp(0.28f, 0.085f, support), motion_t);
+        float responsive     = max(dynamic_response, shadow_react * lerp(1.0f, 0.15f, is_static_px));
         float max_age        = lerp(static_max_age, 2.5f, responsive);
         history_len          = min(prev_age + 1.0f, max_age);
         float alpha          = max(rcp(history_len), lerp(static_alpha, 0.65f, responsive));
@@ -317,7 +307,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
             int2(-8,  0),               int2( 8,  0),
             int2(-8,  8), int2( 0,  8), int2( 8,  8)
         };
-        [unroll]
+        [loop]
         for (uint di = 0u; di < 8u; di++)
         {
             int2  np = clamp(int2(thread_id.xy) + k_disocc_taps[di], int2(0, 0), int2(active_res) - 1);

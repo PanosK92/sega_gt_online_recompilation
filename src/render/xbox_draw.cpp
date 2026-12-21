@@ -4662,17 +4662,24 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     (uint32_t(std::clamp(alb_b, 0.0f, 1.0f) * 255.0f + 0.5f) << 16u) |
                     (uint32_t(std::clamp(emission, 0.0f, 1.0f) * 255.0f + 0.5f) << 24u);
 
+                // Use the same finish as the raster draw, including factory and custom paints.
+                const auto& rt_pbr = unlit_pbr ? unlit_pbr_params : constants.pbr;
+                const uint32_t packed_material = unlit_pbr || pbr_lit_flags
+                    ? sgt::host::pack_rt_material(rt_pbr[0], rt_pbr[1])
+                    : sgt::host::pack_rt_material();
+
                 const bool gpu_transform = !record_interp && course_scene && course_shadow_cache.valid &&
                                            rtgi && rtgi->can_transform_meshes() &&
                                            _MM_GET_ROUNDING_MODE() == _MM_ROUND_NEAREST;
                 if (static_expanded_entry && !static_expanded_entry->rt_positions.empty() && !static_expanded_entry->rt_indices.empty())
                 {
-                    dst_rt->append(static_expanded_entry->rt_positions, static_expanded_entry->rt_indices, w, packed_albedo, gpu_transform);
+                    dst_rt->append(static_expanded_entry->rt_positions, static_expanded_entry->rt_indices,
+                                   w, packed_albedo, packed_material, gpu_transform);
                 }
                 else if (direct && direct->rt_positions && direct->rt_indices &&
                          !direct->rt_positions->empty() && !direct->rt_indices->empty())
                 {
-                    dst_rt->append(*direct->rt_positions, *direct->rt_indices, w, packed_albedo, gpu_transform);
+                    dst_rt->append(*direct->rt_positions, *direct->rt_indices, w, packed_albedo, packed_material, gpu_transform);
                 }
                 else
                 {
@@ -4700,6 +4707,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                             sgt::host::RtTriangleAttr attr;
                             if (!sgt::host::RtDynamicMesh::triangle_normal(p0, p1, p2, attr)) return;
                             attr.packed_albedo = packed_albedo;
+                            attr.packed_material = packed_material;
                             dst_rt->indices.push_back(base_v + a);
                             dst_rt->indices.push_back(base_v + b);
                             dst_rt->indices.push_back(base_v + c);
