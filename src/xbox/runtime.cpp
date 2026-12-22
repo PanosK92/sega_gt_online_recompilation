@@ -439,6 +439,15 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     // Several unfinished spec rows share the placeholder year 91.
     for (const auto& car : sgt::restored_cars)
         c.wr8(0x42dd84u + car.model * 0x18u, car.year);
+    for (const auto& car : sgt::cut_car_specs)
+    {
+        const uint32_t row = 0x42dd78u + car.model * 0x18u;
+        c.wr16(row + 0x0eu, car.displacement);
+        c.wr16(row + 0x10u, car.torque);
+        c.wr8(row + 0x12u, car.drivetrain);
+        c.wr8(row + 0x13u, 0); // Not a rotary.
+        c.wr16(row + 0x16u, car.rating);
+    }
 
     // One allocation holds all four replacement lists, with one slot per model at most.
     uint32_t class_list = virtual_memory.allocate_contiguous(c, uint32_t(sgt::car_classes.size()) * 2u, 0u, 0xffffffffu, 16u);

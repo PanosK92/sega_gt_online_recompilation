@@ -158,6 +158,18 @@ Enable **Unreleased cars** to add both Opels, the Impreza WR and all three BMWs 
 | D | Astra Coupe Turbo, Speedster, RD180 |
 | E | 2002 Turbo, Celica 2000GT Liftback |
 
+Sega picks rivals by a reference lap time stored for each car. Seven cut cars still carried the RX-7 Type R's time, engine size, torque and drivetrain. They now have their own specs, and their times are estimated from a timed lap and comparable cars, so rivals suit their pace.
+
+| Car | Original | Now |
+| :--- | ---: | ---: |
+| Veyron | 134.00 s | 105.00 s |
+| Brera Concept | 134.00 s | 130.16 s |
+| M3 E46 | 134.00 s | 133.83 s |
+| RD180 | 134.00 s | 135.66 s |
+| M3 E36 | 134.00 s | 138.83 s |
+| Celica 2000GT Liftback | 134.00 s | 146.66 s |
+| 2002 Turbo | 134.00 s | 150.83 s |
+
 ### Controls & Hardware
 | Feature | Details |
 | :--- | :--- |

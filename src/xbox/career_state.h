@@ -32,6 +32,28 @@ inline constexpr RestoredCar restored_cars[] = {
     {173, 4, 3, false},  // Vemac RD180
 };
 
+// Seven cut cars shipped with the RX-7 Type R's row, so rivals were picked for the wrong pace
+// and the spec sheet described another car. Rating is Sega's reference lap in 1/100 s (lower is
+// faster); 0x85080 picks opponents by it. Torque is the peak of each car's own physics curve.
+struct CutCarSpec
+{
+    std::uint16_t model;
+    std::uint16_t displacement; // cc
+    std::uint16_t torque;       // 0.1 kgm
+    std::uint8_t drivetrain;    // 0 FF, 1 FR, 2 MR, 3 4WD, 4 RR
+    std::uint16_t rating;
+};
+
+inline constexpr CutCarSpec cut_car_specs[] = {
+    {131, 4244, 465, 3, 13016},  // Alfa Romeo Brera Concept
+    {137, 7993, 1274, 3, 10500}, // Bugatti Veyron
+    {138, 1990, 245, 1, 15083},  // BMW 2002 Turbo
+    {139, 2990, 326, 1, 13883},  // BMW M3 E36
+    {140, 3246, 372, 1, 13383},  // BMW M3 E46
+    {172, 1968, 178, 1, 14666},  // Toyota Celica 2000GT Liftback
+    {173, 1797, 178, 2, 13566},  // Vemac RD180
+};
+
 inline constexpr auto car_classes = []
 {
     std::array<std::uint8_t, 175> classes = {
