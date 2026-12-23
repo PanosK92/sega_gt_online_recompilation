@@ -393,6 +393,11 @@ struct RtgiSystem::Impl
     bool refl_ran_last_frame = false;
 
     uint32_t frame_ring_cursor = 0;
+    // The GPU writes each slot's last value here once it has finished reading the slot.
+    ComPtr<ID3D12Resource> slot_markers;
+    const volatile uint32_t* slot_finished = nullptr;
+    std::array<uint32_t, kFrameRing> slot_pending{};
+    uint32_t slot_value = 0;
     bool resources_in_flight = false;
     bool reported_mesh_transform = false;
     uint32_t history_slot = 0;
@@ -435,6 +440,13 @@ struct RtgiSystem::Impl
             opts5.RaytracingTier < D3D12_RAYTRACING_TIER_1_1)
         {
             status = "Aether GI unavailable: GPU/driver lacks DXR 1.1 inline RayQuery";
+            return;
+        }
+        D3D12_FEATURE_DATA_D3D12_OPTIONS3 opts3{};
+        if (FAILED(device5->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &opts3, sizeof(opts3))) ||
+            !(opts3.WriteBufferImmediateSupportFlags & D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT))
+        {
+            status = "Aether GI unavailable: GPU/driver lacks immediate buffer writes";
             return;
         }
         if (!create_pipelines_and_persistent_resources())
@@ -617,6 +629,17 @@ struct RtgiSystem::Impl
         }
         std::memset(hash_zero, 0, size_t(hash_bytes));
         hash_clear_upload->Unmap(0, nullptr);
+
+        slot_markers = create_buffer(device5.Get(), kFrameRing * sizeof(uint32_t), D3D12_HEAP_TYPE_READBACK,
+                                     D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        void* markers = nullptr;
+        if (!slot_markers || FAILED(slot_markers->Map(0, nullptr, &markers)) || !markers)
+        {
+            status = "Aether GI unavailable: failed to allocate frame slot markers";
+            return false;
+        }
+        std::memset(markers, 0, kFrameRing * sizeof(uint32_t));
+        slot_finished = static_cast<const volatile uint32_t*>(markers);
 
         // Pre-allocate TLAS size for 2 instances (instance 0 = static track, instance 1 = dynamic cars/showroom).
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS tlas_in{};
@@ -975,6 +998,22 @@ struct RtgiSystem::Impl
         cmd->SetComputeRootDescriptorTable(2, gpu_at(base));
     }
 
+    // Presentation alone does not bound how many slots the GPU still reads.
+    // SDL skips it while the window is hidden, for example.
+    bool next_slot_busy() const
+    {
+        const uint32_t slot = frame_ring_cursor % kFrameRing;
+        return is_supported && slot_finished[slot] != slot_pending[slot];
+    }
+
+    void mark_slot(ID3D12GraphicsCommandList4* cmd, uint32_t slot)
+    {
+        const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER marker{slot_markers->GetGPUVirtualAddress() + slot * sizeof(uint32_t), ++slot_value};
+        const auto mode = D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT;
+        cmd->WriteBufferImmediate(1, &marker, &mode);
+        slot_pending[slot] = slot_value;
+    }
+
     void transform_meshes(ID3D12GraphicsCommandList4* cmd, uint32_t slot, uint32_t ranges)
     {
         ID3D12Resource* outputs[] = {world_vertices.Get(), world_indices.Get(), tri_attrs_buffer.Get()};
@@ -1232,6 +1271,7 @@ struct RtgiSystem::Impl
         dispatch(self.pso_denoise.Get(), 1, gx, gy, accumulated, raw, old);
         dispatch(self.pso_denoise.Get(), 2, gx, gy, old, accumulated, raw);
         dispatch(self.pso_denoise.Get(), 4, gx, gy, raw, accumulated, res_full_out);
+        self.mark_slot(cmd.Get(), slot);
 
         return true;
     }
@@ -1265,6 +1305,7 @@ struct RtgiSystem::Impl
         cmd->ResourceBarrier(1, &barrier);
         cmd->SetPipelineState(self.pso_reflect.Get());
         cmd->Dispatch(full_gx, full_gy, 1);
+        self.mark_slot(cmd.Get(), slot);
 
         return true;
     }
@@ -1468,6 +1509,14 @@ bool RtgiSystem::can_transform_meshes() const
 {
 #ifdef _WIN32
     return supported() && impl->pso_mesh && impl->static_blas;
+#else
+    return false;
+#endif
+}
+bool RtgiSystem::next_slot_busy() const
+{
+#ifdef _WIN32
+    return impl && impl->next_slot_busy();
 #else
     return false;
 #endif

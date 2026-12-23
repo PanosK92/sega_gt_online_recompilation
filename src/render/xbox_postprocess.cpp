@@ -1481,6 +1481,11 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             const auto* dyn_mesh = replay_mesh;
             if (!dyn_mesh && rt_dynamic_target == source && !rt_dynamic_mesh.indices.empty())
                 dyn_mesh = &rt_dynamic_mesh;
+            if (rtgi->next_slot_busy())
+            {
+                submit_draws();
+                if (!SDL_WaitForGPUIdle(device)) throw std::runtime_error(SDL_GetError());
+            }
             rtgi_output = rtgi->render(draw_commands(),
                                        input,
                                        ao_geometry.output,

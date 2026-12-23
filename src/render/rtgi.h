@@ -134,6 +134,9 @@ public:
 
     bool supported() const;
     bool can_transform_meshes() const;
+    // True while the GPU still reads the buffers the next render() overwrites.
+    // Submit pending work and wait for the GPU before rendering.
+    bool next_slot_busy() const;
     const char* status_message() const;
     unsigned width() const;
     unsigned height() const;

@@ -255,6 +255,11 @@ Temporary GPU readbacks across 35 frames with both upload heap types
 matched the CPU output for 2,101,262 vertices and 2,129,790 valid
 triangles, including their order, normals and packed material colors.
 
+The CPU-written buffers use three slots. Each command list writes a
+marker after its last use of a slot, and the renderer waits for the GPU
+before reusing an unfinished slot. The mesh shader also clamps every range
+to the buffer limits, because root descriptors have no bounds checks.
+
 ### Engine audio
 
 The 12 kHz mono engine streams keep playing when their gain reaches

@@ -10,6 +10,10 @@ struct MeshRange
     uint albedo, packedMaterial;
 };
 
+// Match RtDynamicMesh in rtgi.h.
+static const uint max_vertices = 131072;
+static const uint max_triangles = 98304;
+
 StructuredBuffer<float3> vertices : register(t10);
 StructuredBuffer<uint3> triangles : register(t11);
 StructuredBuffer<MeshRange> ranges : register(t12);
@@ -20,7 +24,13 @@ RWStructuredBuffer<RtTriangleAttr> attributes : register(u7);
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const MeshRange mesh = ranges[group.x];
+    MeshRange mesh = ranges[group.x];
+    // Root descriptors have no bounds checks. A corrupt range must not write
+    // outside the buffers or loop long enough to hang the GPU.
+    mesh.first_vertex = min(mesh.first_vertex, max_vertices - 1);
+    mesh.vertex_count = min(mesh.vertex_count, max_vertices - mesh.first_vertex);
+    mesh.first_triangle = min(mesh.first_triangle, max_triangles - 1);
+    mesh.triangle_count = min(mesh.triangle_count, max_triangles - mesh.first_triangle);
     for (uint v = lane; v < mesh.vertex_count; v += 64)
     {
         const uint index = mesh.first_vertex + v;
