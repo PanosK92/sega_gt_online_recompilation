@@ -425,6 +425,13 @@ in shadow. Check the brighter brake texture into the next turn.
 Opaque textured car glass uses the reflector colour for sky fill.
 Translucent windows keep their separate reflection response.
 
+In the garage, watch the side windows of the for-sale car on the lawn while
+the camera pans. They should not alternate between bright and dark. The
+game's normal matrix there is 1/1000 of the true inverse, and the shaders
+test the normal's length before using it. A replayed pose must keep that
+recorded scale. At full scale, only intermediate frames passed the test,
+which changed the glass normal and darkened it through ambient occlusion.
+
 The Xbox reads RGB independently of alpha on the runoff. When resizing
 PBR albedo, filter the channels separately. Check both `cs19_h_enseki2_m`
 variants and `cs19_tiremark1_m` in the packed DDS. Use

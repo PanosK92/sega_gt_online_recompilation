@@ -162,6 +162,28 @@ std::array<float, 16> inverse_transpose_3x3_nv2a(const std::array<float, 16>& mv
     return out;
 }
 
+// The game's normal matrix keeps its own scale (1/1000 of the true inverse in
+// the garage). Shaders test the normal's length, so a replayed pose may only
+// rotate the recorded matrix, never resize it.
+std::array<float, 16> match_normal_scale(std::array<float, 16> inverse, const std::array<float, 16>& recorded)
+{
+    double recorded_sq = 0.0, inverse_sq = 0.0;
+    for (size_t row = 0; row < 3; ++row)
+    {
+        for (size_t col = 0; col < 3; ++col)
+        {
+            const size_t i = row * 4 + col;
+            recorded_sq += double(recorded[i]) * recorded[i];
+            inverse_sq += double(inverse[i]) * inverse[i];
+        }
+    }
+    const float scale = inverse_sq > 0.0 ? float(std::sqrt(recorded_sq / inverse_sq)) : 0.0f;
+    for (size_t row = 0; row < 3; ++row)
+        for (size_t col = 0; col < 3; ++col)
+            inverse[row * 4 + col] *= scale;
+    return inverse;
+}
+
 void uv_rows_from_comp(const std::array<float, 16>& comp_t,
                        const std::array<float, 4>& vp_off,
                        const std::array<float, 2>& sz,
@@ -3393,7 +3415,7 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
                             cached_has_inv_mv = true;
                             have_cached_inv_mv = true;
                         }
-                        entry.inverse_model = cached_inv_mv;
+                        entry.inverse_model = match_normal_scale(cached_inv_mv, entry.inverse_model);
                     }
                     if (op.has_unlit_pbr)
                     {
@@ -3484,7 +3506,9 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
                         if (op.has_mv_lighting && vc_scratch.size() >= 192 + 64)
                         {
                             std::memcpy(vc_scratch.data() + 128, interp_mv.data(), 64);
-                            const auto inv_mv = inverse_transpose_3x3_nv2a(interp_mv);
+                            std::array<float, 16> recorded_inverse{};
+                            std::memcpy(recorded_inverse.data(), vc_scratch.data() + 192, 64);
+                            const auto inv_mv = match_normal_scale(inverse_transpose_3x3_nv2a(interp_mv), recorded_inverse);
                             std::memcpy(vc_scratch.data() + 192, inv_mv.data(), 64);
                         }
                     }
