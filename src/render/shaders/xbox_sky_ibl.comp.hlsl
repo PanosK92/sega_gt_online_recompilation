@@ -30,7 +30,7 @@ cbuffer IblParams : register(b0, space2)
     float4 mirrorRect;         // xy = min UV, zw = max UV of rear-view mirror to exclude
     float4 focalAndFlags;      // xy = focalScale, z = hasSceneSky (0=off, 1=fwdZ, 2=revZ), w = isNight (0/1)
     float4 clipZW;             // scene depth linearization clip_z_w
-    float4 viewUpPosZ;         // xyz = world-up in positive-Z view space, w = unused
+    float4 viewUpPosZ;         // xyz = world-up in positive-Z view space, w = isCourse (0/1)
 };
 
 groupshared float4 gZenith[64];
@@ -412,7 +412,9 @@ void main(uint3 tid : SV_GroupThreadID)
         gZenith[0] = float4(zenRgb, effAlpha);
         gHorizon[0] = float4(horRgb, alpha);
         gSunSky[0] = float4(sunRgb, fallbackSky.a);
-        gGround[0] = float4(gndRgb, cubeUsable ? 1.0 : 0.0);
+        // On track the Xbox cube follows each car's texture matrix, so its directions are not world space.
+        // Light the course from the same dome as its specular IBL.
+        gGround[0] = float4(gndRgb, cubeUsable && viewUpPosZ.w < 0.5 ? 1.0 : 0.0);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -421,6 +423,16 @@ void main(uint3 tid : SV_GroupThreadID)
     float3 rHor = gHorizon[0].rgb;
     float3 rSun = gSunSky[0].rgb;
     float3 rGnd = gGround[0].rgb;
+    if (viewUpPosZ.w > 0.5 && !isNight)
+    {
+        // The car cube holds a dim sky over black ground. Keep its hue, but never light
+        // the course with less than its authored fog and ambient colours.
+        float authoredLuma = iblLuma(fallbackSky.rgb);
+        rZen *= max(authoredLuma / max(iblLuma(rZen), 1e-3), 1.0);
+        rHor *= max(authoredLuma / max(iblLuma(rHor), 1e-3), 1.0);
+        rSun *= max(authoredLuma / max(iblLuma(rSun), 1e-3), 1.0);
+        rGnd = max(rGnd, fallbackGround.rgb);
+    }
     float shEffAlpha = gZenith[0].w;
     float shRawAlpha = gHorizon[0].w;
     float sunStr = gSunSky[0].w;

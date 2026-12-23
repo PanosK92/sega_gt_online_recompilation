@@ -384,6 +384,8 @@ void XboxGraphics::begin_interp_recording()
     interp.guest_frame_start_ns = SDL_GetTicksNS();
     interp.guest_frame_replay_ns = 0;
     interp.guest_frame_waiting = false;
+    // Direct frames leave their last test here, so a flare survives the switch to recording.
+    interp.draw_guest_depth = interp.need_guest_depth || interp.seen_visibility_this_frame;
 }
 
 void XboxGraphics::populate_interp_frame_metadata(XboxFrameRecording& rec, SDL_GPUTexture* present_surface)
@@ -568,7 +570,7 @@ void XboxGraphics::finish_interp_recording(SDL_GPUTexture* present_surface, std:
         // GetVisibilityTestResult. Hold guest depth across a multi-frame window so query frames
         // never lock out of phase against an empty depth buffer.
         if (interp.seen_visibility_this_frame)
-            interp.visibility_depth_frames = 8;
+            interp.visibility_depth_frames = 60;
         else if (interp.visibility_depth_frames > 0)
             --interp.visibility_depth_frames;
         interp.need_guest_depth = interp.visibility_depth_frames > 0;
@@ -2175,10 +2177,17 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
     // moving chunk actually needs a different pose, leaving the live frame alone.
     const auto* replay_mesh = &rec.rt_dynamic_mesh;
     auto& posed = interp.replay_rt_mesh;
-    if (have_cam && can_interp_cam && t < 0.9999f && !photo_cam && !rec.rt_dynamic_chunks.empty())
+    // The GPU transforms whole ranges, so a new pose only replaces matrices.
+    auto& ranges = rec.rt_dynamic_mesh.ranges;
+    const bool pose_ranges = !ranges.empty() && ranges.size() == rec.rt_dynamic_chunks.size();
+    if (pose_ranges)
+        for (size_t i = 0; i < ranges.size(); ++i) ranges[i].world = rec.rt_dynamic_chunks[i].world;
+    if (have_cam && can_interp_cam && t < 0.9999f && !photo_cam && !rec.rt_dynamic_chunks.empty() &&
+        (pose_ranges || ranges.empty()))
     {
-        for (const auto& ch : rec.rt_dynamic_chunks)
+        for (size_t chunk_index = 0; chunk_index < rec.rt_dynamic_chunks.size(); ++chunk_index)
         {
+            const auto& ch = rec.rt_dynamic_chunks[chunk_index];
             if (ch.is_static_world) continue;
             XMMATRIX delta_w = XMMatrixIdentity();
             bool has_delta = false;
@@ -2207,6 +2216,13 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
                 has_delta = matrix_finite(delta_w);
             }
             if (!has_delta) continue;
+            if (pose_ranges)
+            {
+                XMFLOAT4X4 world(ch.world.data());
+                XMStoreFloat4x4(&world, XMLoadFloat4x4(&world) * delta_w);
+                std::memcpy(ranges[chunk_index].world.data(), &world, sizeof(world));
+                continue;
+            }
             if (replay_mesh != &posed)
             {
                 posed = rec.rt_dynamic_mesh;
@@ -3818,4 +3834,3 @@ void XboxGraphics::poll_interpolation(std::ostream& log, bool idle_wait)
         interp.next_present_ns = 0;
     }
 }
-

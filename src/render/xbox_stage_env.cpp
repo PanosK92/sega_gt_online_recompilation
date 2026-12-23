@@ -523,7 +523,7 @@ void XboxGraphics::update_stage_sky_ibl(SDL_GPUTexture* scene_color, SDL_GPUText
         mirror_rect,
         {std::abs(m[0] / m[11]), std::abs(m[5] / m[11]), (scene_color && depth_tex && race_depth) ? (display_reversed_depth() ? 2.0f : 1.0f) : 0.0f, stage_lighting.is_night ? 1.0f : 0.0f},
         clip_zw,
-        {stage_lighting.view_up_eye[0] * sx, stage_lighting.view_up_eye[1] * sy, stage_lighting.view_up_eye[2] * sz, 0.0f}};
+        {stage_lighting.view_up_eye[0] * sx, stage_lighting.view_up_eye[1] * sy, stage_lighting.view_up_eye[2] * sz, stage_lighting.from_course_table ? 1.0f : 0.0f}};
 
     auto* cmd = draw_commands();
     {

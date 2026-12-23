@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "xbox/native_services_internal.h"
+#include "xbox/fixed_transforms.h"
 #include "x86_ops.h"
 #include "render/xbox_graphics.h"
 #include "input/xbox_input.h"
@@ -907,23 +908,16 @@ static void transpose4x4_sse(const float* src, float* dst)
     _mm_storeu_ps(dst + 12, r3);
 }
 
-static bool flush_fixed_transforms_fast(Cpu& cpu, XboxGraphics* graphics, std::ostream& log,
-                                        uint32_t dev, uint32_t dirty_mask)
+bool compute_fixed_transforms(Cpu& cpu, uint32_t dev, bool need_inv, float* mv_t, float* inv12, float* comp_t)
 {
-    if (!graphics || graphics->is_checking_geometry() || graphics->is_fragmented_strip()) return false;
-    if (int32_t(dirty_mask) < 0) return true;
-    if (cpu.rd8(cpu.rd32(dev + 0x794) + 4) & 0x12) return true;
-    if ((cpu.rd32(dev + 0x1928) & 0xffffffefu) == 1) return true;
     if (cpu.rd32(0x214f14) != 0) return false; // Vertex blending uses multiple world matrices.
-
-    alignas(16) float mv[16], mv_t[16], comp[16], comp_t[16], inv12[12];
+    alignas(16) float mv[16], comp[16];
     const auto* world = reinterpret_cast<const float*>(cpu.host(dev + 0xde0));
     const auto* view = reinterpret_cast<const float*>(cpu.host(dev + 0xc60));
     const auto* proj = reinterpret_cast<const float*>(cpu.host(dev + 0x980));
     mul4x4_sse(world, view, mv);
     mul4x4_sse(mv, proj, comp);
 
-    const bool need_inv = (cpu.rd32(dev + 0x950) != 0 || cpu.rd32(0x214e88) != 0);
     if (need_inv)
     {
         const double lo01 = float(double(mv[5]) * mv[0] - double(mv[4]) * mv[1]);
@@ -968,6 +962,19 @@ static bool flush_fixed_transforms_fast(Cpu& cpu, XboxGraphics* graphics, std::o
     }
     transpose4x4_sse(mv, mv_t);
     transpose4x4_sse(comp, comp_t);
+    return true;
+}
+
+static bool flush_fixed_transforms_fast(Cpu& cpu, XboxGraphics* graphics, std::ostream& log,
+                                        uint32_t dev, uint32_t dirty_mask)
+{
+    if (!graphics || graphics->is_checking_geometry() || graphics->is_fragmented_strip()) return false;
+    if (int32_t(dirty_mask) < 0) return true;
+    if (cpu.rd8(cpu.rd32(dev + 0x794) + 4) & 0x12) return true;
+    if ((cpu.rd32(dev + 0x1928) & 0xffffffefu) == 1) return true;
+    alignas(16) float mv_t[16], comp_t[16], inv12[12];
+    const bool need_inv = (cpu.rd32(dev + 0x950) != 0 || cpu.rd32(0x214e88) != 0);
+    if (!compute_fixed_transforms(cpu, dev, need_inv, mv_t, inv12, comp_t)) return false;
     graphics->consume_commands_inline(cpu, log);
     graphics->set_fixed_transforms_direct(mv_t, need_inv ? inv12 : nullptr, comp_t);
     return true;
@@ -996,6 +1003,80 @@ inline void eval_specular_pair(Cpu& cpu, float power, float& out_a, float& out_b
         out_a = float(w * double(cpu.rdf32(0x2132c8 + offset)) + frac * double(cpu.rdf32(0x2132cc + offset)));
         out_b = float(w * double(cpu.rdf32(0x213248 + offset)) + frac * double(cpu.rdf32(0x21324c + offset)));
     }
+}
+
+// Light colours in bank order: ambient, diffuse, specular.
+void light_bank_colors(const float* light, const float* material, uint32_t sources, float* fields)
+{
+    static constexpr unsigned light_index[3] = {9, 1, 5};
+    static constexpr unsigned material_index[3] = {4, 0, 8};
+    for (unsigned g = 0; g < 3; ++g)
+    {
+        const bool copy = (sources & (0xcu << (2 * g))) != 0;
+        for (unsigned c = 0; c < 3; ++c)
+            fields[g * 3 + c] = copy ? light[light_index[g] + c] : light[light_index[g] + c] * material[material_index[g] + c];
+    }
+}
+
+// Writes the eye-space fields its light type uses and returns that type.
+uint32_t light_bank_geometry(const float* light, const float* view, float* fields)
+{
+    uint32_t type;
+    std::memcpy(&type, light, sizeof(type));
+    const float* lp = light;
+    if (type == 3)
+    {
+        const float lx = lp[0x1b], ly = lp[0x1c], lz = lp[0x1d];
+        float dx = lx * view[0] + ly * view[4] + lz * view[8];
+        float dy = lx * view[1] + ly * view[5] + lz * view[9];
+        float dz = lx * view[2] + ly * view[6] + lz * view[10];
+        const float len2 = dx * dx + dy * dy + dz * dz;
+        if (len2 > 0.0f)
+        {
+            const float inv = 1.0f / std::sqrt(len2);
+            dx *= inv; dy *= inv; dz *= inv;
+        }
+        float hx = dx, hy = dy, hz = dz - 1.0f;
+        const float hlen2 = hx * hx + hy * hy + hz * hz;
+        if (hlen2 > 0.0f)
+        {
+            const float hinv = 1.0f / std::sqrt(hlen2);
+            hx *= hinv; hy *= hinv; hz *= hinv;
+        }
+        float range_f;
+        const uint32_t range_bits = 0x7149f2cau;
+        std::memcpy(&range_f, &range_bits, 4);
+        const float dir_block[7] = {range_f, hx, hy, hz, dx, dy, dz};
+        std::memcpy(fields + 9, dir_block, sizeof(dir_block));
+    }
+    else
+    {
+        const float range_f = lp[0x13];
+        fields[9] = range_f;
+        const float px = lp[0x0d], py = lp[0x0e], pz = lp[0x0f];
+        const float pos_att[6] = {
+            px * view[0] + py * view[4] + pz * view[8] + view[12],
+            px * view[1] + py * view[5] + pz * view[9] + view[13],
+            px * view[2] + py * view[6] + pz * view[10] + view[14],
+            lp[0x15], lp[0x16], lp[0x17]
+        };
+        std::memcpy(fields + 23, pos_att, sizeof(pos_att));
+        if (type == 2)
+        {
+            const float lx = lp[0x1b], ly = lp[0x1c], lz = lp[0x1d];
+            const float dx = lx * view[0] + ly * view[4] + lz * view[8];
+            const float dy = lx * view[1] + ly * view[5] + lz * view[9];
+            const float dz = lx * view[2] + ly * view[6] + lz * view[10];
+            const float scale = (1.0f / std::sqrt(dx * dx + dy * dy + dz * dz)) * lp[0x21];
+            const float spot_block[7] = {
+                lp[0x1e], lp[0x1f], lp[0x20],
+                dx * scale, dy * scale, dz * scale,
+                lp[0x22]
+            };
+            std::memcpy(fields + 16, spot_block, sizeof(spot_block));
+        }
+    }
+    return type;
 }
 
 bool flush_lighting_fast(Cpu& cpu, XboxGraphics* graphics, std::ostream& log, uint32_t device, uint32_t dirty)
@@ -1091,72 +1172,18 @@ bool flush_lighting_fast(Cpu& cpu, XboxGraphics* graphics, std::ostream& log, ui
             const bool bank_dirty = (dirty & (0x10000u << bank)) != 0;
             if (!bank_dirty && !color_dirty) continue;
             const auto* lp = reinterpret_cast<const float*>(cpu.host(light_addr));
-            const auto* li = reinterpret_cast<const uint32_t*>(cpu.host(light_addr));
-            float colors[9];
-            // Ambient (light+0x24, mat+0x10), Diffuse (light+0x04, mat+0x00), Specular (light+0x14, mat+0x20)
-            static constexpr unsigned src_idx[3] = {9, 1, 5};
-            static constexpr unsigned mat_idx[3] = {4, 0, 8};
-            for (unsigned g = 0; g < 3; ++g)
-            {
-                const bool copy = (cm_sources & (0xcu << (2 * g))) != 0;
-                for (unsigned c = 0; c < 3; ++c)
-                    colors[g * 3 + c] = copy ? lp[src_idx[g] + c] : (lp[src_idx[g] + c] * mat[mat_idx[g] + c]);
-            }
-            graphics->set_light_bank_fields_direct(bank, 0, colors, 9);
+            std::array<float, 29> fields;
+            light_bank_colors(lp, mat, cm_sources, fields.data());
+            graphics->set_light_bank_fields_direct(bank, 0, fields.data(), 9);
             graphics->record_light_color_call();
             if (!bank_dirty) continue;
-            const uint32_t type = li[0];
-            if (type == 3)
-            {
-                const float lx = lp[0x1b], ly = lp[0x1c], lz = lp[0x1d];
-                float dx = lx * view[0] + ly * view[4] + lz * view[8];
-                float dy = lx * view[1] + ly * view[5] + lz * view[9];
-                float dz = lx * view[2] + ly * view[6] + lz * view[10];
-                const float len2 = dx * dx + dy * dy + dz * dz;
-                if (len2 > 0.0f)
-                {
-                    const float inv = 1.0f / std::sqrt(len2);
-                    dx *= inv; dy *= inv; dz *= inv;
-                }
-                float hx = dx, hy = dy, hz = dz - 1.0f;
-                const float hlen2 = hx * hx + hy * hy + hz * hz;
-                if (hlen2 > 0.0f)
-                {
-                    const float hinv = 1.0f / std::sqrt(hlen2);
-                    hx *= hinv; hy *= hinv; hz *= hinv;
-                }
-                float range_f;
-                const uint32_t range_bits = 0x7149f2cau;
-                std::memcpy(&range_f, &range_bits, 4);
-                const float dir_block[7] = {range_f, hx, hy, hz, dx, dy, dz};
-                graphics->set_light_bank_fields_direct(bank, 9, dir_block, 7);
-            }
+            const uint32_t type = light_bank_geometry(lp, view, fields.data());
+            if (type == 3) graphics->set_light_bank_fields_direct(bank, 9, fields.data() + 9, 7);
             else
             {
-                const float range_f = lp[0x13];
-                graphics->set_light_bank_fields_direct(bank, 9, &range_f, 1);
-                const float px = lp[0x0d], py = lp[0x0e], pz = lp[0x0f];
-                const float pos_att[6] = {
-                    px * view[0] + py * view[4] + pz * view[8] + view[12],
-                    px * view[1] + py * view[5] + pz * view[9] + view[13],
-                    px * view[2] + py * view[6] + pz * view[10] + view[14],
-                    lp[0x15], lp[0x16], lp[0x17]
-                };
-                graphics->set_light_bank_fields_direct(bank, 23, pos_att, 6);
-                if (type == 2)
-                {
-                    const float lx = lp[0x1b], ly = lp[0x1c], lz = lp[0x1d];
-                    const float dx = lx * view[0] + ly * view[4] + lz * view[8];
-                    const float dy = lx * view[1] + ly * view[5] + lz * view[9];
-                    const float dz = lx * view[2] + ly * view[6] + lz * view[10];
-                    const float scale = (1.0f / std::sqrt(dx * dx + dy * dy + dz * dz)) * lp[0x21];
-                    const float spot_block[7] = {
-                        lp[0x1e], lp[0x1f], lp[0x20],
-                        dx * scale, dy * scale, dz * scale,
-                        lp[0x22]
-                    };
-                    graphics->set_light_bank_fields_direct(bank, 16, spot_block, 7);
-                }
+                graphics->set_light_bank_fields_direct(bank, 9, fields.data() + 9, 1);
+                graphics->set_light_bank_fields_direct(bank, 23, fields.data() + 23, 6);
+                if (type == 2) graphics->set_light_bank_fields_direct(bank, 16, fields.data() + 16, 7);
             }
         }
     }

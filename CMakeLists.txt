@@ -91,6 +91,8 @@ add_executable(sega_gt_online
     src/render/xbox_textures.cpp
     src/render/hd_textures.cpp
     src/render/xbox_draw.cpp
+    src/render/xbox_draw_motion.cpp
+    src/render/xbox_car_cache.cpp
     src/render/inferred_materials.cpp
     src/render/xbox_interpolation.cpp
     src/render/xbox_photo_session.cpp
@@ -142,6 +144,7 @@ set_source_files_properties(
     src/xbox/career_backups.cpp
     src/xbox/threads.cpp
     src/xbox/ethernet.cpp
+    src/audio/xbox_audio.cpp
     PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/std:c++20>$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-std=c++20>"
 )
 

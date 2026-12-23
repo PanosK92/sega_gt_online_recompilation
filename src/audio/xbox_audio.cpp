@@ -8,12 +8,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace
 {
 // The Xbox pitch register covers 48 kHz * 2^(-32767/4096) through nearly
 // 192 kHz. A 12 kHz SDL reference keeps the entire range inside its 0.01..100 ratio.
 constexpr int mix_reference_hz = 12000;
+// Two PAL vblanks of queued audio.
+constexpr int max_queued_frames = 1920;
+constexpr int64_t mix_delay_100ns = 60000;
 
 // GetVoiceData passes four separate stack locals to the I3DL2 calculator.
 std::array<uint32_t, 4> environmental_voice_words(Cpu& cpu, float distance, float rolloff, float reference, uint32_t source)
@@ -225,6 +229,13 @@ std::vector<uint8_t> decode_xbox_adpcm(Cpu& cpu, uint32_t source, uint32_t size,
 
 XboxAudio::~XboxAudio()
 {
+    if (mix_thread.joinable())
+    {
+        mix_state.wait(mix_pending, std::memory_order_acquire);
+        mix_state.store(mix_exit, std::memory_order_release);
+        mix_state.notify_all();
+        mix_thread.join();
+    }
     if (mix_output) SDL_DestroyAudioStream(mix_output);
     packet_streams.clear();
     voices.clear();
@@ -816,7 +827,8 @@ void XboxAudio::update_submix(Cpu& cpu, uint32_t client, Submix& mix, std::ostre
         mix.gain[i] = bin_gain(q[i], mixbin_headroom[mix.bins[i]]);
 }
 
-void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
+// Read every guest value the mixer needs. Returns true when DSP blocks are due.
+bool XboxAudio::prepare_submixes(Cpu& cpu, std::ostream& log)
 {
     // Effect 10 runs from the installed parameter words produced by the SDK.
     const auto state = [&](unsigned effect) { return cpu.rd32(effect_table + 16 + effect * 32); };
@@ -844,16 +856,17 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
         if (reverb) reverb->parameters(params);
         else reverb = std::make_unique<sgt::host::WetProcessor>(params);
     }
-    for (auto& [client, mix] : submixes)
+    for (auto& entry : submixes) entry.second.fed = false;
+    for (const auto& entry : voices)
     {
-        // Once the last source stops, drain the filter with its latched
-        // coefficients. The SDK can already be dismantling the parent.
-        const auto feeding = [client](const auto& entry)
-        {
-            return entry.second->parent == client && entry.second->playing && !entry.second->paused;
-        };
-        if (std::any_of(voices.begin(), voices.end(), feeding)) update_submix(cpu, client, mix, log);
+        const auto& voice = *entry.second;
+        if (!voice.parent || !voice.playing || voice.paused) continue;
+        if (const auto mix = submixes.find(voice.parent); mix != submixes.end()) mix->second.fed = true;
     }
+    // Once the last source stops, drain the filter with its latched
+    // coefficients. The SDK can already be dismantling the parent.
+    for (auto& [client, mix] : submixes)
+        if (mix.fed) update_submix(cpu, client, mix, log);
     for (auto& [client, voice] : voices)
     {
         if (!voice->parent || !voice->playing || voice->paused) continue;
@@ -875,22 +888,37 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
     }
     const int queued = SDL_GetAudioStreamQueued(mix_output);
     if (queued < 0) throw std::runtime_error(SDL_GetError());
-    // Two PAL vblanks of queued audio. The device drain determines how many
-    // new 32-frame DSP blocks are due, including tails after a voice stops.
+    mix_job.queued_frames = queued / int(2 * sizeof(float));
+    if (mix_job.queued_frames >= max_queued_frames) return false;
+    for (unsigned side = 0; side < 2; ++side)
+    {
+        mix_job.front_gains[side] = {int32_t(cpu.rd32(state(1 + side) + 32)), int32_t(cpu.rd32(state(1 + side) + 36))};
+        mix_job.delay_gains[side] = int32_t(cpu.rd32(state(4 + side) + 36));
+    }
+    mix_job.echo_gain = int32_t(cpu.rd32(state(3) + 28));
+    mix_job.center_gain = int32_t(cpu.rd32(state(9) + 32));
+    mix_job.private572_gain = int32_t(cpu.rd32(state(9) + 36));
+    return true;
+}
+
+// Runs on the mixing thread. checks and log are only supplied when the caller
+// runs it inline, because neither may be touched beside the game thread.
+void XboxAudio::mix_blocks(Cpu* checks, std::ostream* log)
+{
+    // The device drain determines how many new 32-frame DSP blocks are due,
+    // including tails after a voice stops.
     constexpr int block_frames = 32, block_samples = 2 * block_frames;
     std::array<std::array<float, block_samples>, 8> output;
     unsigned output_blocks = 0;
-    const int queued_frames = queued / int(2 * sizeof(float));
-    if (queued_frames >= 1920) return;
     // These private SDL streams are pulled only here. Once a stopped stream
-    // drains, no guest command can restart it until this refresh returns.
+    // drains, no guest command can restart it until this mix finishes.
     mix_sources.clear();
     for (const auto& entry : voices)
     {
         auto& voice = *entry.second;
         if (voice.parent && !voice.paused) mix_sources.push_back({&voice, nullptr});
     }
-    for (int buffered = queued_frames; buffered < 1920; buffered += block_frames)
+    for (int buffered = mix_job.queued_frames; buffered < max_queued_frames; buffered += block_frames)
     {
         for (auto& entry : submixes) entry.second.mono.fill(0);
         size_t active = 0;
@@ -913,15 +941,15 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
                                          input_hz >= 48000.f + 48000.f / block_frames + 1.f;
                 const bool batch = !single_block_audio && source.primed && v.playing && v.loop &&
                                    !v.release_frames && !v.speaker_output && stable_gain && buffered >= 8 * block_frames;
-                const int remaining = (1920 - buffered + block_frames - 1) / block_frames;
+                const int remaining = (max_queued_frames - buffered + block_frames - 1) / block_frames;
                 const int blocks = batch ? (std::min)(8, remaining) : 1;
                 constexpr int block_bytes = block_frames * sizeof(float);
                 const int bytes = SDL_GetAudioStreamData(v.mix_stream, v.mix_samples.data(), blocks * block_bytes);
                 if (bytes < 0) throw std::runtime_error(SDL_GetError());
                 source.primed = bytes == blocks * block_bytes;
-                if (verify_loop_pull && blocks > 1 && source.primed)
+                if (log && verify_loop_pull && blocks > 1 && source.primed)
                 {
-                    log << "SDL supplied " << blocks << " DSP blocks in one looping voice pull.\n" << std::flush;
+                    *log << "SDL supplied " << blocks << " DSP blocks in one looping voice pull.\n" << std::flush;
                     verify_loop_pull = false;
                 }
                 source.block = 0;
@@ -950,7 +978,7 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
             if (mix.spatial)
             {
                 std::array<std::array<float, 32>, 2> reference;
-                const bool compare = check_spatial_block &&
+                const bool compare = checks && check_spatial_block &&
                     std::any_of(mix.mono.begin(), mix.mono.end(), [](float x) { return x != 0; });
                 if (compare)
                 {
@@ -966,13 +994,13 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
                 if (compare)
                 {
                     if (std::memcmp(ears.data(), reference.data(), sizeof(ears)))
-                        cpu.stop(cpu.eip, "Xbox spatial audio block differs from scalar FIR");
+                        checks->stop(checks->eip, "Xbox spatial audio block differs from scalar FIR");
                     if (std::any_of(ears.begin(), ears.end(), [](const auto& ear) {
                             return std::any_of(ear.begin(), ear.end(), [](float x) { return x != 0; });
                         }))
                     {
                         check_spatial_block = false;
-                        log << "Native spatial audio matched 64 scalar ear samples on an audible submix block.\n" << std::flush;
+                        *log << "Native spatial audio matched 64 scalar ear samples on an audible submix block.\n" << std::flush;
                     }
                 }
                 for (unsigned i = 0; i < 32; ++i)
@@ -1011,8 +1039,7 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
         // Effects 1 and 2 mix bins 12/14 and 13/15 into private 572 and 592.
         for (unsigned side = 0; side < 2; ++side)
         {
-            const auto effect = state(1 + side);
-            const auto first = int32_t(cpu.rd32(effect + 32)), second = int32_t(cpu.rd32(effect + 36));
+            const auto [first, second] = mix_job.front_gains[side];
             for (unsigned i = 0; i < 32; ++i)
             {
                 const auto sum = int64_t(q23(front_bins[side][i])) * first +
@@ -1027,19 +1054,17 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
             echo_input[i] = q23(delayed[i]);
         }
         sgt::host::WetHrtf::SpeakerBlock speakers{};
-        echo.accumulate(echo_input, private552, int32_t(cpu.rd32(state(3) + 28)));
+        echo.accumulate(echo_input, private552, mix_job.echo_gain);
         // Each stereo delay feeds identical left and right inputs and feedback
         // to two 4096-frame rings, yielding the same output on both channels.
         for (unsigned side = 0; side < 2; ++side)
-            front_delay[side].accumulate(private_front[side], front, int32_t(cpu.rd32(state(4 + side) + 36)));
+            front_delay[side].accumulate(private_front[side], front, mix_job.delay_gains[side]);
         speakers[0] = speakers[1] = front;
         wet_hrtf.accumulate(reverb->process(send, direct), speakers);
         auto& pcm = output[output_blocks++];
-        const auto center_gain = int32_t(cpu.rd32(state(9) + 32));
-        const auto private572_gain = int32_t(cpu.rd32(state(9) + 36));
         for (unsigned i = 0; i < 32; ++i)
         {
-            const auto center = int64_t(private552[i]) * center_gain + int64_t(private_front[0][i]) * private572_gain;
+            const auto center = int64_t(private552[i]) * mix_job.center_gain + int64_t(private_front[0][i]) * mix_job.private572_gain;
             speakers[2][i] = std::clamp(speakers[2][i] + int(center >> 23), -8388608, 8388607);
             float left = 0.f, right = 0.f;
             for (unsigned ch = 0; ch < 6; ++ch)
@@ -1055,24 +1080,75 @@ void XboxAudio::render_submixes(Cpu& cpu, std::ostream& log)
         // Feed a nearly empty device immediately. Once it has headroom, submit
         // consecutive DSP blocks together without changing the 32-frame mix.
         if (buffered < int(output.size()) * block_frames || output_blocks == output.size() ||
-            buffered + block_frames >= 1920)
+            buffered + block_frames >= max_queued_frames)
         {
             if (!SDL_PutAudioStreamData(mix_output, output.data(), int(output_blocks * sizeof(pcm))))
                 throw std::runtime_error(SDL_GetError());
             output_blocks = 0;
         }
-        if (!reported_submix && std::any_of(pcm.begin(), pcm.end(), [](float x) { return x != 0; }))
-        {
-            log << "DirectSound engine mix-in submitted nonzero six-channel PCM to SDL.\n" << std::flush;
-            reported_submix = true;
-        }
+        if (!mix_audible) mix_audible = std::any_of(pcm.begin(), pcm.end(), [](float x) { return x != 0; });
     }
 }
 
-void XboxAudio::refresh_pcm(Cpu& cpu, std::ostream& log)
+void XboxAudio::start_mix()
 {
+    if (!mix_thread.joinable())
+    {
+        mix_thread = std::thread([this]
+        {
+            SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+            for (;;)
+            {
+                mix_state.wait(mix_idle, std::memory_order_acquire);
+                if (mix_state.load(std::memory_order_acquire) == mix_exit) return;
+                try
+                {
+                    mix_blocks(nullptr, nullptr);
+                }
+                catch (...)
+                {
+                    mix_error = std::current_exception();
+                }
+                mix_state.store(mix_idle, std::memory_order_release);
+                mix_state.notify_all();
+            }
+        });
+    }
+    mix_state.store(mix_pending, std::memory_order_release);
+    mix_state.notify_all();
+}
+
+// Voices, submixes and the effect chain belong to the mixing thread until
+// this returns. Every guest audio call goes through it first.
+void XboxAudio::finish_mix()
+{
+    mix_state.wait(mix_pending, std::memory_order_acquire);
+    if (mix_error) std::rethrow_exception(std::exchange(mix_error, nullptr));
+}
+
+// The game makes its sound calls in the first few milliseconds after a
+// retrace. Mixing after them keeps the game thread from waiting on the mixer.
+void XboxAudio::mix_pending_blocks(Cpu& cpu, std::ostream& log)
+{
+    mix_deadline = 0;
+    finish_mix();
+    if (!prepare_submixes(cpu, log)) return;
+    if (!threaded_mix || check_spatial_block || verify_loop_pull) mix_blocks(&cpu, &log);
+    else start_mix();
+}
+
+void XboxAudio::refresh_pcm(Cpu& cpu, std::ostream& log, int64_t now)
+{
+    // An overloaded frame can reach the next retrace without mixing the last.
+    if (mix_deadline) mix_pending_blocks(cpu, log);
+    finish_mix();
+    if (mix_audible && !reported_submix)
+    {
+        log << "DirectSound engine mix-in submitted nonzero six-channel PCM to SDL.\n" << std::flush;
+        reported_submix = true;
+    }
     if (!packet_streams.empty()) collect_stream_packets(cpu, log);
-    if (mix_output) render_submixes(cpu, log);
+    if (mix_output) mix_deadline = now + mix_delay_100ns;
     // Refresh live volume/pitch on direct speaker voices and snapshot streaming
     // PCM rings on the guest thread so SDL's callback never races guest stores.
     for (auto& [object, voice] : voices)
@@ -1160,6 +1236,7 @@ void XboxAudio::refresh_pcm(Cpu& cpu, std::ostream& log)
 
 void XboxAudio::release_pool(Cpu& cpu, uint32_t base, uint32_t size, std::ostream& log)
 {
+    finish_mix();
     // SDK allocations have a prefix before the client pointer. Destroy the
     // SDL stream before a later guest allocation can reuse the client's address.
     for (auto it = packet_streams.begin(); it != packet_streams.end();)
@@ -1396,6 +1473,7 @@ void XboxAudio::enter_stream_completion(Cpu& cpu, uint32_t return_pc)
 
 uint32_t XboxAudio::buffer(Cpu& cpu, std::ostream& log)
 {
+    finish_mix();
     // The original initializer calls 0x228fc5 first. It leaves the object
     // in ESI and pops that saved register at 0x22b39b on both return paths.
     const bool initializing = cpu.eip == 0x22b383;
@@ -1761,6 +1839,7 @@ uint32_t XboxAudio::buffer(Cpu& cpu, std::ostream& log)
 
 uint32_t XboxAudio::set_headroom(Cpu& cpu)
 {
+    finish_mix();
     // 0x22745f sends the channel's attenuation shift from the SDK settings
     // to the mixer. Each unit halves the bin amplitude before accumulation.
     const auto index = cpu.rd32(cpu.r[4] + 4);

@@ -77,8 +77,10 @@ dynamic acceleration structures for each frame slot once. Reuse mesh
 capacity across draws and upload unchanged poses directly from the recording.
 The intermediate pose buffer is only needed when a chunk moves.
 
-During interpolated races the guest needs depth for flare visibility.
-Opaque draw-table passes that support early depth testing keep the original
+During interpolated races the guest needs depth for flare visibility, but
+most frames have no flare to test. Draw it only while tests are running and
+for 60 frames after the last one. The first test after a gap has no depth,
+so it reports zero samples and the flare appears two updates later. Opaque draw-table passes that support early depth testing keep the original
 transform and culling but shade pixels only on replay. Alpha-tested surfaces
 still run their material shader. Each recording reuses unchanged lights
 and writes dynamic vertices straight to its vertex buffer. Scene verification
@@ -236,15 +238,16 @@ restores transforms and lights for transparent draws. In a 16-car start,
 
 ### Aether GI mesh preparation
 
-During direct race rendering, one compute group per indexed mesh transforms
+During race rendering, one compute group per indexed mesh transforms
 the vertices, rebases the indices and calculates face normals before the
 DXR acceleration structure is built. The game uploads local geometry and
 one transform and material color per draw. Invalid and degenerate faces
 use three equal indices, preserving the mapping between DXR primitive
 indices and material data.
 
-Recorded frames, uncached geometry and unsupported devices use the CPU
-path. If a frame approaches the triangle limit, the CPU first compacts
+Recorded frames keep the local geometry and one matrix per draw. An
+intermediate pose replaces only the matrices of moving draws. Uncached
+geometry and unsupported devices use the CPU path. If a frame approaches the triangle limit, the CPU first compacts
 the queued meshes so rejected faces cannot displace later cars. With
 `SGT_VERIFY_SCENES=1` the first GPU batch logs its mesh and triangle counts.
 
@@ -259,6 +262,13 @@ zero. The SDL mixer reads the same source frames and advances the
 fractional playback position, then writes silence without filtering.
 Across 7,200 pulls with varying pitch and gain, the audio test matched
 the original samples and queue lengths through 1,749 unmute events.
+
+The mixer runs on its own thread. The game thread first copies every guest
+value the mixer needs, and each guest sound call waits for a running mix.
+The game makes most sound calls within 5 ms of a retrace, so mixing starts
+6 ms after it or as soon as the game is idle. `SGT_SINGLE_THREAD_AUDIO=1`
+mixes on the game thread. Set `SDL_AUDIO_DRIVER=disk` to record the output
+and look for gaps.
 
 ### Native code and GPU comparison
 
@@ -282,6 +292,25 @@ the updated build kept interpolating throughout the start. CPU time
 rose from 14.7 to 17.1 ms and the 95th percentile render interval rose
 from 19.3 to 27.4 ms. The table includes that pair. Both six-car
 pairs improved.
+
+### Audio thread, flare depth and recorded meshes
+
+Three alternating pairs used the settings and seed above with the player
+accelerating from GO. J is the default accelerator key. W is up on the
+direction pad and leaves the car parked.
+
+| Mean per real frame, 16 cars | Before | After |
+| --- | ---: | ---: |
+| Game thread | 13.9 ms | 10.9 ms |
+| Median render interval | 16.1 ms | 12.7 ms |
+| 95th percentile render interval | 24.8 ms | 23.8 ms |
+| Real frames in four seconds | 237 | 294 |
+
+All three pairs improved on game-thread time and median interval. The 95th
+percentile did not improve consistently. With forced interpolation, skipping
+unused flare depth gave most of the gain. The mirror costs about 0.2 ms.
+Restoring the original car detail caps left the draw count unchanged, and
+whole-program optimization gave no gain.
 
 ### Frame generation under GPU load
 
@@ -325,6 +354,17 @@ resolved finish before geometric specular antialiasing. Clear coat alone
 does not identify a showroom floor. Rooms use their fixed environment cube.
 Course specular IBL uses the world-space sky dome filtered by roughness,
 leaving per-car texture transforms local to the reflection draws.
+
+Diffuse sky light on courses uses the same dome. The cube the game binds
+during a race is dim and black below the horizon (0.10 sky and 0.002
+ground in linear light on one daylight course), so by day the
+authored fog and ambient colours set the minimum. Before that, walls facing
+away from the sun were nearly black.
+
+Baked scenery such as trackside advert strips has no vertex normal. The
+expanded geometry cache stores zero for it and the shaders derive the face
+normal. Storing the inactive slot kept the normal of the previous draw, which
+made the strips flicker whenever the cached copy was rebuilt.
 
 The Xbox combiner mixes a cubemap with body colour. On unmasked painted
 panels the finish determines clearcoat coverage independently of that blend.

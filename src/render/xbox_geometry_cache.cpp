@@ -713,6 +713,7 @@ bool XboxGraphics::try_static_packed_draw(Cpu& cpu, uint32_t source, unsigned co
                 out.pos_max = candidate.pos_max;
                 out.pos_varies = candidate.pos_varies;
                 out.has_bounds = candidate.has_bounds;
+                out.entry = &candidate;
                 out.rt_positions = &candidate.rt_positions;
                 out.rt_indices = &candidate.rt_indices;
                 return true;
@@ -866,6 +867,7 @@ bool XboxGraphics::try_static_packed_draw(Cpu& cpu, uint32_t source, unsigned co
     uint16_t last_idx = 0;
     std::memcpy(&last_idx, index_bytes + (count - 1) * 2, sizeof(last_idx));
     entry.generation = static_cache_generation;
+    entry.serial = ++static_entry_serial;
     entry.source = source;
     entry.count = count;
     entry.vb_base = base;
@@ -935,6 +937,7 @@ bool XboxGraphics::try_static_packed_draw(Cpu& cpu, uint32_t source, unsigned co
     out.pos_max = pos_max;
     out.pos_varies = pos_varies;
     out.has_bounds = count > 0;
+    out.entry = &entry;
     out.rt_positions = &entry.rt_positions;
     out.rt_indices = &entry.rt_indices;
     return true;
@@ -1013,6 +1016,7 @@ bool XboxGraphics::try_static_array_draw(Cpu& cpu, uint32_t start, unsigned coun
                 out.pos_max = candidate.pos_max;
                 out.pos_varies = candidate.pos_varies;
                 out.has_bounds = candidate.has_bounds;
+                out.entry = &candidate;
                 out.rt_positions = &candidate.rt_positions;
                 out.rt_indices = &candidate.rt_indices;
                 return true;
@@ -1093,6 +1097,7 @@ bool XboxGraphics::try_static_array_draw(Cpu& cpu, uint32_t start, unsigned coun
     }
 
     entry.generation = static_cache_generation;
+    entry.serial = ++static_entry_serial;
     entry.source = key_src;
     entry.count = count;
     entry.vb_base = base;
@@ -1155,6 +1160,7 @@ bool XboxGraphics::try_static_array_draw(Cpu& cpu, uint32_t start, unsigned coun
     out.pos_max = pos_max;
     out.pos_varies = pos_varies;
     out.has_bounds = count > 0;
+    out.entry = &entry;
     out.rt_positions = &entry.rt_positions;
     out.rt_indices = &entry.rt_indices;
     return true;

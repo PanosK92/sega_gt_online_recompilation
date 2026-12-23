@@ -56,6 +56,8 @@ struct RtDynamicMesh
     std::vector<uint32_t> indices;
     std::vector<RtTriangleAttr> tri_attrs;
     std::vector<RtMeshRange> ranges;
+    // First triangle and count of each former range after finish_on_cpu.
+    std::vector<std::array<uint32_t, 2>> compacted;
 
     void clear()
     {

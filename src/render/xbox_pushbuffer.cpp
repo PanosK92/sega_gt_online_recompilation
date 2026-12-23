@@ -1193,7 +1193,7 @@ void XboxGraphics::process_commands(Cpu& cpu, std::ostream& log, uint32_t put)
                 << profile_mesh_pass_requests[1] << " second-pass requests.\n";
             log << "Native mesh setup selected " << profile_mesh_selections << " vertex states and emitted "
                 << profile_cull_packets << " culling packets, " << profile_fixed_declarations << " fixed vertex declarations and "
-                << profile_material_draws << " material draw submissions.\n";
+                << profile_material_draws << " material draw submissions; " << profile_reused_materials << " car materials reused finished draws.\n";
             log << "Native material blend selection handled " << profile_material_blends << " calls and emitted "
                 << profile_material_blend_writes << " state changes.\n";
             log << "SDL applied " << profile_sdk_states << " simple render states at the SDK boundary.\n";

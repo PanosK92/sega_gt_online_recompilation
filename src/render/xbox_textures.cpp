@@ -1353,6 +1353,31 @@ void XboxGraphics::begin_indexed_material(Cpu& cpu, bool car, const XboxCarMesh&
     }
 }
 
+void XboxGraphics::pack_shader_light(const std::array<float, 29>& source, unsigned type, ShaderLight& light)
+{
+    light = {};
+    std::copy_n(&source[0], 3, light.ambient.begin());
+    std::copy_n(&source[3], 3, light.diffuse.begin());
+    std::copy_n(&source[6], 3, light.specular.begin());
+    if (type == 3)
+    {
+        // Positional lights compute their halfway vector in the shader.
+        // Carry the spot falloff, direction and offset in those slots.
+        std::copy_n(&source[16], 3, light.half_vector.begin());
+        std::copy_n(&source[19], 3, light.direction.begin());
+        light.half_vector[3] = source[22];
+    }
+    else
+    {
+        std::copy_n(&source[10], 3, light.half_vector.begin());
+        std::copy_n(&source[13], 3, light.direction.begin());
+    }
+    std::copy_n(&source[23], 3, light.position.begin());
+    std::copy_n(&source[26], 3, light.attenuation.begin());
+    light.position[3] = source[9];
+    light.direction[3] = float(type);
+}
+
 void XboxGraphics::prepare_shader_lights(bool suppress_spots)
 {
     if (!shader_lights_dirty && shader_lights_suppressed_spots == suppress_spots)
@@ -1366,29 +1391,7 @@ void XboxGraphics::prepare_shader_lights(bool suppress_spots)
         const unsigned type = (light_mask >> (2 * i)) & 3;
         if (!type) continue;
         if (type == 3 && suppress_spots) continue;
-        const auto& source = light_parameters[i];
-        auto& light = shader_lights[shader_light_count++];
-        light = {};
-        std::copy_n(&source[0], 3, light.ambient.begin());
-        std::copy_n(&source[3], 3, light.diffuse.begin());
-        std::copy_n(&source[6], 3, light.specular.begin());
-        if (type == 3)
-        {
-            // Positional lights compute their halfway vector in the shader.
-            // Carry the spot falloff, direction and offset in those slots.
-            std::copy_n(&source[16], 3, light.half_vector.begin());
-            std::copy_n(&source[19], 3, light.direction.begin());
-            light.half_vector[3] = source[22];
-        }
-        else
-        {
-            std::copy_n(&source[10], 3, light.half_vector.begin());
-            std::copy_n(&source[13], 3, light.direction.begin());
-        }
-        std::copy_n(&source[23], 3, light.position.begin());
-        std::copy_n(&source[26], 3, light.attenuation.begin());
-        light.position[3] = source[9];
-        light.direction[3] = float(type);
+        pack_shader_light(light_parameters[i], type, shader_lights[shader_light_count++]);
     }
     shader_lights_dirty = false;
     shader_lights_suppressed_spots = suppress_spots;

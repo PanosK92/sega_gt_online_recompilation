@@ -256,7 +256,7 @@ class XboxGraphics
     bool profiling_grid = false;
     uint64_t profile_sdk_arrays = 0, profile_sdk_user = 0, profile_sdk_immediate = 0;
     bool reported_user_layout = false;
-    uint64_t profile_mesh_selections = 0, profile_cull_packets = 0, profile_material_draws = 0, profile_fixed_declarations = 0;
+    uint64_t profile_mesh_selections = 0, profile_cull_packets = 0, profile_material_draws = 0, profile_reused_materials = 0, profile_fixed_declarations = 0;
     std::array<uint64_t, 2> profile_mesh_pass_requests{};
     uint64_t profile_material_blends = 0, profile_material_blend_writes = 0;
     uint64_t profile_sdk_states = 0, profile_sdk_streams = 0;
@@ -518,6 +518,7 @@ class XboxGraphics
     uint64_t profile_light_control_entries = 0, profile_color_material_requests = 0, profile_front_material_packets = 0;
     std::array<uint64_t, 2> profile_specular_packets{};
     void prepare_shader_lights(bool suppress_spots = false);
+    static void pack_shader_light(const std::array<float, 29>& source, unsigned type, ShaderLight& light);
     std::array<float, 16> projection_matrix{}, composite_matrix{};
     std::array<std::array<float, 16>, 4> model_view{}, inverse_model_view{};
     bool dither_enabled = false;
@@ -621,6 +622,7 @@ class XboxGraphics
     uint64_t profile_dense_strip_vertices = 0, profile_normal_vertices = 0, profile_contiguous_vertices = 0, profile_mapped_vertices = 0, profile_indexed_polygons = 0, profile_gpu_strips = 0, profile_index_reuses = 0;
     uint64_t profile_interleaved_vertices = 0;
     std::vector<ColorVertex> color_vertices;
+    struct StaticDrawEntry;
     struct PackedSpan
     {
         const uint8_t* data = nullptr;
@@ -639,6 +641,7 @@ class XboxGraphics
         std::array<float, 3> pos_min{}, pos_max{};
         bool pos_varies = false;
         bool has_bounds = false;
+        StaticDrawEntry* entry = nullptr;
         const std::vector<std::array<float, 3>>* rt_positions = nullptr;
         const std::vector<uint32_t>* rt_indices = nullptr;
     };
@@ -659,6 +662,7 @@ class XboxGraphics
         std::array<float, 3> pos_first{}, pos_mid{}, pos_last{};
         std::array<float, 3> pos_min{}, pos_max{};
         std::array<float, 4> last_pos{}, last_attr1{}, last_attr2{}, last_uv{};
+        uint64_t serial = 0; // changes whenever the entry is rebuilt
         std::vector<uint16_t> ib_shadow;
         std::vector<std::array<float, 3>> rt_positions;
         std::vector<uint32_t> rt_indices;
@@ -685,7 +689,7 @@ class XboxGraphics
         uint32_t source = 0, count = 0, primitive = 0, stride = 0;
         uint64_t dma_revision = 0;
         uint64_t pack_key = 0;
-        uint32_t used_defaults_mask = 0;
+        uint32_t used_defaults_mask = 0, active_slots = 0;
         std::array<uint32_t, 16> vertex_formats{};
         std::array<uint32_t, 16> vertex_offsets{};
         std::array<uint32_t, 4> preview_color{};
@@ -704,6 +708,7 @@ class XboxGraphics
         bool pos_w_one = true;
         float uv_min_x = 0, uv_max_x = 0, uv_min_y = 0, uv_max_y = 0;
         Vertex last_vertex{};
+        uint64_t serial = 0; // changes whenever the entry is rebuilt
         std::vector<uint16_t> ib_shadow;
         std::vector<std::array<float, 3>> rt_positions;
         std::vector<uint32_t> rt_indices;
@@ -723,6 +728,7 @@ class XboxGraphics
     uint32_t static_upload_capacity = 0, static_upload_cursor = 0;
     uint32_t static_packed_cursor = 0, static_expanded_cursor = 0, static_ib_cursor = 0;
     uint32_t static_cache_generation = 1;
+    uint64_t static_entry_serial = 0;
     uint32_t static_draw_victim = 0;
     uint32_t static_expanded_victim = 0;
     std::vector<StaticDrawEntry> static_draws;
@@ -1266,6 +1272,146 @@ class XboxGraphics
         std::array<float, 4> row2{};
     };
     RevZCache rev_z_cache{};
+    struct ReversedDepth
+    {
+        bool from_model_view = false;
+        float m10 = 0.f, m11 = 0.f, m14 = 0.f;
+        float w_scale = 1.f, depth_scale = 1.f;
+    };
+    ReversedDepth reverse_depth_row(const Cpu& cpu, std::array<float, 16>& draw_composite);
+    struct DrawMotionInput
+    {
+        uint64_t effect = 0;
+        bool is_car = false;
+        uint32_t effect_material = 0, material = 0;
+        uint32_t input_count = 0, vertex_base = 0;
+        bool depth_write = false;
+        std::array<float, 2> size_scale{}, origin{};
+    };
+    struct DrawMotion
+    {
+        bool resolved = false, has_prev_mv = false, is_static_world = false;
+        float layer = 0.f;
+        std::array<float, 4> curr_uv_row0{}, curr_uv_row1{}, curr_w_row{};
+        std::array<float, 4> prev_uv_row0{}, prev_uv_row1{}, prev_w_row{};
+        std::array<float, 16> prev_mv{}, prev_comp{};
+    };
+    DrawMotion resolve_draw_motion(const DrawMotionInput& in);
+    void advance_wheel(WheelFrame& wheel, const XboxCarMesh& mesh) const;
+
+    // Finished car draws, reused while their inputs match. See xbox_car_cache.cpp.
+    struct CarMaterialInputs
+    {
+        std::array<uint8_t, 3072> bytes;
+        uint32_t size = 0;
+        bool operator==(const CarMaterialInputs& o) const { return size == o.size && !std::memcmp(bytes.data(), o.bytes.data(), size); }
+    };
+    struct CarTexture
+    {
+        TextureUnit unit;
+        SDL_GPUTexture* texture = nullptr;
+        bool cube = false, rendered_cube = false, stage_cube = false;
+    };
+    struct CarDraw
+    {
+        XboxInterpDrawOp op;
+        XboxInterpDrawTableEntry entry{}, extra{};
+        XboxInterpShadowCaster caster;
+        bool has_caster = false, has_rt = false, lit = false, depth_write = false, focus_candidate = false;
+        bool uses_model = false, uses_inverse = false, guest_indices = false;
+        uint32_t input_count = 0, vertex_base = 0, vertex_slots = 0;
+        uint32_t light_sources = 0;
+        std::array<float, 12> light_material{};
+        StaticDrawEntry* packed = nullptr;
+        StaticExpandedDrawEntry* expanded = nullptr;
+        uint64_t geometry_serial = 0;
+        const std::vector<std::array<float, 3>>* rt_positions = nullptr;
+        const std::vector<uint32_t>* rt_indices = nullptr;
+        uint32_t rt_albedo = 0, rt_material = 0;
+        unsigned texture_count = 0;
+        std::array<CarTexture, 6> textures{};
+    };
+    struct SavedCarMaterial
+    {
+        CarMaterialInputs inputs;
+        std::vector<CarDraw> draws;
+        uint64_t refreshed = 0;
+    };
+    struct CarMaterialSlot
+    {
+        std::array<uint32_t, 6> key{};
+        uint64_t frame = 0;
+        size_t repeats = 0;
+        std::vector<SavedCarMaterial> materials;
+    };
+    struct CarCapture
+    {
+        SavedCarMaterial* saved = nullptr;
+        uint32_t first_draw = 0;
+        bool reusable = false, compare = false;
+    };
+    struct CarTransform
+    {
+        bool valid = false;
+        std::array<float, 48> source{};
+        std::array<float, 16> model_view{}, composite{};
+        std::array<float, 12> inverse{};
+    };
+    struct CarLightGeometry
+    {
+        struct Source
+        {
+            uint32_t mask;
+            std::array<uint32_t, 8> slots;
+            std::array<float, 16> view;
+            std::array<std::array<float, 35>, 8> lights;
+        };
+        bool valid = false;
+        uint64_t revision = 0;
+        Source source{};
+        std::array<std::array<float, 29>, 8> banks{};
+    };
+    struct CarLightOutput
+    {
+        uint64_t frame = 0, revision = 0;
+        const XboxFrameRecording* recording = nullptr;
+        bool suppress = false;
+        uint32_t sources = 0, offset = 0, count = 0;
+        std::array<float, 12> material{};
+    };
+    struct PosedCarDraw
+    {
+        XboxInterpDrawOp op;
+        XboxInterpDrawTableEntry entry;
+        XboxInterpShadowCaster caster;
+    };
+    struct CarCheck
+    {
+        uint64_t frame = 0;
+        unsigned frames = 0;
+        uint64_t materials = 0, matches = 0, unsupported = 0, different = 0;
+        std::map<std::string, uint64_t> differences;
+    };
+    const bool use_car_cache = SDL_getenv("SGT_CAR_CACHE") != nullptr;
+    const bool check_car_cache = SDL_getenv("SGT_CHECK_CAR_CACHE") != nullptr;
+    std::vector<CarMaterialSlot> car_materials;
+    size_t car_material_count = 0;
+    uint32_t car_material_generation = 0;
+    CarCapture car_capture;
+    CarTransform car_transform;
+    CarLightGeometry car_lights;
+    CarLightOutput car_light_output;
+    std::vector<CarDraw> car_check_draws;
+    CarCheck car_check;
+    bool read_car_material_inputs(Cpu& cpu, uint32_t material, const XboxCarMesh& mesh, CarMaterialInputs& out);
+    void update_car_transform(Cpu& cpu);
+    void update_car_light_geometry(Cpu& cpu);
+    unsigned write_car_lights(const CarDraw& draw, bool suppress_spots, std::array<ShaderLight, 8>& out) const;
+    bool car_draw_current(Cpu& cpu, CarDraw& draw);
+    void pose_car_draw(const Cpu& cpu, const CarDraw& draw, const DrawMotion& motion, float wheel_delta, PosedCarDraw& out);
+    void append_car_rt(const CarDraw& draw, const XboxInterpDrawOp& op);
+    void emit_car_draw(Cpu& cpu, const CarDraw& draw, uint32_t material);
+    void check_car_material(Cpu& cpu, const CarCapture& capture, size_t recorded, std::ostream& log);
     CourseShadowCache course_shadow_cache{};
     void build_course_shadow_cache(Cpu& cpu);
     void release_course_shadow_cache();
@@ -1642,6 +1788,9 @@ public:
     uint32_t read_completion(Cpu& cpu, std::ostream& log);
     void retire_visibility(Cpu&, std::ostream&, bool wait);
     void record_busy_visibility() { if (profile_end_ms) ++profile_busy_reports; }
+    // True when the material's draws were recorded and the title's own path can be skipped.
+    bool reuse_car_material(Cpu& cpu, uint32_t material, std::ostream& log);
+    void finish_car_material(Cpu& cpu, bool returned, std::ostream& log);
     uint32_t set_vertex_streams(Cpu&);
     uint32_t write_surface_bindings(Cpu&);
     uint32_t bind_texture(Cpu&, std::ostream&);

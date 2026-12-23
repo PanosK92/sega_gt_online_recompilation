@@ -81,12 +81,15 @@ void RtDynamicMesh::finish_on_cpu()
 {
     if (ranges.empty()) return;
     tri_attrs.resize(triangles());
+    compacted.clear();
     size_t written = 0;
     for (const auto& range : ranges)
     {
         auto* verts = positions.data() + range.first_vertex;
-        written += transform_range(range, verts, indices.data() + range.first_triangle * 3, verts,
-                                   indices.data() + written * 3, tri_attrs.data() + written);
+        const auto count = transform_range(range, verts, indices.data() + range.first_triangle * 3, verts,
+                                           indices.data() + written * 3, tri_attrs.data() + written);
+        compacted.push_back({uint32_t(written), uint32_t(count)});
+        written += count;
     }
     indices.resize(written * 3);
     tri_attrs.resize(written);

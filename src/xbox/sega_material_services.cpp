@@ -636,6 +636,21 @@ uint32_t begin_material_draw(Cpu& cpu, XboxFiles& files, XboxGraphics* graphics,
             cpu.wr32(0x214ae8, cpu.rd32(0x214ae8) | cpu.rd32(0x212c50 + 4 * 6));
         }
     }
+    if (graphics && !from_deferred_queue && !g_showroom_floor_world_override.active && graphics->reuse_car_material(cpu, entry_material, log))
+    {
+        graphics->end_deferred_car_material();
+        cpu.r[0] = (cpu.r[0] & ~0xffu) | 1u;
+        return cpu.pop32();
+    }
+    struct CarMaterialScope
+    {
+        Cpu& cpu;
+        XboxGraphics* graphics;
+        std::ostream& log;
+        const uint32_t return_sp = cpu.r[4] + 4;
+        // A material that leaves for translated code has not returned to its caller yet.
+        ~CarMaterialScope() { if (graphics) graphics->finish_car_material(cpu, cpu.r[4] == return_sp, log); }
+    } car_material_scope{cpu, from_deferred_queue ? nullptr : graphics, log};
     if (graphics)
     {
         if (from_deferred_queue)

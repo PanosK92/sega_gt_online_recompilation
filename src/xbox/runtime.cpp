@@ -3631,7 +3631,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             vblank_count = (std::max)(vblank_count + 1, tick_vblank + 1);
             next_vblank = int64_t(tick_vblank + 1) * vblank_period;
             if (graphics) graphics->note_guest_vblank(SDL_GetTicksNS(), uint64_t(vblank_period) * 100ull);
-            audio.refresh_pcm(c, log);
+            audio.refresh_pcm(c, log, dispatch_time);
             const auto event = device + 0x1dbc;
             c.wr32(event + 4, 1);
             threads.signal(event);
@@ -3651,6 +3651,10 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                 c.eip = callback;
             }
         }
+        // Once the game is idle, no more sound calls are coming this frame.
+        const bool idle = c.eip == XboxThreads::idle_pc && !threads.has_ready();
+        if (audio.mix_due(idle ? INT64_MAX : dispatch_time) && !interrupted && c.fs_base && c.rd8(c.fs_base + 0x24) < 2)
+            audio.mix_pending_blocks(c, log);
         if (graphics && !interrupted && device == 0x214f90 && c.fs_base && c.rd8(c.fs_base + 0x24) < 2 &&
             c.eip != XboxThreads::idle_pc && c.eip != XboxThreads::exit_pc)
         {

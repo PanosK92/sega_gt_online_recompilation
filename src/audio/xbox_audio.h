@@ -5,11 +5,14 @@
 #include "audio/wet_processor.h"
 #include "audio/wet_hrtf.h"
 #include "audio/echo_processor.h"
+#include <atomic>
+#include <exception>
 #include <iosfwd>
 #include <map>
 #include <deque>
 #include <array>
 #include <memory>
+#include <thread>
 #include <vector>
 
 class XboxVirtualMemory;
@@ -75,7 +78,7 @@ class XboxAudio
     std::map<uint32_t, std::unique_ptr<Voice>> voices;
     struct Submix
     {
-        bool spatial = false;
+        bool spatial = false, fed = false;
         uint8_t bin_count = 0;
         std::array<uint8_t, 8> bins{};
         sgt::host::SpatialPlayback filter;
@@ -99,13 +102,32 @@ class XboxAudio
     sgt::host::EchoProcessor echo;
     std::array<sgt::host::EchoProcessor, 2> front_delay;
     bool reported_submix = false;
+    // Guest effect words sampled with the voice settings on the game thread.
+    struct MixJob
+    {
+        int queued_frames = 0;
+        std::array<std::array<int32_t, 2>, 2> front_gains{};
+        std::array<int32_t, 2> delay_gains{};
+        int32_t echo_gain = 0, center_gain = 0, private572_gain = 0;
+    };
+    enum MixState : uint32_t { mix_idle, mix_pending, mix_exit };
+    const bool threaded_mix = SDL_getenv("SGT_SINGLE_THREAD_AUDIO") == nullptr;
+    MixJob mix_job;
+    std::atomic<uint32_t> mix_state{mix_idle};
+    std::exception_ptr mix_error;
+    std::thread mix_thread;
+    bool mix_audible = false;
+    int64_t mix_deadline = 0;
+    void start_mix();
+    void finish_mix();
+    void mix_blocks(Cpu* checks, std::ostream* log);
     bool verify_loop_pull = SDL_getenv("SGT_PROFILE_RACE") || SDL_getenv("SGT_VERIFY_GEOMETRY");
     const bool check_voice_registers = SDL_getenv("SGT_VERIFY_VOICE_REGISTERS") != nullptr;
     bool check_spatial_block = SDL_getenv("SGT_VERIFY_GEOMETRY") != nullptr;
     bool verified_hrtf_records = false;
     bool verified_voice_environment = false, verified_spatial_voice = false, verified_spatial_position = false;
     void update_submix(Cpu& cpu, uint32_t client, Submix& mix, std::ostream& log);
-    void render_submixes(Cpu& cpu, std::ostream& log);
+    bool prepare_submixes(Cpu& cpu, std::ostream& log);
     std::array<uint16_t, 8> voice_attenuation(Cpu& cpu, uint32_t client, int* pitch = nullptr) const;
     static void SDLCALL supply(void* user, SDL_AudioStream* stream, int additional, int total);
 public:
@@ -113,7 +135,9 @@ public:
     ~XboxAudio();
     uint32_t initialize(Cpu& cpu, std::ostream& log);
     uint32_t set_headroom(Cpu& cpu);
-    void refresh_pcm(Cpu& cpu, std::ostream& log);
+    void refresh_pcm(Cpu& cpu, std::ostream& log, int64_t now);
+    bool mix_due(int64_t now) const { return mix_deadline && now >= mix_deadline; }
+    void mix_pending_blocks(Cpu& cpu, std::ostream& log);
     void release_pool(Cpu& cpu, uint32_t base, uint32_t size, std::ostream& log);
     bool has_stream_completion() const { return !completed_streams.empty(); }
     void enter_stream_completion(Cpu& cpu, uint32_t return_pc);

@@ -111,6 +111,7 @@ struct XboxInterpRtChunk
     uint32_t car_owner = UINT32_MAX;
     std::array<float, 16> curr_mv{};
     std::array<float, 16> prev_mv{};
+    std::array<float, 16> world{}; // recorded pose of the matching GPU range
 };
 
 struct XboxInterpClearOp
@@ -429,6 +430,7 @@ struct XboxInterpolationState
     uint64_t replay_guest_frame = 0;
     bool logged_mode = false;
     bool need_guest_depth = false;
+    bool draw_guest_depth = false; // fixed for the whole recorded frame
     bool seen_visibility_this_frame = false;
     unsigned visibility_depth_frames = 0;
     bool skip_until_present = false;
