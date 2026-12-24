@@ -2850,6 +2850,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     };
     FastDispatchTable* fast_dispatch_ptr = nullptr;
     const auto dispatch_observers = [&] {
+        XboxQol::observe_akio_artwork(c);
         if (christmas_mode) XboxQol::observe_christmas_mode(c);
         if (graphics)
         {
@@ -3512,8 +3513,9 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         cpu.r[1] = 0u;
         return cpu.pop32();
     });
+    for (uint32_t pc : {0x9b0beu, 0x9b0deu}) fast_dispatch.add_tag(pc, 1);
     if (christmas_mode)
-        for (uint32_t pc : {0x9b0beu, 0x9b0deu, 0x87e8fu, 0x8af3cu, 0x8d280u, 0x8d28cu, 0x8db49u})
+        for (uint32_t pc : {0x84e80u, 0x87e8fu, 0x8af3cu, 0x8d280u, 0x8d28cu, 0x8db49u})
             fast_dispatch.add_tag(pc, 1);
     if (graphics) fast_dispatch.add_tag(0x2078f0, 2);
     if (graphics)

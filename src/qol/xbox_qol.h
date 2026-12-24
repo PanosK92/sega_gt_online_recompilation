@@ -111,6 +111,7 @@ public:
     bool christmas_mode = false; // Set before the guest starts, fixed for this session.
     static void install_christmas_mode(Cpu& c);
     static void observe_christmas_mode(Cpu& c);
+    static void observe_akio_artwork(Cpu& c); // Always on: A.K.I.O. also appears outside Christmas mode.
 
     // Called from main thread inside XboxInput::sample() with raw port 0 report.
     void sample_host(const std::array<uint8_t, 18>& port0_report, bool window_focused);

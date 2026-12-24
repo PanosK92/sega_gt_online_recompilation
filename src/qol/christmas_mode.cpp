@@ -55,22 +55,26 @@ void XboxQol::install_christmas_mode(Cpu& c)
     c.wr32(0x29b40c, c.rd32(0x29b3dc));
 }
 
+void XboxQol::observe_akio_artwork(Cpu& c)
+{
+    if (c.eip != 0x9b0be && c.eip != 0x9b0de) return;
+
+    // A.K.I.O.'s original logo and thumbnail point to sprites 0x450c/d
+    // in spr_christmas. Pair its lifetime with the normal car logo pack.
+    // Reuse the pending RET 4 and its argument for the companion request.
+    if (c.rd32(c.r[4] + 4) == 0x10a)
+    {
+        c.wr32(c.r[4] + 4, 0x13d);
+        c.r[1] = 0x5241c0;
+        c.eip = c.eip == 0x9b0be ? 0x9b0b0 : 0x9b0d0;
+    }
+}
+
 void XboxQol::observe_christmas_mode(Cpu& c)
 {
     switch (c.eip)
     {
-    case 0x9b0be:
-    case 0x9b0de:
-        // A.K.I.O.'s original logo and thumbnail point to sprites 0x450c/d
-        // in spr_christmas. Pair its lifetime with the normal car logo pack.
-        // Reuse the pending RET 4 and its argument for the companion request.
-        if (c.rd32(c.r[4] + 4) == 0x10a)
-        {
-            c.wr32(c.r[4] + 4, 0x13d);
-            c.r[1] = 0x5241c0;
-            c.eip = c.eip == 0x9b0be ? 0x9b0b0 : 0x9b0d0;
-        }
-        return;
+    case 0x84e80:
     case 0x8d120:
     case 0x87e8f:
     case 0x8af3c:
@@ -88,6 +92,11 @@ void XboxQol::observe_christmas_mode(Cpu& c)
         return;
     switch (c.eip)
     {
+    case 0x84e80:
+        // Only the manufacturer grid (step 0) stops and frees the main menu
+        // music. The car picker opens without it, so take that same branch.
+        if (c.rd32(c.r[1] + 8) == 5 && c.rd32(c.r[1] + 0x10) == 7) c.eip = 0x84fe3;
+        break;
     case 0x8d120:
     {
         const auto ctrl = c.r[1];
