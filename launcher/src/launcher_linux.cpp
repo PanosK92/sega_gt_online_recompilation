@@ -1534,7 +1534,12 @@ int run(const Config& config)
                 const bool en = field_enabled(f);
                 const bool hov = en && (hovered_field == fi);
                 fill_rect(renderer, rc, en ? (hov ? k_surface_hover : k_surface) : k_field_fill);
-                stroke_rect(renderer, rc, hov ? k_accent_blue : k_border);
+                if (f.caution)
+                {
+                    fill_rect(renderer, rc, k_warn, 30);
+                    fill_rect(renderer, {rc.x, rc.y, 5.f, rc.h}, k_warn);
+                }
+                stroke_rect(renderer, rc, f.caution ? k_warn : hov ? k_accent_blue : k_border);
 
                 const uint8_t alpha = en ? 255 : 105;
                 std::string sum = utf8(config.summary(f));
@@ -1571,10 +1576,10 @@ int run(const Config& config)
                 {
                     text_max = rc.w - 182.f;
                 }
-                text.draw(utf8(f.label), rc.x + 14.f, rc.y + 12.f, 14, en ? k_ink : k_muted, true, text_max, alpha);
+                text.draw(utf8(f.label), rc.x + 14.f, rc.y + 12.f, 14, f.caution ? k_warn : en ? k_ink : k_muted, true, text_max, alpha);
 
                 if (f.kind != Kind::text && f.kind != Kind::slider)
-                    text.draw(sum, rc.x + 14.f, rc.y + 38.f, 12, en ? k_muted : k_faint, false, text_max, alpha);
+                    text.draw(sum, rc.x + 14.f, rc.y + 38.f, 12, f.caution ? k_ink : en ? k_muted : k_faint, false, text_max, alpha);
 
                 if (f.kind == Kind::toggle)
                 {

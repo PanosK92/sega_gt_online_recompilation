@@ -478,6 +478,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         graphics->set_greek_language(greek_language);
     }
     XboxEthernet ethernet(system_link_peer);
+    if (!ethernet.startup_error().empty()) log << "System Link is unavailable: " << ethernet.startup_error() << "." << std::endl;
     XboxFiles files(disc);
     files.set_backup_keys(c.host(kernel_data + 144), c.host(kernel_data + 112));
     XboxAudio audio(virtual_memory, pages);

@@ -45,6 +45,7 @@ struct Field
     // restart: locked while the game runs. live: the running game applies edits. next_start: editable while the game
     // runs, saved for its next start.
     bool restart = false, live = false, next_start = false, secret = false, wide = false;
+    bool caution = false; // Draw the row as an amber warning panel.
     bool opens_window = false; // Action opens a separate settings window.
     bool preparation = false; // Choice shown inside the preparation workspace only.
     bool unavailable = false; // Disabled on this platform (grayed out, non-interactive).

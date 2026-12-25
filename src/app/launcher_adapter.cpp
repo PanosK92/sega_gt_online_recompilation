@@ -151,7 +151,7 @@ const Presentation presentation[]{
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
     {"graphics", "frame_generation", display_section, L"Frame generation", "Insert an extra frame between rendered frames"},
     {"graphics", "hdr", display_section, L"HDR", "High dynamic range output"},
-    {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics", "Toggle all effects without losing your settings"},
+    {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics: strong gaming PCs only", "Toggle all effects without losing your settings"},
     {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution", nullptr},
     {"graphics", "pbr", graphics_section, L"PBR materials (WIP)", "More realistic paint, metal and headlights"},
     {"graphics", "ibl", graphics_section, L"Image-based lighting (IBL)", "Light cars using the surrounding scenery"},
@@ -211,7 +211,7 @@ const Presentation presentation[]{
     {"game", "garage_sorting_favourites", interface_section, L"Garage & menus", "Sorting, favourites and remembered selections"},
     {"game", "showroom_inspection_controls", interface_section, L"Car showroom", "Turntable, manual inspect and car spec compare"},
     {"game", "goods_preview_360_rotation", interface_section, L"360\u00B0 garage goods", "Full 360\xC2\xB0 two-sided preview in Used Parts Shop"},
-    {"game", "system_link_peer", online_section, L"System Link peers", "Comma-separated IPv4 addresses"},
+    {"game", "system_link_peer", online_section, L"System Link", "auto finds players on your local network. Or list the other PCs' IP addresses, or enter off"},
     {"game", "online_name", online_section, L"Player name", "Name shown in online rankings"},
     {"game", "online_directory", online_section, L"Room directory", "Optional room server URL"},
     {"game", "online_directory_key", online_section, L"Directory key", "Optional private server key"},
@@ -434,7 +434,7 @@ void present(Field& f, int index)
     if (f.key == "system_link_peer")
     {
         f.text_limit = 255;
-        f.placeholder = L"192.168.1.2, 192.168.1.3";
+        f.placeholder = L"auto, off, or 192.168.1.2, 192.168.1.3";
     }
     if (f.key == "online_directory")
         f.placeholder = L"http://server-ip:27986";
@@ -620,6 +620,8 @@ std::wstring segment_label(const Field& f, const std::string& value)
 {
     if (f.key == "backend")
         return value == "direct3d12" ? L"Direct3D 12" : value == "vulkan" ? L"Vulkan" : L"Auto";
+    if (f.key == "quality_preset")
+        return value == "original" ? L"Original: fastest" : value == "medium" ? L"Medium: strong PC" : value == "high" ? L"High: stronger PC" : value == "ultra" ? L"Ultra: strongest PC" : L"Custom";
     if (f.key == "window_mode")
         return value == "borderless" ? L"Borderless Windowed" : value == "fullscreen" ? L"Fullscreen" : L"Windowed";
     if (f.key == "ai_difficulty")
@@ -812,10 +814,12 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             { return (find(effect.key).value == "true") == (level >= effect.minimum); }))
             preset.value = preset.choices[level];
     }
-    if (original) preset.summary = L"Original effects. Turn enhancements back on to restore your previous mix.";
-    else if (preset.value == "medium") preset.summary = L"Improved materials, lighting and sharpness with fewer effects.";
-    else if (preset.value == "high") preset.summary = L"Adds environment lighting, shadows, ambient occlusion and bloom.";
-    else if (preset.value == "ultra") preset.summary = L"Adds screen-space reflections, sun shafts and depth of field.";
+    master.summary = original ? L"Leave this OFF for the smoothest game. ON looks better but is much heavier to run."
+                              : L"This is ON and heavy to run. If the game stutters or feels slow, turn it OFF.";
+    if (original) preset.summary = L"The original look and the best speed. Right for most PCs.";
+    else if (preset.value == "medium") preset.summary = L"The lightest upgrade: better materials, lighting and sharpness.";
+    else if (preset.value == "high") preset.summary = L"Heavier: adds environment lighting, shadows, ambient occlusion and bloom.";
+    else if (preset.value == "ultra") preset.summary = L"Heaviest: adds screen-space reflections, sun shafts and depth of field.";
     else preset.summary = L"Choose a preset to replace your current mix of effects.";
 
     const bool vulkan = find("backend").value == "vulkan";
@@ -828,6 +832,9 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             f.hidden = original;
         if (f.category == wheel_section && f.key != "enabled")
             f.hidden = !wheel;
+        // Nothing reads the room directory or player name yet, so do not offer them.
+        if (f.key == "online_name" || f.key == "online_directory" || f.key == "online_directory_key")
+            f.hidden = true;
         if (f.key == "upscaler" || f.key == "upscaler_mode" || f.key == "frame_generation" || f.key == "path_traced_gi")
             f.hidden |= vulkan || f.unavailable;
         // Preserve the preferred SSR setting when temporarily using ray tracing.
@@ -897,7 +904,7 @@ void organize_settings(std::vector<Field>& fields)
           {"all_cars_buyable", "unrestricted_upgrades", "remove_speed_limit", "disable_parts_degradation", "developer_cheats"});
     group(interface_section, "menus", L"Menus and showroom", L"Idle UI, garage sorting, inspection and previews",
           {"hide_car_scene_ui_on_idle", "garage_sorting_favourites", "showroom_inspection_controls", "goods_preview_360_rotation"});
-    group(online_section, "network", L"Network settings", L"System Link peers and private room directories",
+    group(online_section, "network", L"Network settings", L"System Link multiplayer",
           {"system_link_peer", "online_directory", "online_directory_key"});
     group(wheel_section, "wheel_tuning", L"Wheel tuning", L"Force feedback, deadzone and steering response",
           {"force_feedback", "feedback_gain", "steering_deadzone", "steering_linearity"});
@@ -907,6 +914,12 @@ void organize_settings(std::vector<Field>& fields)
         {
             f.group = "bindings";
             f.rank = rank++;
+        }
+    for (auto& f : fields)
+        if (f.key == "graphics_upgrades")
+        {
+            f.caution = f.wide = true;
+            f.rank = -2; // Above the preset, so the warning is read first.
         }
     refresh_settings(fields, nullptr);
 }
@@ -1144,7 +1157,8 @@ int verify_launcher()
     auto defaults = schema();
     organize_settings(defaults);
     for (const auto& item : defaults)
-        if ((item.key == "quality_preset" && item.value != "high") ||
+        if ((item.key == "quality_preset" && item.value != "original") ||
+            (item.key == "graphics_upgrades" && item.value != "false") ||
             (item.key == "backend" && item.value != "auto") ||
             (item.key == "starting_cash" && (item.kind != Kind::text || item.value != "13000" || item.text_limit != 7)) ||
             (item.key == "resolution_multiplier" && item.value != "auto") ||

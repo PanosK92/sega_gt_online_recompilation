@@ -106,7 +106,7 @@ constexpr SDL_Point logical_size(AspectRatio aspect)
 
 struct GraphicsSettings
 {
-    bool graphics_upgrades = true;
+    bool graphics_upgrades = false;
     bool high_quality_fonts = true;
     GameplaySettings gameplay;
     WheelSettings wheel;
@@ -253,7 +253,7 @@ struct PcSettings
     bool developer_cheats = false;
     unsigned console_language = 1;
     std::filesystem::path iso;
-    std::string system_link_peer;
+    std::string system_link_peer = "auto";
     std::string online_directory;
     std::string online_directory_key;
     std::string online_name = "Player";

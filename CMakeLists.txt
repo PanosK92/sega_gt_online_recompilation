@@ -538,7 +538,7 @@ if(WIN32)
         "${FSR_FG_SDK_ROOT}/ffx-api/include"
     )
     target_link_libraries(sega_gt_online PRIVATE
-        delayimp dbghelp bcrypt user32 comdlg32 dwrite gdi32 ws2_32 winhttp uxtheme dwmapi comctl32 shell32 ole32
+        delayimp dbghelp bcrypt user32 comdlg32 dwrite gdi32 ws2_32 iphlpapi winhttp uxtheme dwmapi comctl32 shell32 ole32
         "$<$<CONFIG:Debug>:${DLSS_SDK_ROOT}/lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib>"
         "$<$<NOT:$<CONFIG:Debug>>:${DLSS_SDK_ROOT}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib>"
         dxgi d3d12

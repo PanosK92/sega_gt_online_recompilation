@@ -802,6 +802,11 @@ struct Launcher
         return (f.kind == Kind::text && !inline_text(f)) || f.stacked ? f.rect.right - 18 : control_rect(f).left - 18;
     }
 
+    float text_left(const Field& f) const
+    {
+        return f.rect.left + (f.caution ? 62 : 18);
+    }
+
     float wrapped_height(IDWriteTextFormat* font, const std::wstring& value, float width)
     {
         ComPtr<IDWriteTextLayout> layout;
@@ -815,7 +820,7 @@ struct Launcher
     float fitted_height(Field& f)
     {
         if (f.disclosure) return 48.f;
-        f.summary_height = wrapped_height(body_wrap.Get(), cfg.summary(f), text_right(f) - f.rect.left - 18);
+        f.summary_height = wrapped_height(body_wrap.Get(), cfg.summary(f), text_right(f) - text_left(f));
         const float content = 22 + f.summary_height;
         if (f.kind == Kind::text && !inline_text(f))
             return content + 58;
@@ -1725,6 +1730,12 @@ struct Launcher
         const float alpha = dimmed(f) || !editable(f) ? .42f : 1;
         if (f.hover > .01f)
             fill_round(inset(r, 5, 5), 10, surface_hover, f.hover);
+        if (f.caution)
+        {
+            fill_round(inset(r, 5, 5), 10, warn, .12f);
+            stroke_round(inset(r, 5, 5), 10, warn, .9f, 1.5f);
+            icon(L"\xE7BA", {r.left + 18, r.top, r.left + 52, r.bottom}, 24, warn);
+        }
         if (focus_visible && focus == index && GetFocus() == panel)
             stroke_round(inset(r, 5, 5), 10, accent, .7f, 1.5f);
         const auto control = control_rect(f);
@@ -1740,17 +1751,17 @@ struct Launcher
                  accent, alpha, DWRITE_TEXT_ALIGNMENT_TRAILING);
             return;
         }
-        const float tx = r.left + 18;
+        const float tx = text_left(f);
         const float right = text_right(f);
         const float content = 22 + f.summary_height;
         const float top = (f.kind == Kind::text && !inline_text(f)) || f.stacked ? r.top + 12 : (r.top + r.bottom - content) / 2;
         const float lw =
             std::min(measure(label.Get(), f.label), right - tx - (f.restart || f.next_start ? 18 : 0));
-        text(label.Get(), f.label, {tx, top, tx + lw + 2, top + 21}, ink, alpha);
+        text(label.Get(), f.label, {tx, top, tx + lw + 2, top + 21}, f.caution ? warn : ink, alpha);
         if (f.restart || f.next_start)
             icon(L"\xE72C", {tx + lw + 6, top + 1, tx + lw + 20, top + 21}, 10,
                  f.hover > .5f ? warn : faint, alpha);
-        text(body_wrap.Get(), cfg.summary(f), {tx, top + 22, right, top + content + 2}, muted, alpha);
+        text(body_wrap.Get(), cfg.summary(f), {tx, top + 22, right, top + content + 2}, f.caution ? ink : muted, alpha);
         switch (f.kind)
         {
         case Kind::action:

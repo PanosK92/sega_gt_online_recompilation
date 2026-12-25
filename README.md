@@ -22,7 +22,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
    - **Linux:** `sega_gt_online_linux` — `chmod +x sega_gt_online_linux` and run.
 2. **Select your legally owned Sega GT Online Xbox ISO** in the launcher and hit **Play**. Your ISO stays unchanged.
 3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
-4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** press **`Ctrl+G`** anytime in-game to flip visual upgrades on or off live. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
+4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** visual upgrades are off by default. Press **`Ctrl+G`** in game to flip them on or off live, or turn on **Graphics → Enhanced graphics** in the launcher to keep them on. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
 
 On Linux, close the game window to return to the launcher. Closing the launcher also closes the game or wheel calibration window it opened. If cache cleanup is in progress, the launcher waits for it to finish.
 
@@ -106,7 +106,7 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 
 ## Complete Feature Overview
 
-### Renderer & Visual Upgrades *(All Optional — Toggle Live with `Ctrl+G`)*
+### Renderer & Visual Upgrades *(Off by Default — Toggle Live with `Ctrl+G`)*
 | Feature | Details |
 | :--- | :--- |
 | **PBR & lighting** | Clear-coat metallic car paint, inferred PBR materials, per-pixel track lighting, dynamic headlights, and live environment IBL |
@@ -134,7 +134,7 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | **Restored Xbox Live content** *(Default ON)* | All 9 discontinued Xbox Live prize cars and 7 online upgrade parts integrated across Career with retroactive unlocks (both toggleable) |
 | **Expanded Career mods** *(Default OFF)* | `8–16` car Career grids with spline-following starts, `1.5×–3×` Career prize multiplier, `+1` to `+20` extra laps, 6-car Quick Battle opponent picker, 11 cut disc cars (*Unreleased & Unfinished*), unrestricted upgrades, and race cheats |
 | **Seeded Career randomizer** *(Live)* | Shared-seed shuffles for Car Shop availability & prices (with Day-1 starter protection), prize cars, AI rivals, starter car, and custom starting cash for new careers (enter whole dollars from `$0` to `$9,999,999`, default `$13,000`) |
-| **Showroom, QoL & System Link** | Showroom inspect/zoom/hide-UI, 360° parts preview, garage sorting & favourites, live `km/h` ↔ `MPH`, 7 languages (+ Greek), save backups & Sega GT 2002 save import, and 6-PC UDP System Link (`port 37680`) |
+| **Showroom, QoL & System Link** | Showroom inspect/zoom/hide-UI, 360° parts preview, garage sorting & favourites, live `km/h` ↔ `MPH`, 7 languages (+ Greek), save backups & Sega GT 2002 save import, and 6-PC UDP System Link (`port 37680`). PCs on the same local network find each other automatically. **Online → Network settings → System Link** can instead list the other PCs' IP addresses, or `off` to disable it. In the game, choose **Online Mode**, then press **X** on the Gamertag screen for System Link Play. One player picks **Create Match**; the others pick **Show Next** until it appears, then **Join Match** |
 
 ### Restored car prices
 
