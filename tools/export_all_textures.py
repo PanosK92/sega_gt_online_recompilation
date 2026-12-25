@@ -1,4 +1,4 @@
-"""Export EVERY unique texture in Sega GT Online (source/original/sega_gt_online.iso)
+"""Export EVERY unique texture in Sega GT Online (source/original/sega_gt_online_eu.iso)
 into hd_textures_wip/all_originals/ with a complete manifest.json for batch AI
 recreation and PBR material generation.
 
@@ -254,12 +254,12 @@ def collect_done_hashes(root: Path) -> set[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Export every unique texture from sega_gt_online.iso + manifest.json")
+    parser = argparse.ArgumentParser(description="Export every unique texture from sega_gt_online_eu.iso + manifest.json")
     parser.add_argument("--overwrite", action="store_true", help="Re-write PNGs even if already exported")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[2]
-    iso_path = root / "source" / "original" / "sega_gt_online.iso"
+    iso_path = root / "source" / "original" / "sega_gt_online_eu.iso"
     out_root = root / "hd_textures_wip" / "all_originals"
     out_root.mkdir(parents=True, exist_ok=True)
 

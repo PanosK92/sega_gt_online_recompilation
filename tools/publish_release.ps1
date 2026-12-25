@@ -85,7 +85,7 @@ $commitsBlock
 
 ### How to Install / Update
 - **Already installed?** Just launch the app — it automatically detects **$nextTag**, updates ``$assetName`` in place, and relaunches it.
-- **First time?** Download ``$assetName``, run it, and pick your own European or US Sega GT Online Xbox ISO.
+- **First time?** Download ``$assetName``, run it, and pick your own European, US or Japanese Sega GT Online Xbox ISO.
 "@
 
 Write-Output "Previous tag : $(if ($lastTag) { $lastTag } else { '(none - initial release)' })"

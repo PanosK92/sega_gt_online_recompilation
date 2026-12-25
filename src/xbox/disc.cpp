@@ -249,36 +249,44 @@ XboxExecutable XboxDisc::executable()
 {
     struct Release
     {
-        uint32_t size, media_check_offset, allowed_media, region;
+        XboxRegion region;
+        uint32_t size, media_check_offset, allowed_media, game_region;
         const char* retail_hash;
         const char* canonical_hash;
     };
-    constexpr Release europe{8065024, 0x17be46, 0x2, 4, XBE_SHA256,
-        "51ce274cdbf8c7b2d98df07f40daccfd140c867bebb436c1d68231b5380b31bd"};
-    constexpr Release usa{8056832, 0x17a556, 0x202, 1,
-        "5be11442d61efbea94b4e5cf19d44dcc7af4771203208fa2d7fe86a2a03ac7e4",
-        "8b7f18eef68a5afd01bdb6dba1f2e6eaa094110e5c2edab96b69a8fc36a45d68"};
+    constexpr std::array releases{
+        Release{XboxRegion::europe, 8065024, 0x17be46, 0x2, 4, XBE_SHA256,
+            "51ce274cdbf8c7b2d98df07f40daccfd140c867bebb436c1d68231b5380b31bd"},
+        Release{XboxRegion::us, 8056832, 0x17a556, 0x202, 1,
+            "5be11442d61efbea94b4e5cf19d44dcc7af4771203208fa2d7fe86a2a03ac7e4",
+            "8b7f18eef68a5afd01bdb6dba1f2e6eaa094110e5c2edab96b69a8fc36a45d68"},
+        Release{XboxRegion::japan, 8056832, 0x17a0c6, 0x202, 2,
+            "0dfc75333e053f7b506a8bbdab328fd836ab12fc680d02495d6ff2a99c91608e",
+            "c60d82310175c20f484a5b91208ec05084ae739d6652ebefb17515d59b7b8fae"}};
     constexpr uint8_t media_check_retail = 0x7d;
     constexpr uint8_t media_check_patched = 0xeb;
 
     auto entry = find("default.xbe", root);
     if (!entry || entry->directory())
-        throw XboxDiscError("Missing default.xbe in Xbox disc root. Select the European or US Sega GT Online disc.");
-    const bool us_disc = entry->size == usa.size;
-    const auto& release = us_disc ? usa : europe;
-    if (entry->size != release.size)
-        throw XboxDiscError("Unsupported default.xbe (size " + std::to_string(entry->size) + " bytes). Select the European or US Sega GT Online disc.");
+        throw XboxDiscError("Missing default.xbe in Xbox disc root. Select the European, US or Japanese Sega GT Online disc.");
+    if (std::none_of(releases.begin(), releases.end(), [&](const Release& r) { return r.size == entry->size; }))
+        throw XboxDiscError("Unsupported default.xbe (size " + std::to_string(entry->size) + " bytes). Select the European, US or Japanese Sega GT Online disc.");
     std::vector<uint8_t> xbe(entry->size);
     read(*entry, 0, xbe.data(), entry->size);
     const std::string raw_hash = sha256(xbe);
-    bool verified = raw_hash == release.retail_hash;
-    const auto opcode = xbe[release.media_check_offset];
-    if (!verified && (opcode == media_check_retail || opcode == media_check_patched))
-        verified = canonical_xbe_sha256(xbe, release.media_check_offset) == release.canonical_hash;
-    if (!verified)
-        throw XboxDiscError("Unsupported default.xbe (SHA-256: " + raw_hash + "). Select the European or US Sega GT Online disc.");
+    // The US and Japanese executables have the same size, so only the hash tells them apart.
+    const auto verified = std::find_if(releases.begin(), releases.end(), [&](const Release& r)
+    {
+        if (r.size != xbe.size()) return false;
+        if (raw_hash == r.retail_hash) return true;
+        const auto opcode = xbe[r.media_check_offset];
+        return (opcode == media_check_retail || opcode == media_check_patched) &&
+               canonical_xbe_sha256(xbe, r.media_check_offset) == r.canonical_hash;
+    });
+    if (verified == releases.end())
+        throw XboxDiscError("Unsupported default.xbe (SHA-256: " + raw_hash + "). Select the European, US or Japanese Sega GT Online disc.");
     // Keep guest certificate flags identical across unmodified Redump and patched XISOs.
-    std::memcpy(xbe.data() + 0x0220, &release.allowed_media, sizeof(release.allowed_media));
-    std::memcpy(xbe.data() + 0x0224, &release.region, sizeof(release.region));
-    return {std::move(xbe), us_disc};
+    std::memcpy(xbe.data() + 0x0220, &verified->allowed_media, sizeof(verified->allowed_media));
+    std::memcpy(xbe.data() + 0x0224, &verified->game_region, sizeof(verified->game_region));
+    return {std::move(xbe), verified->region};
 }

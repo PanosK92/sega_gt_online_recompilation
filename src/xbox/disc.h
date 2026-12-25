@@ -22,10 +22,17 @@ struct DiscEntry
     bool directory() const { return (attributes & 16) != 0; }
 };
 
+enum class XboxRegion
+{
+    europe,
+    us,
+    japan
+};
+
 struct XboxExecutable
 {
     std::vector<uint8_t> bytes;
-    bool us_disc;
+    XboxRegion region;
 };
 
 class XboxDisc

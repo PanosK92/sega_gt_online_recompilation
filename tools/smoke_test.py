@@ -5,7 +5,7 @@ Copies ONLY binaries/sega_gt_online.exe into a disposable temporary folder
   1. Embedded runtime bundle self-extraction
   2. Built-in unit & subsystem verifications (launcher, inferred PBR materials,
      Xbox/DualSense input, and Official Events podium table)
-  3. Live boot through the first game frame for each supplied US or European ISO
+  3. Live boot through the first game frame for each supplied European, US or Japanese ISO
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def run_step(name: str, args: list[str], cwd: Path, env: dict[str, str], timeout
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify standalone sega_gt_online.exe from a clean folder.")
-    parser.add_argument("iso", nargs="*", type=Path, help="European or US Sega GT Online ISO paths")
+    parser.add_argument("iso", nargs="*", type=Path, help="European, US or Japanese Sega GT Online ISO paths")
     parser.add_argument(
         "--exe",
         type=Path,

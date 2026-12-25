@@ -63,8 +63,8 @@ add_executable(sega_gt_online
     src/xbox/runtime.cpp
     src/xbox/guest_faults.cpp
     src/xbox/disc.cpp
-    src/xbox/us_disc.cpp
-    src/xbox/us_data.cpp
+    src/xbox/region_disc.cpp
+    src/xbox/region_data.cpp
     "${generated}/translated_switches.inc"
     src/xbox/native_services.cpp
     src/xbox/d3d_lighting_services.cpp

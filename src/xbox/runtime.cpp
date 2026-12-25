@@ -13,7 +13,7 @@
 #include "xbox/guest_faults.h"
 #include "xbox/runtime.h"
 #include "xbox/disc.h"
-#include "xbox/us_disc.h"
+#include "xbox/region_disc.h"
 #include "cpu.h"
 #include "xbox/native_services.h"
 #include "xbox/dispatch.h"
@@ -258,10 +258,10 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
               std::atomic<RaceCheat>* race_cheat, const std::string& system_link_peer, unsigned console_language)
 {
     XboxDisc disc(iso);
-    auto [xbe, us_disc] = disc.executable();
-    if (us_disc)
-        prepare_us_image(xbe);
-    // Both verified images now use the virtual addresses of the shared translation.
+    auto [xbe, region] = disc.executable();
+    prepare_region_image(xbe, region);
+    const bool pal = region == XboxRegion::europe, japan = region == XboxRegion::japan;
+    // Every verified image now uses the virtual addresses of the shared translation.
     auto word = [&](size_t offset)
     {
         uint32_t value;
@@ -428,7 +428,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     c.push32(XboxThreads::exit_pc);
     c.eip = word(0x128) ^ 0xa8fc57ab;
     log << std::format("{} default.xbe verified. Starting at 0x{:08x}\n",
-                       us_disc ? "US" : "European", c.eip) << std::flush;
+                       pal ? "European" : japan ? "Japanese" : "US", c.eip) << std::flush;
     reset_xbox_clock();
     std::multimap<int64_t, uint32_t> timers;
     XboxVirtualMemory virtual_memory;
@@ -520,11 +520,11 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     unsigned timer_poll = 0;
     uint32_t phy_state = 0;
     uint32_t av_saved_address = 0;
-    const uint32_t video_region = us_disc ? 0x00400100u : 0x00800300u; // NTSC-M or PAL-I
+    const uint32_t video_region = pal ? 0x00800300u : japan ? 0x00400200u : 0x00400100u; // PAL-I, NTSC-J or NTSC-M
     const uint32_t video_flags = widescreen ? 0x10000 : 0;
     uint32_t ethernet_interrupt = 0;
     int64_t next_vblank = 0;
-    int64_t vblank_period = us_disc ? 166667 : 200000; // 100 ns units before display setup
+    int64_t vblank_period = pal ? 200000 : 166667; // 100 ns units before display setup
     uint64_t vblank_count = 0;
     uint64_t last_flip_vblank = 0;
     uint64_t flip_wait_target = 0;
@@ -3860,7 +3860,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             if (!c.rd32(device + 0x1dc0) && !(graphics && graphics->is_photo_active())) threads.wait(c, device + 0x1dbc);
             if (!saw_vblank_wait)
             {
-                log << "Xbox D3D waited for the " << (us_disc ? "NTSC" : "PAL") << " vertical blank.\n" << std::flush;
+                log << "Xbox D3D waited for the " << (pal ? "PAL" : "NTSC") << " vertical blank.\n" << std::flush;
                 saw_vblank_wait = true;
             }
             continue;
@@ -4013,7 +4013,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             vblank_count = (std::max)(vblank_count, now_vblank);
             next_vblank = int64_t(now_vblank) * vblank_period;
             last_flip_vblank = vblank_count;
-            log << "Xbox selected " << (us_disc ? "NTSC-M" : "PAL60") << " scanout mode 0x"
+            log << "Xbox selected " << (pal ? "PAL60" : japan ? "NTSC-J" : "NTSC-M") << " scanout mode 0x"
                 << std::hex << mode << std::dec << ".\n" << std::flush;
             c.r[0] = 0;
             c.eip = c.pop32();
@@ -4162,7 +4162,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             case 0x07: value = xbox_console_language; break; // XC_LANGUAGE
             case 0x08: value = video_flags; break;
             case 0x09: break;               // stereo
-            case 0x104: value = us_disc ? 1 : 4; break; // XC_FACTORY_GAME_REGION
+            case 0x104: value = pal ? 4 : japan ? 2 : 1; break; // XC_FACTORY_GAME_REGION
             case 0x103: value = video_region; break;    // XC_FACTORY_AV_REGION
             case 0x0a: case 0x11: break;
             default:

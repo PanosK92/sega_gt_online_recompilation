@@ -15,7 +15,7 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ## Quick Start
 
-**Version 1.80 and later support both European and American (US) Xbox ISOs.** You only need one disc image. The launcher [detects the region automatically](analysis/regions.md).
+**European, American (US) and Japanese Xbox ISOs are supported.** US discs need version 1.80 or later, and Japanese discs need the newest release. You only need one disc image. The launcher [detects the region automatically](analysis/regions.md).
 
 1. **Download** the standalone executable from **[GitHub Releases](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)**:
    - **Windows:** `sega_gt_online_windows.exe` — drop in any writable folder and run.
@@ -82,7 +82,7 @@ On Linux, close the game window to return to the launcher. Closing the launcher 
 
 ### Christmas mode · Holiday Drive
 
-Remember the candy canes over the starting straight? [Official Xbox Magazine Demo Disc 14](https://hiddenpalace.org/Official_Xbox_Magazine_Demo_Disc_14) included *Sega GT 2002: Holiday Drive*. Both the European and US *Sega GT Online* discs contain the decorated track, both custom liveries and A.K.I.O.’s original selection artwork.
+Remember the candy canes over the starting straight? [Official Xbox Magazine Demo Disc 14](https://hiddenpalace.org/Official_Xbox_Magazine_Demo_Disc_14) included *Sega GT 2002: Holiday Drive*. The European, US and Japanese *Sega GT Online* discs all contain the decorated track, both custom liveries and A.K.I.O.’s original selection artwork.
 
 Turn on **Mods → Cars and parts → Christmas mode**, restart the game and open **Quick Battle → Single Race**. Pick one of the three cars, then choose **Green Castle Pass Reverse**, the first course in the list, to race at **Christmas Fort Raceway**. The other tracks are still available.
 
@@ -92,7 +92,7 @@ Turn on **Mods → Cars and parts → Christmas mode**, restart the game and ope
 | **Ford Mustang GT390 · Wind** | **Dodge Charger R/T · Dragon** |
 | ![The blue and white Wind livery on the Mustang GT390](docs/media/holiday-drive-wind.png) | ![The orange and black Dragon livery on the Charger R/T](docs/media/holiday-drive-dragon.png) |
 
-Christmas mode is off by default. When enabled, it applies both liveries throughout the game and takes priority over **Handpick opponents**. You can drive all three cars without a Career save. On both discs, Christmas mode plays `race08.adx` from the regular soundtrack in place of the demo music loop.
+Christmas mode is off by default. When enabled, it applies both liveries throughout the game and takes priority over **Handpick opponents**. You can drive all three cars without a Career save. On every disc, Christmas mode plays `race08.adx` from the regular soundtrack in place of the demo music loop.
 
 ---
 
@@ -192,7 +192,7 @@ Sega picks rivals by a reference lap time stored for each car. Seven cut cars st
 
 ## Building from Source
 
-To play with a **US or European Xbox ISO**, follow [Quick Start](#quick-start). You can skip extraction entirely.
+To play with a **European, US or Japanese Xbox ISO**, follow [Quick Start](#quick-start). You can skip extraction entirely.
 
 Developers building the shared translation from source need `default.xbe` from their own European Sega GT Online Xbox ISO, Python 3 with [`capstone`](https://pypi.org/project/capstone/), CMake 3.24+, and shader compilers.
 
@@ -225,4 +225,4 @@ Output binary: `.local/build-linux/sega_gt_online`.
 
 ## Legal Notice
 
-This repository does **not** contain Sega GT Online, any ISO/disc image, or any original game assets. It provides only the recompilation source code and standalone PC executables to run your own **legally owned European or American (US) Xbox copy**. Not affiliated with SEGA or WOW Entertainment.
+This repository does **not** contain Sega GT Online, any ISO/disc image, or any original game assets. It provides only the recompilation source code and standalone PC executables to run your own **legally owned European, American (US) or Japanese Xbox copy**. Not affiliated with SEGA or WOW Entertainment.

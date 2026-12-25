@@ -140,7 +140,7 @@ def dds_mip0_hash(raw: bytes) -> int:
 
 def main() -> int:
     root = Path(__file__).resolve().parents[2]
-    iso_path = root / "source" / "original" / "sega_gt_online.iso"
+    iso_path = root / "source" / "original" / "sega_gt_online_eu.iso"
     out_dir = root / "hd_textures_wip" / "originals"
     out_dir.mkdir(parents=True, exist_ok=True)
 
