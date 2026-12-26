@@ -13,6 +13,21 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 ---
 
+## ⚠️ Before You Max Out the Graphics
+
+**The defaults are light on purpose:** original Xbox resolution (1×) with Enhanced graphics off. Everything above that is optional and needs a GPU that can handle it.
+
+Running onboard graphics or an ancient PC, maxing everything out, then blaming the port for being slow isn't logical. No port can make your hardware faster.
+
+- **Resolution adds up fast.** 2× draws 4 times the pixels of 1×, 3× draws 9 times and 5× draws 25 times.
+- **Enhanced graphics is for strong gaming PCs.** Aether GI is ray traced and the heaviest option of all.
+- **Onboard or old GPU?** Stay at 1× or 2× and leave Enhanced graphics off.
+- **Gaming laptop?** Make sure Windows runs the game on your NVIDIA or AMD GPU, not the onboard one.
+
+**Running slowly?** Turn Enhanced graphics off, then lower Render resolution. If it's still slow at 1× with everything off, [open an issue](https://github.com/PanosK92/sega_gt_online_recompilation/issues) with your GPU and log, because that's worth looking into.
+
+---
+
 ## Quick Start
 
 **European, American (US) and Japanese Xbox ISOs are supported.** US discs need version 1.80 or later, and Japanese discs need the newest release. You only need one disc image. The launcher [detects the region automatically](analysis/regions.md).
@@ -121,7 +136,7 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | Feature | Details |
 | :--- | :--- |
 | **Graphics API & display** | Native Direct3D 12 (default on Windows) or Vulkan 1.1 or later (Windows & Linux) with Windowed, Borderless, or Fullscreen modes (`Alt+Enter`) |
-| **Scale & upscaling** | Auto or any whole scale from 1× to 12× (`640×480` to `7680×5760`) with pixel dimensions in the launcher, independent 1×–8× mirror scale, DLSS/DLAA, FSR, XeSS, and 2× Frame Generation (DX12) |
+| **Scale & upscaling** | 1× by default, with Auto or any whole scale up to 12× (`640×480` to `7680×5760`) with pixel dimensions in the launcher, independent 1×–8× mirror scale, DLSS/DLAA, FSR, XeSS, and 2× Frame Generation (DX12) |
 | **Aspect & frame rate** | Switch live between 4:3, 16:10, 16:9 and 21:9 with an auto-anchored HUD. Set a 30–1000 FPS cap or run uncapped while physics stay at 60 Hz. |
 | **Live camera & FOV** | Driving FOV (`40°–85°`), speed FOV (`+0°–15°`), chase distance (`-2.0 m` to `+3.0 m`), height (`-0.4 m` to `+1.2 m`), yaw stiffness, look-to-apex (`0°–15°`), hood camera, and 360° right-stick orbit |
 | **Fonts & audio** | 4× re-rasterized HD bitmap fonts, HRTF 3D spatial audio, and Xbox custom soundtrack (`MUSIC` / `ST.DB`) support |
