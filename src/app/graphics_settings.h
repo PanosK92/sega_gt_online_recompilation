@@ -114,7 +114,7 @@ struct GraphicsSettings
     std::string backend = "auto";
     std::string window_mode = "windowed";
     std::filesystem::path settings_file;
-    unsigned resolution_multiplier = 0; // Auto uses the current display height.
+    unsigned resolution_multiplier = 1; // Original Xbox resolution. 0 is Auto, which uses the current display height.
     unsigned mirror_resolution_multiplier = 1;
     unsigned race_frame_limit = 60; // Global display cap; legacy key. Zero uncaps; logic stays at 60 Hz.
     bool vsync = false;

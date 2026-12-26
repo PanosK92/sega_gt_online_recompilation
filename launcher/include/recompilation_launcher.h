@@ -32,7 +32,8 @@ enum class Kind
     slider,
     binding,
     disc,
-    action
+    action,
+    notice // Static text with no control. Mark it transient so it is never saved.
 };
 
 struct Field
@@ -46,6 +47,7 @@ struct Field
     // runs, saved for its next start.
     bool restart = false, live = false, next_start = false, secret = false, wide = false;
     bool caution = false; // Draw the row as an amber warning panel.
+    bool ignores_master = false; // Stays usable in the graphics_master section while that master is off.
     bool opens_window = false; // Action opens a separate settings window.
     bool preparation = false; // Choice shown inside the preparation workspace only.
     bool unavailable = false; // Disabled on this platform (grayed out, non-interactive).

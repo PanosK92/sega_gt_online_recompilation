@@ -651,7 +651,7 @@ struct Launcher
                                    {
                                        return item.key == cfg.graphics_master;
                                    });
-        if (master != fields.end() && &f != &*master && f.category == master->category &&
+        if (master != fields.end() && &f != &*master && !f.ignores_master && f.category == master->category &&
             master->value == "false")
             return true;
         if (!f.depends_on.empty())
@@ -2059,7 +2059,7 @@ struct Launcher
         for (int i : order)
         {
             auto& f = fields[i];
-            if (!inside(f.rect, x, y))
+            if (f.kind == Kind::notice || !inside(f.rect, x, y))
                 continue;
             const auto c = control_rect(f);
             if (f.kind == Kind::choice && f.dropdown)
@@ -2261,23 +2261,27 @@ struct Launcher
             scroll_to(key == VK_END ? max_scroll() : 0);
             return;
         }
-        if (order.empty())
+        std::vector<int> stops;
+        for (int i : order)
+            if (fields[i].kind != Kind::notice)
+                stops.push_back(i);
+        if (stops.empty())
             return;
-        int position = int(std::find(order.begin(), order.end(), focus) - order.begin());
+        int position = int(std::find(stops.begin(), stops.end(), focus) - stops.begin());
         if (key == VK_DOWN || key == VK_UP)
         {
-            if (position >= int(order.size()))
-                position = key == VK_DOWN ? 0 : int(order.size()) - 1;
+            if (position >= int(stops.size()))
+                position = key == VK_DOWN ? 0 : int(stops.size()) - 1;
             else
                 position =
-                    std::clamp(position + (key == VK_DOWN ? 1 : -1), 0, int(order.size()) - 1);
-            focus = order[size_t(position)];
+                    std::clamp(position + (key == VK_DOWN ? 1 : -1), 0, int(stops.size()) - 1);
+            focus = stops[size_t(position)];
             focus_visible = true;
             ensure_visible(fields[focus]);
             animate();
             return;
         }
-        if (position >= int(order.size()))
+        if (position >= int(stops.size()))
             return;
         auto& f = fields[focus];
         if (!editable(f))

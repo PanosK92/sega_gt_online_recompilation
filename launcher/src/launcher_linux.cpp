@@ -866,7 +866,7 @@ int run(const Config& config)
                 {
                     if (item.key == config.graphics_master)
                     {
-                        if (&item != &f && f.category == item.category && item.value == "false")
+                        if (&item != &f && !f.ignores_master && f.category == item.category && item.value == "false")
                             return true;
                         break;
                     }
@@ -1549,9 +1549,9 @@ int run(const Config& config)
                 {
                     const auto button = dropdown_button(f, rc);
                     const bool open = dropdown.field_index == fi;
-                    text.draw(utf8(f.label), rc.x + 14.f, rc.y + 16.f, 14, en ? k_ink : k_muted, true,
+                    text.draw(utf8(f.label), rc.x + 14.f, rc.y + 16.f, 14, f.caution ? k_warn : en ? k_ink : k_muted, true,
                               rc.w - button.w - 36.f, alpha);
-                    text.draw(sum, rc.x + 14.f, rc.y + 48.f, 12, en ? k_muted : k_faint, false, rc.w - 28.f, alpha);
+                    text.draw(sum, rc.x + 14.f, rc.y + 48.f, 12, f.caution ? k_ink : en ? k_muted : k_faint, false, rc.w - 28.f, alpha);
                     fill_rect(renderer, button, open ? k_selected_fill : k_field_fill, alpha);
                     stroke_rect(renderer, button, open ? k_accent : k_border, alpha);
                     const uint32_t ink = en ? k_accent : k_muted;

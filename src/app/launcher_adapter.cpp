@@ -112,7 +112,7 @@ enum Section
 
 const wchar_t* section_names[section_count]{L"Display", L"Graphics", L"Camera",   L"Gameplay", L"Mods",
                                             L"Interface", L"Online", L"Wheel",    L"Maintenance"};
-const wchar_t* section_notes[section_count]{L"Display mode, resolution, frame rate and upscaling",
+const wchar_t* section_notes[section_count]{L"Display mode, frame rate and upscaling",
                                             L"Visual upgrades are in development. Press Ctrl+G to compare in game.",
                                             L"Field of view, chase camera and driving views",
                                             L"Driving, rivals and quality of life",
@@ -146,12 +146,12 @@ const Presentation presentation[]{
     {"graphics", "race_frame_limit", display_section, L"Frame limit", "0 = uncapped, or 30-1000 FPS"},
     {"graphics", "vsync", display_section, L"VSync", "Sync to display refresh rate"},
     {"game", "aspect_ratio", display_section, L"Aspect ratio", "4:3 original, 16:10, 16:9 or 21:9 ultrawide"},
-    {"graphics", "resolution_multiplier", display_section, L"Render resolution", nullptr},
+    {"graphics", "resolution_multiplier", graphics_section, L"Render resolution", nullptr},
     {"graphics", "upscaler", display_section, L"Upscaler", "Auto uses DLSS on NVIDIA, XeSS on Intel and FSR on AMD"},
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
     {"graphics", "frame_generation", display_section, L"Frame generation", "Insert an extra frame between rendered frames"},
     {"graphics", "hdr", display_section, L"HDR", "High dynamic range output"},
-    {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics: strong gaming PCs only", "Toggle all effects without losing your settings"},
+    {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics", "Toggle all effects without losing your settings"},
     {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution", nullptr},
     {"graphics", "pbr", graphics_section, L"PBR materials (WIP)", "More realistic paint, metal and headlights"},
     {"graphics", "ibl", graphics_section, L"Image-based lighting (IBL)", "Light cars using the surrounding scenery"},
@@ -675,11 +675,12 @@ std::wstring summary_of(const Field& f)
     }
     if (f.key == "resolution_multiplier")
     {
-        if (f.value == "auto") return L"Match display height up to 5\u00D7";
+        const std::wstring advice = L". Slow? Lower this first.";
+        if (f.value == "auto") return L"Match display height up to 5\u00D7" + advice;
         if (std::find(f.choices.begin(), f.choices.end(), f.value) == f.choices.end())
             return L"Select Auto or a scale from 1\u00D7 to 12\u00D7";
         const auto size = render_resolution(parse_resolution_multiplier(f.value));
-        return std::to_wstring(size[0]) + L"\u00D7" + std::to_wstring(size[1]);
+        return std::to_wstring(size[0]) + L"\u00D7" + std::to_wstring(size[1]) + (f.value == "1" ? L". Original Xbox resolution, fastest." : advice);
     }
     return f.summary;
 }
@@ -814,8 +815,8 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             { return (find(effect.key).value == "true") == (level >= effect.minimum); }))
             preset.value = preset.choices[level];
     }
-    master.summary = original ? L"Leave this OFF for the smoothest game. ON looks better but is much heavier to run."
-                              : L"This is ON and heavy to run. If the game stutters or feels slow, turn it OFF.";
+    master.summary = original ? L"Off is smoothest. On looks better but is much heavier."
+                              : L"On and heavy to run. If the game feels slow, turn it off.";
     if (original) preset.summary = L"The original look and the best speed. Right for most PCs.";
     else if (preset.value == "medium") preset.summary = L"The lightest upgrade: better materials, lighting and sharpness.";
     else if (preset.value == "high") preset.summary = L"Heavier: adds environment lighting, shadows, ambient occlusion and bloom.";
@@ -828,7 +829,7 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
     for (auto& f : fields)
     {
         f.hidden = false;
-        if (f.category == graphics_section && &f != &master && &f != &preset)
+        if (f.category == graphics_section && &f != &master && &f != &preset && !f.ignores_master)
             f.hidden = original;
         if (f.category == wheel_section && f.key != "enabled")
             f.hidden = !wheel;
@@ -918,9 +919,24 @@ void organize_settings(std::vector<Field>& fields)
     for (auto& f : fields)
         if (f.key == "graphics_upgrades")
         {
-            f.caution = f.wide = true;
-            f.rank = -2; // Above the preset, so the warning is read first.
+            f.rank = -2;
         }
+        else if (f.key == "resolution_multiplier")
+        {
+            f.ignores_master = true;
+            f.rank = 0; // After the preset.
+        }
+
+    Field notice;
+    notice.kind = Kind::notice;
+    notice.section = "launcher";
+    notice.key = "hardware_notice";
+    notice.category = graphics_section;
+    notice.rank = -3; // First row, so the settings it covers sit under it.
+    notice.label = L"Enhanced graphics are off by default for a reason";
+    notice.summary = L"Only touch this section if you know about computers and how strong yours is. Old PC or onboard graphics? Leave it alone.";
+    notice.caution = notice.wide = notice.transient = notice.live = notice.ignores_master = true;
+    fields.push_back(std::move(notice));
     refresh_settings(fields, nullptr);
 }
 
@@ -1069,7 +1085,7 @@ int verify_launcher()
     {
         resolution.value = resolution.choices[n];
         if (resolution.value != std::to_string(n) ||
-            ui.summary(resolution) != std::to_wstring(640 * n) + L"\u00D7" + std::to_wstring(480 * n) ||
+            ui.summary(resolution).find(std::to_wstring(640 * n) + L"\u00D7" + std::to_wstring(480 * n) + L".") != 0 ||
             launch_settings({"graphics.resolution_multiplier=" + resolution.value}).graphics.resolution_multiplier != n)
             throw std::runtime_error("Render resolution dropdown does not match the renderer");
     }
@@ -1124,6 +1140,8 @@ int verify_launcher()
     ui.refresh(view, &preset);
     if (!control_by_key("pbr").hidden || control_by_key("graphics_upgrades").value != "false")
         throw std::runtime_error("Original graphics did not hide inactive controls");
+    if (!visible_setting(view, control_by_key("resolution_multiplier"), false) || !control_by_key("resolution_multiplier").ignores_master)
+        throw std::runtime_error("Render resolution must stay usable with original graphics");
     control_by_key("graphics_upgrades").value = "true";
     ui.refresh(view, nullptr);
     if (preset.value != "custom" || control_by_key("shadows").value != "false")
@@ -1161,7 +1179,7 @@ int verify_launcher()
             (item.key == "graphics_upgrades" && item.value != "false") ||
             (item.key == "backend" && item.value != "auto") ||
             (item.key == "starting_cash" && (item.kind != Kind::text || item.value != "13000" || item.text_limit != 7)) ||
-            (item.key == "resolution_multiplier" && item.value != "auto") ||
+            (item.key == "resolution_multiplier" && item.value != "1") ||
             (item.key == "upscaler" && !item.unavailable && item.value != "auto"))
             throw std::runtime_error("Unexpected startup default for " + item.key);
 
