@@ -17,12 +17,12 @@ Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Origi
 
 **The defaults are light on purpose:** original Xbox resolution (1×) with Enhanced graphics off. Everything above that is optional and needs a GPU that can handle it.
 
-Running onboard graphics or an ancient PC, maxing everything out, then blaming the port for being slow isn't logical. No port can make your hardware faster.
+Maxing everything out on onboard graphics or an ancient PC will absolutely cause stutters.
 
 - **Resolution adds up fast.** 2× draws 4 times the pixels of 1×, 3× draws 9 times and 5× draws 25 times.
 - **Enhanced graphics is for strong gaming PCs.** Aether GI is ray traced and the heaviest option of all.
 - **Onboard or old GPU?** Stay at 1× or 2× and leave Enhanced graphics off.
-- **Gaming laptop?** Make sure Windows runs the game on your NVIDIA or AMD GPU, not the onboard one.
+- **Gaming laptop?** The game asks Windows for your strongest GPU by itself, so there's nothing to set up.
 
 **Running slowly?** Turn Enhanced graphics off, then lower Render resolution. If it's still slow at 1× with everything off, [open an issue](https://github.com/PanosK92/sega_gt_online_recompilation/issues) with your GPU and log, because that's worth looking into.
 
