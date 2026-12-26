@@ -28,6 +28,7 @@ class XboxFiles
 #ifdef _WIN32
     using File = std::unique_ptr<void, decltype(&CloseHandle)>;
     std::map<uint32_t, File> files;
+    std::set<uint32_t> unbuffered_files;
     uint32_t storage_name(const std::string& path, uint32_t parent, bool config, std::wstring& name,
                           UNICODE_STRING& unicode, OBJECT_ATTRIBUTES& attrs,
                           std::filesystem::path* resolved_path = nullptr);

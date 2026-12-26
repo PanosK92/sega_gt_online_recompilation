@@ -28,6 +28,9 @@ namespace
 {
 constexpr std::string_view utility = "\\Device\\Harddisk0\\Partition3";
 constexpr uint32_t config_begin = 8 * 512, config_end = 32 * 512;
+#ifdef _WIN32
+constexpr uint32_t no_intermediate_buffering = 0x8;
+#endif
 std::filesystem::path utility_directory() { return sgt::host::cache_directory() / "xbox-utility"; }
 
 #ifdef _WIN32
@@ -412,15 +415,19 @@ uint32_t XboxFiles::create(Cpu& cpu, const std::string& path, uint32_t parent, b
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreateFile"));
     if (!create_file) throw std::runtime_error("Windows NtCreateFile unavailable");
     const auto attributes = open_only ? 0u : cpu.rd32(sp + 24) & ~0x08u;
+    // Unbuffered Xbox transfers are aligned to its 512-byte sectors. Windows would
+    // reject them with STATUS_INVALID_PARAMETER on drives with 4096-byte sectors.
+    const uint32_t host_options = options & ~no_intermediate_buffering;
     const auto rc = create_file(&result, cpu.rd32(sp + 8) | FILE_READ_ATTRIBUTES | (temporary.empty() ? 0 : DELETE), &attrs, &status,
         size_ptr ? &allocation : nullptr, attributes,
-        cpu.rd32(sp + (open_only ? 20 : 28)), disk_config ? FILE_OPEN_IF : disposition, options | (temporary.empty() ? 0 : FILE_DELETE_ON_CLOSE), nullptr, 0);
+        cpu.rd32(sp + (open_only ? 20 : 28)), disk_config ? FILE_OPEN_IF : disposition, host_options | (temporary.empty() ? 0 : FILE_DELETE_ON_CLOSE), nullptr, 0);
     if (rc < 0 && !temporary.empty()) DeleteFileW(temporary.c_str());
     cpu.wr32(iosb, rc);
     cpu.wr32(iosb + 4, static_cast<uint32_t>(status.Information));
     if (rc >= 0)
     {
         File file(result, CloseHandle);
+        if (options & no_intermediate_buffering) unbuffered_files.insert(next_handle);
         if (!(options & (0x10 | 0x20))) overlapped_files.insert(next_handle);
         if (disk_config)
         {
@@ -653,6 +660,8 @@ uint32_t XboxFiles::query(Cpu& cpu)
     const auto submitted = query_file(it->second.get(), &status, info,
         (std::min)(cpu.rd32(sp + 16), static_cast<uint32_t>(sizeof(info))), static_cast<FILE_INFORMATION_CLASS>(type));
     const auto rc = complete_io(submitted, it->second.get(), status);
+    // FileModeInformation still reports the mode the game asked for.
+    if (rc >= 0 && type == 16 && unbuffered_files.contains(it->first)) info[0] |= no_intermediate_buffering;
     if (rc >= 0) std::memcpy(cpu.host(cpu.rd32(sp + 12)), info, status.Information);
     cpu.wr32(iosb, rc);
     cpu.wr32(iosb + 4, static_cast<uint32_t>(status.Information));
@@ -993,6 +1002,9 @@ bool XboxFiles::close(uint32_t handle)
 {
     storage_scans.erase(handle);
     overlapped_files.erase(handle);
+#ifdef _WIN32
+    unbuffered_files.erase(handle);
+#endif
     disk_config_handles.erase(handle);
     file_paths.erase(handle);
     if (handle == disc_handle && disc_open) { disc_open = false; return true; }
