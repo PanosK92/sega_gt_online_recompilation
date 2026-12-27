@@ -2,7 +2,7 @@
 
 ![Gold Ford GT at Blue Steel Speedway in Sega GT Online with Aether GI and optical depth of field](docs/media/compare-dof-on.png)
 
-Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Original Xbox) — original Xbox game logic statically translated to C++, paired with a modern **Direct3D 12 & Vulkan** renderer, optional **[Aether GI](docs/lighting.md)** on Direct3D 12, **Photo Mode**, **Custom Paint Studio**, **Parts Shop Live Dyno**, **Career Randomizer**, **DualSense & wheel rigs**, and **System Link** in one self-updating executable.
+Standalone native **Windows & Linux** recompilation of **Sega GT Online** (Original Xbox) — original Xbox game logic statically translated to C++, paired with a modern **Direct3D 12 & Vulkan** renderer, **DLSS, FSR and XeSS** upscaling with **frame generation up to x6**, optional **[Aether GI](docs/lighting.md)** with **DLSS Ray Reconstruction** on Direct3D 12, **Photo Mode**, **Custom Paint Studio**, **Parts Shop Live Dyno**, **Career Randomizer**, **DualSense & wheel rigs**, and **System Link** in one self-updating executable.
 
 [![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-d5f49b?style=for-the-badge&logo=github&logoColor=131b10)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)
@@ -126,7 +126,8 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | :--- | :--- |
 | **PBR & lighting** | Clear-coat metallic car paint, inferred PBR materials, per-pixel track lighting, dynamic headlights, and live environment IBL |
 | **OEM Factory Car Paints** | All 813 paint slots across 175 cars upgraded to authentic manufacturer colors with per-paint PBR finishes (Solid Gloss, Classic Enamel, Metallic, Pearlescent, Deep Metallic, Polished Alloy, Race Gloss) and live Car Shop color name & finish labels beside the swatch (`Graphics → OEM car paints`) |
-| **AO & GI** | Independent CORTAO ambient occlusion and optional experimental [Aether GI](docs/lighting.md) with multi-bounce diffuse lighting, adaptive screen probes and ray-traced reflections (Direct3D 12, DXR 1.1), with optional DLSS Ray Reconstruction on RTX GPUs |
+| **AO & GI** | Independent CORTAO ambient occlusion and optional experimental [Aether GI](docs/lighting.md) with multi-bounce diffuse lighting, adaptive screen probes and ray-traced reflections (Direct3D 12, DXR 1.1) |
+| **DLSS Ray Reconstruction** | NVIDIA's AI denoiser for Aether GI, made to reduce noise in ray-traced lighting and reflections. Needs an RTX GPU, Direct3D 12 and the DLSS upscaler |
 | **Shadows & SSR** | Cascaded sun shadows, dedicated player-car shadow map, headlight shadows, contact shadows, and screen-space reflections |
 | **Post-processing** | Volumetric sun shafts, 16-bit HDR + GT7 tone mapping, auto-exposure, bloom, radial wheel motion blur, optical circular bokeh DoF, and FidelityFX CAS |
 | **HD Texture Pack (optional)** | Curated PBR surfaces (all track roads, curbs, shoulders, grass, gravel, snow, showroom, garage, tires) and 2,368 remastered core UI/HUD/menus in BC7/BC5 |
@@ -136,7 +137,9 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | Feature | Details |
 | :--- | :--- |
 | **Graphics API & display** | Native Direct3D 12 (default on Windows) or Vulkan 1.1 or later (Windows & Linux) with Windowed, Borderless, or Fullscreen modes (`Alt+Enter`) |
-| **Scale & upscaling** | 1× by default, with Auto or any whole scale up to 12× (`640×480` to `7680×5760`) with pixel dimensions in the launcher, independent 1×–8× mirror scale, DLSS/DLAA, FSR and XeSS. Frame generation (DX12) comes from the active upscaler: DLSS up to x6 on RTX 50 or x2 on RTX 40, XeSS x2 or more on Intel GPUs that support it, and FSR x2 |
+| **Render scale** | 1× by default, with Auto or any whole scale up to 12× (`640×480` to `7680×5760`) with pixel dimensions in the launcher, plus an independent 1×–8× mirror scale |
+| **DLSS, FSR & XeSS** | All three upscalers on Direct3D 12, including DLAA. Auto picks DLSS on NVIDIA, XeSS on Intel and FSR on AMD |
+| **Frame generation up to x6** | One setting that uses your upscaler's own technology on Direct3D 12: DLSS up to x6 on RTX 50 or x2 on RTX 40, XeSS up to x4 on supported Intel GPUs or x2 elsewhere, and FSR x2. The launcher only offers what your setup supports |
 | **Aspect & frame rate** | Switch live between 4:3, 16:10, 16:9 and 21:9 with an auto-anchored HUD. Set a 30–1000 FPS cap or run uncapped while physics stay at 60 Hz. |
 | **Live camera & FOV** | Driving FOV (`40°–85°`), speed FOV (`+0°–15°`), chase distance (`-2.0 m` to `+3.0 m`), height (`-0.4 m` to `+1.2 m`), yaw stiffness, look-to-apex (`0°–15°`), hood camera, and 360° right-stick orbit |
 | **Fonts & audio** | 4× re-rasterized HD bitmap fonts, HRTF 3D spatial audio, and Xbox custom soundtrack (`MUSIC` / `ST.DB`) support |

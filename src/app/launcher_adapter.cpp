@@ -151,7 +151,6 @@ const Presentation presentation[]{
     {"graphics", "upscaler", display_section, L"Upscaler", "Auto uses DLSS on NVIDIA, XeSS on Intel and FSR on AMD"},
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
     {"graphics", "frame_generation", display_section, L"Frame generation", "Uses your upscaler's own: DLSS (RTX 40 and 50), XeSS or FSR"},
-    {"graphics", "frame_generation_multiplier", display_section, L"Frame generation multiplier", "Displayed frames per rendered frame. Auto fits your display"},
     {"graphics", "hdr", display_section, L"HDR", "High dynamic range output"},
     {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics", "Toggle all effects without losing your settings"},
     {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution", nullptr},
@@ -288,25 +287,17 @@ void present(Field& f, int index)
     }
     if (f.key == "frame_generation")
     {
+        f.choices = {"off", "auto", "2", "3", "4", "5", "6"};
         f.depends_on = "upscaler";
         f.depends_off = "off";
-    }
-    if (f.key == "frame_generation_multiplier")
-    {
-        f.choices = {"auto", "2", "3", "4", "5", "6"};
-        f.depends_on = "frame_generation";
-#ifndef _WIN32
-        f.unavailable = true;
-        f.summary = L"Unavailable on Linux (requires Direct3D 12)";
-#endif
     }
 #ifndef _WIN32
     if (f.key == "frame_generation")
     {
         f.unavailable = true;
         f.summary = L"Unavailable on Linux (requires Direct3D 12)";
-        f.initial = "false";
-        f.value = "false";
+        f.initial = "off";
+        f.value = "off";
     }
     if (f.key == "path_traced_gi")
     {
@@ -622,7 +613,12 @@ std::vector<Field> restore()
     for (auto& f : fields)
     {
         if (auto it = values.find(f.section + "." + f.key); it != values.end())
+        {
             f.value = it->second;
+            // Frame generation used to be a toggle.
+            if (f.key == "frame_generation" && (f.value == "true" || f.value == "false"))
+                f.value = f.value == "true" ? "auto" : "off";
+        }
         else if (f.section == "graphics" && f.key == "gtao")
         {
             if (auto old = values.find("graphics.screen_space_lighting"); old != values.end())
@@ -655,7 +651,7 @@ std::wstring segment_label(const Field& f, const std::string& value)
     if (f.key == "aspect_ratio")
         return value == "0" ? L"4:3" : value == "3" ? L"16:10" : value == "1" ? L"16:9" : L"21:9";
     if (value == "auto" && f.section == "graphics") return L"Auto";
-    if (f.key == "resolution_multiplier" || f.key == "mirror_resolution_multiplier" || f.key == "frame_generation_multiplier")
+    if (f.key == "resolution_multiplier" || f.key == "mirror_resolution_multiplier" || (f.key == "frame_generation" && value != "off"))
         return wide(value) + L"\u00D7";
     if (value == "dlss")
         return L"DLSS";
@@ -858,21 +854,24 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
     const unsigned most_frames = frame_generation::maximum_multiplier(upscaler);
     auto& generation = find("frame_generation");
     generation.unavailable = false;
-    generation.summary = most_frames > 1 || upscaler == "off" ? L"Uses your upscaler's own: DLSS (RTX 40 and 50), XeSS or FSR"
+    generation.summary = most_frames > 1 ? L"Auto fits your display. Up to " + std::to_wstring(most_frames) + L"\u00D7 with this upscaler"
                                          : L"DLSS frame generation needs an RTX 40 or 50. Choose FSR or XeSS as the upscaler instead";
-    if (most_frames > 1)
+    // The setting is hidden without an upscaler, so keep the choice for when one returns.
+    if (upscaler != "off")
     {
-        auto& multiplier = find("frame_generation_multiplier");
-        multiplier.choices = {"auto"};
+        generation.choices = {"off"};
+        if (most_frames > 1)
+        {
+            generation.choices.push_back("auto");
+        }
         for (unsigned frames = 2; frames <= most_frames; ++frames)
         {
-            multiplier.choices.push_back(std::to_string(frames));
+            generation.choices.push_back(std::to_string(frames));
         }
-        if (std::find(multiplier.choices.begin(), multiplier.choices.end(), multiplier.value) == multiplier.choices.end())
+        if (std::find(generation.choices.begin(), generation.choices.end(), generation.value) == generation.choices.end())
         {
-            multiplier.value = multiplier.choices.back();
+            generation.value = generation.choices.back();
         }
-        multiplier.summary = L"Displayed frames per rendered frame. Auto fits your display, up to " + std::to_wstring(most_frames) + L"\u00D7 with this upscaler";
     }
 #endif
     for (auto& f : fields)
@@ -887,13 +886,6 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             f.hidden = true;
         if (f.key == "upscaler" || f.key == "upscaler_mode" || f.key == "frame_generation" || f.key == "path_traced_gi")
             f.hidden |= vulkan || f.unavailable;
-#ifdef _WIN32
-        if (f.key == "frame_generation_multiplier")
-            f.hidden |= vulkan || most_frames < 2;
-#else
-        if (f.key == "frame_generation_multiplier")
-            f.hidden |= f.unavailable;
-#endif
         if (f.key == "ray_reconstruction")
             f.hidden |= !dlss || f.unavailable;
         // Preserve the preferred SSR setting when temporarily using ray tracing.
@@ -948,7 +940,7 @@ void organize_settings(std::vector<Field>& fields)
     };
 
     group(display_section, "advanced_display", L"Advanced display", L"Graphics API, HDR, sync and upscaling",
-          {"backend", "vsync", "hdr", "upscaler", "upscaler_mode", "frame_generation", "frame_generation_multiplier"});
+          {"backend", "vsync", "hdr", "upscaler", "upscaler_mode", "frame_generation"});
     group(graphics_section, "materials_lighting", L"Materials and lighting", L"Paint, shading, shadows, reflections and ray tracing",
           {"pbr", "ibl", "per_pixel_lighting", "factory_paints", "shadows", "gtao", "ssr", "path_traced_gi", "ray_reconstruction"});
     group(graphics_section, "image_effects", L"Image and effects", L"Mirrors, filtering, sun shafts, tone mapping and focus",
@@ -1216,15 +1208,13 @@ int verify_launcher()
         if (frame_generation::maximum_multiplier(limit.upscaler, limit.vendor, limit.adapter) != limit.most)
             throw std::runtime_error(std::string("Wrong frame generation limit for ") + limit.upscaler);
     }
-    auto& multiplier_choice = control_by_key("frame_generation_multiplier");
-    control_by_key("frame_generation").value = "true";
-    multiplier_choice.value = "6";
+    auto& generation_choice = control_by_key("frame_generation");
+    generation_choice.value = "6";
     upscaler_choice.value = "fsr";
     ui.refresh(view, &upscaler_choice);
-    if (multiplier_choice.hidden || multiplier_choice.value != "2" || multiplier_choice.choices != std::vector<std::string>{"auto", "2"})
-        throw std::runtime_error("The frame generation multiplier did not follow the upscaler");
-    control_by_key("frame_generation").value = "false";
-    multiplier_choice.value = "auto";
+    if (generation_choice.hidden || generation_choice.value != "2" || generation_choice.choices != std::vector<std::string>{"off", "auto", "2"})
+        throw std::runtime_error("The frame generation choices did not follow the upscaler");
+    generation_choice.value = "off";
     upscaler_choice.value = previous_upscaler;
     control_by_key("path_traced_gi").value = "false";
     ui.refresh(view, nullptr);
@@ -1300,7 +1290,7 @@ int verify_launcher()
         else if (field.key == "upscaler_mode")
             field.value = "ultra_performance";
         else if (field.key == "frame_generation")
-            field.value = "true";
+            field.value = "4";
         else if (field.key == "race_extra_laps")
             field.value = "5";
         else if (field.key == "camera_fov")
@@ -1324,7 +1314,7 @@ int verify_launcher()
     {
         if (field.kind == Kind::disc) field.value = utf8(test_disc.wstring());
         else if (field.kind == Kind::toggle) field.value = field.initial == "true" ? "false" : "true";
-        else if (field.key == "frame_generation_multiplier") field.value = "2"; // Higher values depend on the upscaler and GPU.
+        else if (field.key == "frame_generation") field.value = "2"; // Higher values depend on the upscaler and GPU.
         else if (field.kind == Kind::choice)
             field.value = field.initial == field.choices.back() ? field.choices.front() : field.choices.back();
         else if (field.kind == Kind::slider)
@@ -1407,21 +1397,21 @@ int verify_launcher()
     std::printf("Windows Play command passed all %zu launcher choices with non-default values.\n", profile.size());
 
     const auto saved_path = test_directory / "launcher.ini";
-    std::ofstream(saved_path) << "[game]\nrealistic_car_physics = true\n[graphics]\ninferred_pbr_materials = false\nfxaa = true\ndynamic_reflections = false\nframe_generation = true\n";
+    std::ofstream(saved_path) << "[game]\nrealistic_car_physics = true\n[graphics]\ninferred_pbr_materials = false\nfxaa = true\ndynamic_reflections = false\nframe_generation = true\nframe_generation_multiplier = auto\n";
     save(saved_fields, saved_path);
     std::ifstream imported(saved_path);
     const auto stored = read_values(imported);
     if (stored.count("graphics.inferred_pbr_materials") || stored.count("graphics.fxaa") ||
         stored.count("graphics.dynamic_reflections") ||
         stored.at("graphics.pbr") != "true" ||
-        stored.count("game.realistic_car_physics") || stored.at("graphics.frame_generation") != "true")
+        stored.count("game.realistic_car_physics") || stored.at("graphics.frame_generation") != "4" || stored.count("graphics.frame_generation_multiplier"))
         throw std::runtime_error("Legacy settings migration failed");
     auto saved = load_pc_settings(saved_path, true, false);
     if (saved.online_name != "Panos" || saved.graphics.aspect_ratio != AspectRatio::wide_16_10 ||
         saved.graphics.gameplay.starting_cash != 9999 ||
         saved.graphics.mirror_resolution_multiplier != 8 || saved.graphics.race_frame_limit != 143 ||
         !saved.graphics.vsync || saved.graphics.window_mode != "borderless" ||
-        saved.graphics.upscaler_mode != "ultra_performance" || !saved.graphics.frame_generation ||
+        saved.graphics.upscaler_mode != "ultra_performance" || !saved.graphics.frame_generation || saved.graphics.frame_generation_multiplier != 4 ||
         saved.graphics.gameplay.race_extra_laps != 5 || saved.graphics.fxaa ||
         !saved.graphics.dynamic_reflections ||
         saved.graphics.gameplay.camera_fov != 72 || saved.graphics.gameplay.camera_speed_fov != 8 ||
@@ -1456,6 +1446,9 @@ int verify_launcher()
         GraphicsSettings::automatic_scale(1440, 8192) != 3 ||
         GraphicsSettings::automatic_scale(2160, 4096) != 2)
         throw std::runtime_error("Automatic display defaults failed");
+    const auto old_toggle = launch_settings({"graphics.frame_generation=true"});
+    if (!old_toggle.graphics.frame_generation || old_toggle.graphics.frame_generation_multiplier != 0)
+        throw std::runtime_error("The old frame generation toggle did not become automatic");
     const auto occlusion = launch_settings({"graphics.shadows=false", "graphics.gtao=true"});
     if (!occlusion.graphics.gtao || occlusion.graphics.shadows)
         throw std::runtime_error("Shadows and ambient occlusion must remain independent");

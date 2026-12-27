@@ -329,7 +329,7 @@ swapchain hooks and each vendor has one backend file beside it.
 | XeSS | x2, or the maximum the driver reports on Intel GPUs |
 | FSR | x2 |
 
-`frame_generation_multiplier = auto` divides the display's refresh rate by
+`frame_generation` is `off`, `auto` or `2` to `6`. `auto` divides the display's refresh rate by
 the race frame limit. DLSS and XeSS do not accept scRGB swapchains, so with
 HDR on a final pass encodes the frame as HDR10. DLSS stops generating while
 the window is in the background. `SGT_FRAMEGEN_LOG=1` prints the vendor logs.

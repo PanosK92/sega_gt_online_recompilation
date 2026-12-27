@@ -59,7 +59,6 @@ struct BoolGraphicsKey
 
 constexpr BoolGraphicsKey graphics_bool_keys[]{
     {"graphics_upgrades", &GraphicsSettings::graphics_upgrades},
-    {"frame_generation", &GraphicsSettings::frame_generation},
     {"pbr", &GraphicsSettings::pbr},
     {"ibl", &GraphicsSettings::ibl},
     {"per_pixel_lighting", &GraphicsSettings::per_pixel_lighting},
@@ -466,7 +465,7 @@ void parse_graphics_setting(ParseState& s, const std::string& section, const std
         (void)s.parse_bool(key, value);
         return;
     }
-    if (key == "modern_lighting" || key == "texture_delighting" ||
+    if (key == "modern_lighting" || key == "texture_delighting" || key == "frame_generation_multiplier" ||
         contains_key(retired_occlusion_keys, std::size(retired_occlusion_keys), key))
         return;
     if (contains_key(retired_graphics_bool_keys, std::size(retired_graphics_bool_keys), key))
@@ -509,12 +508,14 @@ void parse_graphics_setting(ParseState& s, const std::string& section, const std
         s.result.graphics.race_frame_limit = limit;
         return;
     }
-    if (key == "frame_generation_multiplier")
+    if (key == "frame_generation")
     {
         s.require_unique(key, key);
-        if (!one_of(value, {"auto", "2", "3", "4", "5", "6"}))
-            s.fail("frame_generation_multiplier must be auto or 2 to 6");
-        s.result.graphics.frame_generation_multiplier = value == "auto" ? 0u : unsigned(value[0] - '0');
+        // Older files stored a toggle here.
+        if (!one_of(value, {"off", "auto", "2", "3", "4", "5", "6", "true", "false"}))
+            s.fail("frame_generation must be off, auto or 2 to 6");
+        s.result.graphics.frame_generation = value != "off" && value != "false";
+        s.result.graphics.frame_generation_multiplier = value.size() == 1 ? unsigned(value[0] - '0') : 0u;
         return;
     }
     if (key == "mirror_resolution_multiplier")
