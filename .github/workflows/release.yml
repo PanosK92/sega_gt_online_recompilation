@@ -216,8 +216,8 @@ jobs:
           path: |
             .local/dlss-sdk
             .local/fsr-sdk
-            .local/fsr-fg-sdk
             .local/xess-sdk
+            .local/streamline-sdk
           key: upscalers-v2-${{ hashFiles('tools/fetch-*.cmake') }}
 
       - name: Configure Windows release

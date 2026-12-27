@@ -3833,6 +3833,7 @@ void XboxGraphics::poll_interpolation(std::ostream& log, bool idle_wait)
             return;
     }
 
+    sgt::host::frame_generation::begin_frame();
     const uint64_t t0 = SDL_GetTicksNS();
     if (need_replay && !rec.scanout_blanked)
     {

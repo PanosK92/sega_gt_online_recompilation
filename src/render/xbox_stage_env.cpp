@@ -848,15 +848,24 @@ void XboxGraphics::reap_retired_temporal()
     }
 }
 
+bool XboxGraphics::wants_ray_reconstruction() const
+{
+    return !ray_reconstruction_failed && temporal_provider == "dlss" &&
+        sgt::host::renderer_path_traced_gi(renderer) && sgt::host::renderer_ray_reconstruction(renderer) &&
+        (!rtgi || rtgi->supported());
+}
+
 void XboxGraphics::start_temporal_async(unsigned width, unsigned height)
 {
     if (!device || !width || !height || temporal_provider == "off") return;
     const bool rev_z = display_reversed_depth();
+    const bool want_rr = wants_ray_reconstruction();
     if (pending_temporal &&
         pending_temporal->width == width && pending_temporal->height == height &&
         pending_temporal->provider == temporal_provider &&
         pending_temporal->mode == temporal_mode &&
-        pending_temporal->reversed_depth == rev_z)
+        pending_temporal->reversed_depth == rev_z &&
+        pending_temporal->ray_reconstruction == want_rr)
     {
         return;
     }
@@ -876,7 +885,8 @@ void XboxGraphics::start_temporal_async(unsigned width, unsigned height)
     task.provider = provider;
     task.mode = mode;
     task.reversed_depth = rev_z;
-    task.future = std::async(std::launch::async, [gpu, width, height, provider, mode, rev_z]() -> AsyncTemporalResult
+    task.ray_reconstruction = want_rr;
+    task.future = std::async(std::launch::async, [gpu, width, height, provider, mode, rev_z, want_rr]() -> AsyncTemporalResult
     {
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -890,7 +900,7 @@ void XboxGraphics::start_temporal_async(unsigned width, unsigned height)
         try
         {
             result.upscaler = std::make_unique<sgt::host::TemporalUpscaler>(
-                gpu, int(width), int(height), true, provider, mode, rev_z, false);
+                gpu, int(width), int(height), true, provider, mode, rev_z, false, want_rr);
         }
         catch (...)
         {
@@ -1368,13 +1378,19 @@ void XboxGraphics::stop_background_warmup()
     }
 }
 
+// Diffuse albedo, specular albedo, world normal with roughness, reflection hit distance.
+constexpr SDL_GPUTextureFormat ray_guide_formats[4]{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT};
+
 bool XboxGraphics::ensure_temporal(unsigned width, unsigned height, std::ostream& log)
 {
     constexpr SDL_GPUTextureFormat formats[]{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
         SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
-        SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT};
+        SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+        ray_guide_formats[0], ray_guide_formats[1], ray_guide_formats[2], ray_guide_formats[3]};
     reap_retired_temporal();
-    if (width != temporal_width || height != temporal_height || !temporal)
+    const bool want_rr = wants_ray_reconstruction();
+    if (width != temporal_width || height != temporal_height || !temporal || want_rr != temporal_wants_rr)
     {
         if (temporal_provider == "off") return false;
         const bool rev_z = display_reversed_depth();
@@ -1382,7 +1398,8 @@ bool XboxGraphics::ensure_temporal(unsigned width, unsigned height, std::ostream
             pending_temporal->width != width || pending_temporal->height != height ||
             pending_temporal->provider != temporal_provider ||
             pending_temporal->mode != temporal_mode ||
-            pending_temporal->reversed_depth != rev_z)
+            pending_temporal->reversed_depth != rev_z ||
+            pending_temporal->ray_reconstruction != want_rr)
         {
             start_temporal_async(width, height);
         }
@@ -1408,6 +1425,7 @@ bool XboxGraphics::ensure_temporal(unsigned width, unsigned height, std::ostream
         temporal_width = width;
         temporal_height = height;
         temporal_frame = 0;
+        temporal_wants_rr = want_rr;
         last_gpu_pass = "ensure_temporal";
         temporal = std::move(completed.upscaler);
         if (!temporal || !temporal->active())
@@ -1429,6 +1447,7 @@ bool XboxGraphics::ensure_temporal(unsigned width, unsigned height, std::ostream
         }
         for (unsigned i = 0; i < temporal_textures.size(); ++i)
         {
+            if (i > 4 && !temporal->ray_reconstruction()) break;
             const bool output = i == 4;
             SDL_GPUTextureCreateInfo info{};
             info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -1444,9 +1463,90 @@ bool XboxGraphics::ensure_temporal(unsigned width, unsigned height, std::ostream
     return temporal && temporal->active();
 }
 
+void XboxGraphics::write_ray_reconstruction_guides(SDL_GPUTexture* depth, const RayReconstructionInputs& inputs,
+    sgt::host::RayReconstructionGuides& guides)
+{
+    if (!rr_guides_pipeline)
+    {
+        auto vs = load_shader(device, "fxaa", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+        auto fs = load_shader(device, "xbox_rr_guides", SDL_GPU_SHADERSTAGE_FRAGMENT, 6);
+        SDL_GPUColorTargetDescription targets[4]{};
+        for (unsigned i = 0; i < 4; ++i) targets[i].format = ray_guide_formats[i];
+        SDL_GPUGraphicsPipelineCreateInfo pipeline{};
+        pipeline.vertex_shader = vs.get();
+        pipeline.fragment_shader = fs.get();
+        pipeline.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipeline.target_info.color_target_descriptions = targets;
+        pipeline.target_info.num_color_targets = 4;
+        rr_guides_pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipeline);
+        if (!rr_guides_pipeline) throw std::runtime_error(SDL_GetError());
+    }
+    const auto& m = current_camera.projection;
+    const auto& inv = current_inv_view;
+    const float sx = std::copysign(1.f, m[0]), sy = std::copysign(1.f, m[5]), sz = std::copysign(1.f, m[11]);
+    // Match the viewport offset the vertex shader applies. Only the depth reconstruction needs the jitter.
+    const float offset_x = current_size_scale[0] > 0.f && std::abs(current_viewport_offset[0]) < 4.f
+        ? 2.f * current_viewport_offset[0] / current_size_scale[0] : 0.f;
+    const float offset_y = current_size_scale[1] > 0.f && std::abs(current_viewport_offset[1]) < 4.f
+        ? -2.f * current_viewport_offset[1] / current_size_scale[1] : 0.f;
+    const bool jittered = jitter_frame == guest_frame;
+    const bool material = inputs.pbr_spec && inputs.surface;
+    const std::array<float, 4> constants[]{
+        inputs.clip_zw,
+        {std::abs(m[0] / m[11]), std::abs(m[5] / m[11]),
+         m[8] / m[11] + offset_x + (jittered ? current_jitter_ndc[0] : 0.f),
+         m[9] / m[11] + offset_y + (jittered ? current_jitter_ndc[1] : 0.f)},
+        {sx, sy, sz, float((material ? 1 : 0) | (inputs.reflections ? 2 : 0))},
+        {current_camera.view[4] * sx, current_camera.view[5] * sy, current_camera.view[6] * sz, inputs.sun[3]},
+        {inputs.sun[0] * sx, inputs.sun[1] * sy, inputs.sun[2] * sz, 0.f},
+        {inv[0], inv[4], inv[8], inv[12]},
+        {inv[1], inv[5], inv[9], inv[13]},
+        {inv[2], inv[6], inv[10], inv[14]}};
+    auto* command = draw_commands();
+    SDL_GPUColorTargetInfo targets[4]{};
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        targets[i].texture = temporal_textures[5 + i];
+        targets[i].load_op = SDL_GPU_LOADOP_DONT_CARE;
+        targets[i].store_op = SDL_GPU_STOREOP_STORE;
+    }
+    auto* pass = SDL_BeginGPURenderPass(command, targets, 4, nullptr);
+    if (!pass) throw std::runtime_error(SDL_GetError());
+    const SDL_GPUTextureSamplerBinding bindings[]{
+        {inputs.scene, point_sampler()},
+        {depth, point_sampler()},
+        {inputs.geometry, point_sampler()},
+        {material ? inputs.pbr_spec : inputs.scene, point_sampler()},
+        {material ? inputs.surface : inputs.scene, point_sampler()},
+        {inputs.reflections ? inputs.reflections : inputs.scene, point_sampler()}};
+    SDL_BindGPUGraphicsPipeline(pass, rr_guides_pipeline);
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 6);
+    SDL_PushGPUFragmentUniformData(command, 0, constants, sizeof(constants));
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+
+    guides.diffuse_albedo = temporal_textures[5];
+    guides.specular_albedo = temporal_textures[6];
+    guides.normal_roughness = temporal_textures[7];
+    guides.hit_distance = temporal_textures[8];
+    guides.world_to_view = current_camera.view;
+    // Depth can be drawn reversed, so take its two rows from the depth buffer.
+    // Divide out the Xbox clip scale to make clip w the view distance.
+    guides.view_to_clip = m;
+    guides.view_to_clip[8] += offset_x * m[11];
+    guides.view_to_clip[9] += offset_y * m[11];
+    guides.view_to_clip[10] = inputs.clip_zw[0];
+    guides.view_to_clip[11] = inputs.clip_zw[1];
+    guides.view_to_clip[14] = inputs.clip_zw[2];
+    guides.view_to_clip[15] = inputs.clip_zw[3];
+    const float clip_scale = 1.f / std::abs(inputs.clip_zw[1]);
+    for (float& value : guides.view_to_clip) value *= clip_scale;
+}
+
 SDL_GPUTexture* XboxGraphics::reconstruct_scene(SDL_GPUTexture* color, SDL_GPUTexture* depth,
     unsigned width, unsigned height, const std::array<float, 4>& mirror_rect, std::ostream& log,
-    const sgt::host::ScreenSpaceReflections::PassCheckpoint& checkpoint)
+    const sgt::host::ScreenSpaceReflections::PassCheckpoint& checkpoint,
+    const RayReconstructionInputs* ray_inputs)
 {
     constexpr SDL_GPUTextureFormat formats[]{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
         SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
@@ -1512,6 +1612,13 @@ SDL_GPUTexture* XboxGraphics::reconstruct_scene(SDL_GPUTexture* color, SDL_GPUTe
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
     if (checkpoint) command = checkpoint("temporal.prepare");
+    const bool use_rays = temporal->ray_reconstruction() && ray_inputs;
+    sgt::host::RayReconstructionGuides guides;
+    if (use_rays)
+    {
+        write_ray_reconstruction_guides(depth, *ray_inputs, guides);
+        if (checkpoint) command = checkpoint("temporal.rr_guides");
+    }
     const auto& m = current_camera.projection;
     const float fov = 2.f * std::atan(std::abs(m[11] / m[5]));
     float near_z = std::abs(m[10]) > 1e-6f ? std::abs(m[14] / m[10]) : .1f;
@@ -1522,14 +1629,23 @@ SDL_GPUTexture* XboxGraphics::reconstruct_scene(SDL_GPUTexture* color, SDL_GPUTe
         far_z = 1000.f;
     }
     if (!temporal->evaluate(command, temporal_textures[0], temporal_textures[1], temporal_textures[2],
-                            temporal_textures[3], temporal_textures[4], jitter, fov, near_z, far_z))
+                            temporal_textures[3], temporal_textures[4], jitter, fov, near_z, far_z,
+                            use_rays ? &guides : nullptr))
     {
+        if (temporal->ray_reconstruction())
+        {
+            // The next frame starts loading DLSS Super Resolution instead.
+            ray_reconstruction_failed = true;
+            log << "DLSS Ray Reconstruction failed. Using DLSS Super Resolution.\n" << std::flush;
+            return nullptr;
+        }
         log << temporal_provider << " evaluation failed. Using configured spatial filtering.\n" << std::flush;
         temporal_provider = "off";
         return nullptr;
     }
     if (!temporal_frame)
-        log << "Xbox scene reconstructed with " << temporal_provider << " " << temporal_mode << ": "
+        log << "Xbox scene reconstructed with " << temporal_provider << " " << temporal_mode
+            << (use_rays ? " and Ray Reconstruction: " : ": ")
             << temporal->render_width() << "x" << temporal->render_height() << " -> "
             << width << "x" << height << ".\n" << std::flush;
     temporal_frame = guest_frame;

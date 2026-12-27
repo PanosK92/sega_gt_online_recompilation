@@ -317,6 +317,29 @@ unused flare depth gave most of the gain. The mirror costs about 0.2 ms.
 Restoring the original car detail caps left the draw count unchanged, and
 whole-program optimization gave no gain.
 
+### Vendor frame generation
+
+`frame_generation` uses the technology of the active upscaler, so it needs
+an upscaler and Direct3D 12. `render/frame_generation.cpp` owns the SDL
+swapchain hooks and each vendor has one backend file beside it.
+
+| Upscaler | Limit |
+| --- | --- |
+| DLSS | x6 on RTX 50, x2 on RTX 40, unavailable on older cards |
+| XeSS | x2, or the maximum the driver reports on Intel GPUs |
+| FSR | x2 |
+
+`frame_generation_multiplier = auto` divides the display's refresh rate by
+the race frame limit. DLSS and XeSS do not accept scRGB swapchains, so with
+HDR on a final pass encodes the frame as HDR10. DLSS stops generating while
+the window is in the background. `SGT_FRAMEGEN_LOG=1` prints the vendor logs.
+
+### Ray Reconstruction
+
+`ray_reconstruction` replaces the Aether GI denoisers with NVIDIA's model.
+It needs an RTX GPU, Aether GI and the DLSS upscaler. If the model cannot
+start, the game returns to DLSS Super Resolution and the usual denoisers.
+
 ### Frame generation under GPU load
 
 On D3D12, SDL submits the frame before waiting for the FSR presenter

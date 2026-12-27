@@ -254,7 +254,15 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     // Mirror-sharp reflection for clearcoat/chrome/glass; tight GGX lobe for satin paint & floors.
     float3 R = reflect(-V, worldN);
-    if (rawRough > 0.16)
+    if (ray_reconstruction != 0u)
+    {
+        // Ray Reconstruction resolves the full lobe from one random ray per frame.
+        uint noise = rtgiWhiteNoiseSeed(px, frameFlags.x + 0x51u);
+        float2 u = float2(pcg_random(noise), pcg_random(noise) * 0.95);
+        float3 ggxR = reflect(-V, rtgiSampleGgxHalf(worldN, rawRough, u));
+        if (dot(ggxR, worldN) > 0.02) R = rtgiSafeNormalize(ggxR, R);
+    }
+    else if (rawRough > 0.16)
     {
         // This pass has only a spatial resolve. Keep its sampling pattern stable.
         float2 u = rtgiQuasiRand2(px, 0u, 7u);
@@ -280,6 +288,11 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         float3 reflRad = rtgiShadeReflHit(hit, -R, px, feedCache);
         // Smooth range fade into live sky/horizon cubemap at max trace distance.
+        if (ray_reconstruction != 0u)
+        {
+            gRtReflOut[px] = float4(reflRad, max(hit.hit_distance, 0.001));
+            return;
+        }
         float distFade = 1.0 - smoothstep(ray.TMax * 0.78, ray.TMax, hit.hit_distance);
         // Premultiply before the full-resolution resolve interpolates hits with misses.
         gRtReflOut[px] = float4(reflRad * distFade, distFade);

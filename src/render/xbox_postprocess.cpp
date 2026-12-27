@@ -819,7 +819,10 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         (unsigned(temporal->render_width()) < full_w || unsigned(temporal->render_height()) < full_h);
     const unsigned pre_w = pre_dlss_scaled ? unsigned(temporal->render_width()) : full_w;
     const unsigned pre_h = pre_dlss_scaled ? unsigned(temporal->render_height()) : full_h;
-    const unsigned ao_w = (std::min)(pre_w, width * 2u), ao_h = (std::min)(pre_h, height * 2u);
+    const bool ray_reconstruction = reconstruct && temporal && temporal->active() && temporal->ray_reconstruction();
+    // Ray Reconstruction denoises these rays, so trace one for every render pixel.
+    const bool noisy_rays = ray_reconstruction && rtgi_active && !check_geometry;
+    const unsigned ao_w = noisy_rays ? pre_w : (std::min)(pre_w, width * 2u), ao_h = noisy_rays ? pre_h : (std::min)(pre_h, height * 2u);
     if ((ao || rtgi_active) && (geom_frame != guest_frame || ao_geometry.width != ao_w || ao_geometry.height != ao_h))
     {
         const bool geom_cont = geom_frame && geom_frame + 1 == guest_frame && camera_continuous &&
@@ -1282,7 +1285,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
     // and re-encode their result. The UI is drawn after the display tone curve.
     const Pass passes[]{
         {&visible_reflection, resolve_baseline && race_depth && check_geometry && !visible_reflection.verified, "xbox_visible_reflection", {}, motion_w, motion_h, 2},
-        {&ao_geometry, ao || contact || rtgi_active || resolve_baseline || headlights_ready, "xbox_ao_geometry", {}, ao_w, ao_h, 2},
+        {&ao_geometry, ao || contact || rtgi_active || resolve_baseline || headlights_ready || ray_reconstruction, "xbox_ao_geometry", {}, ao_w, ao_h, 2},
         {&scene_depth, check_depth, "xbox_scene_depth", check_depth ? depth_image->second.projection : std::array<float, 4>{}, 128, 96},
         {&camera_velocity, check_velocity, "xbox_camera_velocity", {}, 128, 96},
         {&race_velocity, (blur || (ao && ao_history_valid) || (rtgi_active && rtgi_history_valid)) && !has_scene_velocity, "xbox_camera_velocity", {}, ao_w, ao_h},
@@ -1474,6 +1477,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
             rp.history_valid = rtgi_history_valid;
             rp.pbr_spec_valid = pbr_spec_valid_rt;
             rp.reset_radiance_cache = cache_reset;
+            rp.ray_reconstruction = noisy_rays;
 
             const bool ssr_surface_valid_rt = use_pbr && ssr_surface_target && ssr_surface_source == source &&
                 ssr_surface_depth == depth_image->second.texture && ssr_surface_width == src_w && ssr_surface_height == src_h;
@@ -1758,7 +1762,20 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
         if (filter == &temporal_output)
         {
             sgt::host::ScreenSpaceReflections::PassCheckpoint t_cp = prof_mark;
-            auto* result = reconstruct_scene(input, depth_image->second.texture, w, h, frame_mirror_rect, log, t_cp);
+            RayReconstructionInputs ray_inputs;
+            if (ray_reconstruction)
+            {
+                ray_inputs.scene = source;
+                ray_inputs.geometry = ao_geometry.output;
+                ray_inputs.pbr_spec = pbr_refl_targets_ready ? pbr_spec_target : nullptr;
+                ray_inputs.surface = pbr_refl_targets_ready ? ssr_surface_target : nullptr;
+                ray_inputs.reflections = noisy_rays ? rtgi_refl_output : nullptr;
+                ray_inputs.clip_zw = depth_image->second.projection;
+                ray_inputs.sun = depth_image->second.key_light;
+                if (ray_inputs.sun[3] <= 0.f && last_course_key_light[3] > 0.f) ray_inputs.sun = last_course_key_light;
+            }
+            auto* result = reconstruct_scene(input, depth_image->second.texture, w, h, frame_mirror_rect, log, t_cp,
+                                             ray_reconstruction ? &ray_inputs : nullptr);
             mark_pass("temporal.dlss");
             if (!result) continue;
             input = result;
@@ -2216,7 +2233,7 @@ SDL_GPUTexture* XboxGraphics::filter_scene(SDL_GPUTexture* source, unsigned widt
                 {std::copysign(1.f, m[0]), std::copysign(1.f, m[5]), std::copysign(1.f, m[11]), float(ssr_flags)},
                 {float(w), float(h), 1.f / float(w), 1.f / float(h)},
                 frame_mirror_rect,
-                {float(guest_frame % 65536), 1.f / float((std::max)(ao_w, 1u)), 1.f / float((std::max)(ao_h, 1u)), 0.f}};
+                {float(guest_frame % 65536), 1.f / float((std::max)(ao_w, 1u)), 1.f / float((std::max)(ao_h, 1u)), noisy_rays ? 1.f : 0.f}};
             SDL_PushGPUFragmentUniformData(cmd, 0, constants, sizeof(constants));
         }
         else if (filter == &ao_geometry)
@@ -3091,7 +3108,7 @@ void XboxGraphics::prepare_frame_generation(SDL_GPUTexture* hudless_input, SDL_G
         fg_motion_tex = fg_motion;
     }
 
-    // 3. Populate camera basis, near/far, FOV and timing, then dispatch FFX Prepare.
+    // 3. Populate camera basis, near/far, FOV and timing, then hand the frame to the vendor.
     const auto& m = current_camera.projection;
     const float fov = 2.f * std::atan(std::abs(m[11] / m[5]));
     float near_z = std::abs(m[10]) > 1e-6f ? std::abs(m[14] / m[10]) : 0.1f;
@@ -3126,6 +3143,9 @@ void XboxGraphics::prepare_frame_generation(SDL_GPUTexture* hudless_input, SDL_G
     fg_params.near_plane = near_z;
     fg_params.far_plane = far_z;
     fg_params.fov_vertical = fov;
+    fg_params.aspect = std::abs(m[0]) > 1e-6f ? std::abs(m[5] / m[0]) : float(width) / float(height);
+    if (camera_continuous)
+        fg_params.clip_to_previous_clip = previous_clip;
     fg_params.camera_position[0] = current_inv_view[12];
     fg_params.camera_position[1] = current_inv_view[13];
     fg_params.camera_position[2] = current_inv_view[14];

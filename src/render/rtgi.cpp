@@ -179,7 +179,7 @@ struct alignas(256) RtgiConstantsGpu
     std::array<float, 4> old_cam_forward;
     std::array<float, 2> sizes;
     uint32_t radiance_cache_reset_frame;
-    uint32_t padding;
+    uint32_t ray_reconstruction;
     std::array<float, 4> inv_sizes;
     std::array<float, 4> mirror_rect;
     std::array<float, 4> sun_dir_strength;
@@ -402,6 +402,7 @@ struct RtgiSystem::Impl
     bool reported_mesh_transform = false;
     uint32_t history_slot = 0;
     bool history_valid = false;
+    bool ray_reconstruction = false;
 
     explicit Impl(SDL_GPUDevice* d) : gpu(d)
     {
@@ -1266,11 +1267,16 @@ struct RtgiSystem::Impl
         auto* raw = self.raw.Get();
         auto* accumulated = self.history[curr].Get();
         auto* old = self.history[prev].Get();
-        dispatch(self.pso_integrate.Get(), 0, gx, gy, irradiance, nullptr, raw);
-        dispatch(self.pso_temporal.Get(), 0, gx, gy, raw, old, accumulated);
-        dispatch(self.pso_denoise.Get(), 1, gx, gy, accumulated, raw, old);
-        dispatch(self.pso_denoise.Get(), 2, gx, gy, old, accumulated, raw);
-        dispatch(self.pso_denoise.Get(), 4, gx, gy, raw, accumulated, res_full_out);
+        if (self.ray_reconstruction)
+            dispatch(self.pso_integrate.Get(), 0, gx, gy, irradiance, nullptr, res_full_out);
+        else
+        {
+            dispatch(self.pso_integrate.Get(), 0, gx, gy, irradiance, nullptr, raw);
+            dispatch(self.pso_temporal.Get(), 0, gx, gy, raw, old, accumulated);
+            dispatch(self.pso_denoise.Get(), 1, gx, gy, accumulated, raw, old);
+            dispatch(self.pso_denoise.Get(), 2, gx, gy, old, accumulated, raw);
+            dispatch(self.pso_denoise.Get(), 4, gx, gy, raw, accumulated, res_full_out);
+        }
         self.mark_slot(cmd.Get(), slot);
 
         return true;
@@ -1386,7 +1392,7 @@ struct RtgiSystem::Impl
         cb.sizes = {float(out_w), float(out_h)};
         if (cache_reset_pending) cache_reset_frame = frame_ring_cursor;
         cb.radiance_cache_reset_frame = cache_reset_frame;
-        cb.padding = 0;
+        cb.ray_reconstruction = params.ray_reconstruction ? 1u : 0u;
         cb.inv_sizes = {1.0f / float(out_w), 1.0f / float(out_h), 0.f, 0.f};
         cb.mirror_rect = params.mirror_rect;
         cb.sun_dir_strength = params.sun_dir_strength;
@@ -1395,6 +1401,9 @@ struct RtgiSystem::Impl
         cb.sky_horizon = params.sky_horizon;
         cb.sky_sun_side = params.sky_sun_side;
         cb.sky_ground = params.sky_ground;
+        // The pixel history stops updating while Ray Reconstruction replaces it.
+        if (ray_reconstruction != params.ray_reconstruction) history_valid = false;
+        ray_reconstruction = params.ray_reconstruction;
         const bool history_ok = params.history_valid && history_valid && !cache_reset_pending && old_ao_geometry && velocity;
         history_valid = false;
         // Direct rendering, interpolated frames and photo snapshots each use a

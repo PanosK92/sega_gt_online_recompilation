@@ -155,6 +155,13 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
     std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
         graphics.create_renderer(window.get()), SDL_DestroyRenderer);
     if (!renderer) throw std::runtime_error(SDL_GetError());
+    struct FrameGenShutdown
+    {
+        ~FrameGenShutdown()
+        {
+            host::frame_generation::begin_shutdown();
+        }
+    } frame_gen_shutdown;
     struct D3D12CrashGuard
     {
         ~D3D12CrashGuard()

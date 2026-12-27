@@ -1,4 +1,4 @@
-# Pinned NVIDIA NGX SDK and signed DLSS runtime (v310.9.16), cached outside tracked source.
+# Pinned NVIDIA NGX SDK and signed DLSS Super Resolution and Ray Reconstruction runtimes (v310.9.16), cached outside tracked source.
 set(DLSS_SDK_ROOT "${CMAKE_SOURCE_DIR}/.local/dlss-sdk")
 set(DLSS_REVISION "9981c6350dc58c0ce21f024fd65e31e851c31689")
 function(dlss_fetch relative expected)
@@ -30,3 +30,8 @@ dlss_fetch("include/nvsdk_ngx_helpers_cuda.h" "f2851a76107bdf4fbcb7b261f3c35573c
 dlss_fetch("lib/Windows_x86_64/x64/nvsdk_ngx_d_dbg.lib" "3f804d50b0323baa2c4976c4c94e2454c4a3f9c6c04e7d1f2302392d5add0009")
 dlss_fetch("lib/Windows_x86_64/x64/nvsdk_ngx_s.lib" "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765")
 dlss_fetch("lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib" "d4beb60cfd83468ea1f58ac885c3e826011a1199e358ba159e7fa0604ace290e")
+dlss_fetch("include/nvsdk_ngx_defs_dlssd.h" "2e97fe1595b1334f71b51724f2cb67496e8c296a7a2eec5606da53055882e716")
+dlss_fetch("include/nvsdk_ngx_params_dlssd.h" "d41e3ba8f1d72583b55273092c99bf426dc4a0d46de827229e25d5b1325a370e")
+dlss_fetch("include/nvsdk_ngx_helpers_dlssd.h" "a25fdda925b479dfe869593aeba311ef08793da54e0391f2fe2fe756cbef5532")
+dlss_fetch("include/nvsdk_ngx_helpers_dlssd_d3d.h" "6df9d02c6f47feee3afc8d12340a9f554a7ddce4ddacb1b6a13a42b26c2c6293")
+dlss_fetch("lib/Windows_x86_64/rel/nvngx_dlssd.dll" "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee")

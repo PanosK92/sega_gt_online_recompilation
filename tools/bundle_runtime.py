@@ -35,20 +35,30 @@ if is_windows:
 
     dlss = root / ".local/dlss-sdk"
     fsr = root / ".local/fsr-sdk"
-    fsr_fg = root / ".local/fsr-fg-sdk"
     xess = root / ".local/xess-sdk"
+    streamline = root / ".local/streamline-sdk"
 
     files += [
         ("SDL3.dll", sdl_root / "bin/SDL3.dll"),
         ("licenses/sdl/LICENSE.txt", sdl_license),
         ("nvngx_dlss.dll", dlss / "lib/Windows_x86_64/rel/nvngx_dlss.dll"),
+        ("nvngx_dlssd.dll", dlss / "lib/Windows_x86_64/rel/nvngx_dlssd.dll"),
         ("licenses/nvidia-dlss/LICENSE.txt", dlss / "LICENSE.txt"),
         ("amd_fidelityfx_upscaler_dx12.dll", fsr / "amd_fidelityfx_upscaler_dx12.dll"),
         ("licenses/amd-fsr/LICENSE.md", fsr / "docs/license.md"),
-        ("amd_fidelityfx_dx12.dll", fsr_fg / "amd_fidelityfx_dx12.dll"),
-        ("licenses/amd-fsr-fg/LICENSE.txt", fsr_fg / "LICENSE.txt"),
+        ("amd_fidelityfx_framegeneration_dx12.dll", fsr / "amd_fidelityfx_framegeneration_dx12.dll"),
         ("libxess.dll", xess / "bin/libxess.dll"),
+        ("libxess_fg.dll", xess / "bin/libxess_fg.dll"),
+        ("libxell.dll", xess / "bin/libxell.dll"),
         ("licenses/intel-xess/LICENSE.txt", xess / "LICENSE.txt"),
+        ("licenses/nvidia-streamline/license.txt", streamline / "license.txt"),
+        ("licenses/nvidia-streamline/3rd-party-licenses.md", streamline / "3rd-party-licenses.md"),
+        ("licenses/nvidia-streamline/reflex.license.txt", streamline / "bin/reflex.license.txt"),
+        ("licenses/nvidia-streamline/nvngx_dlss.license.txt", streamline / "bin/nvngx_dlss.license.txt"),
+    ]
+    files += [
+        (name, streamline / "bin" / name)
+        for name in ("nvngx_dlssg.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.interposer.dll", "sl.pcl.dll", "sl.reflex.dll")
     ]
 else:
     sdl_license_candidates = [

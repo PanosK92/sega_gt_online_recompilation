@@ -76,7 +76,7 @@ void migrate_package()
     for (const auto* name : {L"assets", L"licenses", L"models", L"runtime", L"shaders", L"tools",
                              L"userdata", L"saves", L"settings.ini", L"controls.txt", L"crash.txt",
                              L"SDL3.dll", L"nvngx_dlss.dll", L"libxess.dll", L"onnxruntime.dll",
-                             L"amd_fidelityfx_upscaler_dx12.dll", L"amd_fidelityfx_dx12.dll",
+                             L"nvngx_dlssd.dll", L"amd_fidelityfx_upscaler_dx12.dll", L"amd_fidelityfx_dx12.dll",
                              L"amd_fidelityfx_vk.dll"})
     {
         const auto source = root / name;

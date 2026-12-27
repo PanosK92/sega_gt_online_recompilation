@@ -1088,6 +1088,8 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         }
     };
     if (!SDL_RunOnMainThread(display, &frame, true)) throw std::runtime_error(SDL_GetError());
+    // The next frame starts here: let Reflex or XeLL delay it before input is read.
+    sgt::host::frame_generation::begin_frame();
     if (use_mirror != prev_use_mirror)
     {
         prev_use_mirror = use_mirror;
@@ -1485,6 +1487,7 @@ XboxGraphics::~XboxGraphics()
     if (active_query) SDL_ReleaseGPUTransferBuffer(device, active_query);
     for (auto* query : visibility_queries) SDL_ReleaseGPUTransferBuffer(device, query);
     for (auto* buffer : available_visibility_buffers) SDL_ReleaseGPUTransferBuffer(device, buffer);
+    sgt::host::frame_generation::release_textures();
     temporal.reset();
     sgt::host::Dlss::shutdown_device(device);
     xbox_ssr.reset();
@@ -1496,6 +1499,7 @@ XboxGraphics::~XboxGraphics()
     for (auto* texture : temporal_textures)
         if (texture) SDL_ReleaseGPUTexture(device, texture);
     if (temporal_prepare) SDL_ReleaseGPUGraphicsPipeline(device, temporal_prepare);
+    if (rr_guides_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, rr_guides_pipeline);
     if (copy_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, copy_pipeline);
     if (histogram) SDL_ReleaseGPUBuffer(device, histogram);
     if (previous_exposure) SDL_ReleaseGPUTexture(device, previous_exposure);

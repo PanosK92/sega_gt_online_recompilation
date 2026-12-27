@@ -3,6 +3,7 @@
 #include "app/graphics_settings.h"
 #include "render/frame_generation.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ostream>
 #include <vector>
@@ -149,7 +150,10 @@ public:
         const double displayed_fps = double(displayed_frames) / window_s;
         const double frame_ms = double(now - window_start_) / double(displayed_frames) / 1e6;
         const double cpu_ms = double(cpu_ns_) / double(frames_) / 1e6;
-        const char* fg_tag = fg_generated > 0 ? " (FG)" : "";
+        char fg_tag[32]{};
+        if (fg_generated > 0)
+            std::snprintf(fg_tag, sizeof(fg_tag), " (%s x%.3g)", frame_generation::active_name(),
+                          std::round(double(displayed_frames) / double(frames_) * 10.0) / 10.0);
         char title[192];
         if (SDL_GetBooleanProperty(gpu_, "sgt.gpu.timing", false) && presents > gpu_frames_)
         {
@@ -191,7 +195,7 @@ public:
                     static_cast<long long>(SDL_GetNumberProperty(gpu_, "sgt.gpu.presents", 0)),
                     static_cast<long long>(SDL_GetNumberProperty(gpu_, "sgt.gpu.elapsed_ns", 0)));
         if (frame_generation::active())
-            std::printf("FSR 3.1 FRAME GENERATION: active=1, generated frames=%llu.\n",
+            std::printf("%s FRAME GENERATION: active=1, generated frames=%llu.\n", frame_generation::active_name(),
                         static_cast<unsigned long long>(frame_generation::generated_frames()));
     }
 };

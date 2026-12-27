@@ -48,6 +48,9 @@ void main(uint3 thread_id : SV_DispatchThreadID)
 
     // lumen-style plane-validated spatial screen jitter: breaks up probe tile seams on coplanar surfaces
     float2 bn_px     = rtgiQuasiRand2(thread_id.xy, 0u, 0u);
+    uint   noise     = rtgiWhiteNoiseSeed(thread_id.xy, frameFlags.x);
+    if (ray_reconstruction != 0u)
+        bn_px = float2(pcg_random(noise), pcg_random(noise));
     float2 jitter_px = 0.0f;
     {
         float  eff_jitter = lerp(0.22f, 0.12f, saturate((cam_dist - 5.0f) / 5.0f)) * float(rt_gi_tile_size);
@@ -252,7 +255,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
 
         // short 4-frame periodic R2 sequence eliminates 10-28 frame low-frequency temporal crawling on corrugated/detailed surfaces
         float2 r2_seq       = rt_gi_r2(frameFlags.x & 3u);
-        float2 base_u       = frac(bn_px + r2_seq);
+        float2 base_u       = ray_reconstruction != 0u ? float2(pcg_random(noise), pcg_random(noise)) : frac(bn_px + r2_seq);
         float3 to_cam       = normalize(get_camera_position() - pos);
         float  origin_bias  = max(0.012f, cam_dist * 0.003f);
         float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
@@ -292,5 +295,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         sky_visibility    = min(sky_visibility, contact);
     }
 
-    tex_uav[thread_id.xy] = validate_output(float4(max(irradiance, 0.0f), saturate(sky_visibility)));
+    // Without the denoiser this is the final output, so use its 1 + visibility encoding.
+    float offset = ray_reconstruction != 0u ? 1.0f : 0.0f;
+    tex_uav[thread_id.xy] = validate_output(float4(max(irradiance, 0.0f), saturate(sky_visibility) + offset));
 }

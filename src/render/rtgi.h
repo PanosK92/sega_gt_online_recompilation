@@ -116,6 +116,8 @@ struct RtgiFrameParams
     bool history_valid = false;
     bool pbr_spec_valid = false;
     bool reset_radiance_cache = false;
+    // Leave the noise for DLSS Ray Reconstruction. Reflection alpha then holds the hit distance.
+    bool ray_reconstruction = false;
     uint32_t local_light_count = 0;
     uint32_t headlight_count = 0;
     std::array<RtgiLocalLight, 4> local_lights{};

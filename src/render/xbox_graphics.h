@@ -858,7 +858,7 @@ class XboxGraphics
     {
         unsigned width = 0, height = 0;
         std::string provider, mode;
-        bool reversed_depth = false;
+        bool reversed_depth = false, ray_reconstruction = false;
         std::future<AsyncTemporalResult> future;
     };
     std::optional<PendingTemporal> pending_temporal;
@@ -875,8 +875,23 @@ class XboxGraphics
     void stop_background_warmup();
     SDL_GPUComputePipeline* take_prewarmed_compute(const std::string& key);
     SDL_GPUGraphicsPipeline* take_prewarmed_graphics(const std::string& key);
-    std::array<SDL_GPUTexture*, 5> temporal_textures{};
+    // Color, depth, motion, reactive mask and output, then the four Ray Reconstruction guides.
+    std::array<SDL_GPUTexture*, 9> temporal_textures{};
     SDL_GPUGraphicsPipeline* temporal_prepare = nullptr;
+    SDL_GPUGraphicsPipeline* rr_guides_pipeline = nullptr;
+    bool temporal_wants_rr = false, ray_reconstruction_failed = false;
+    bool wants_ray_reconstruction() const;
+    struct RayReconstructionInputs
+    {
+        SDL_GPUTexture* scene = nullptr;       // before ray-traced light
+        SDL_GPUTexture* geometry = nullptr;
+        SDL_GPUTexture* pbr_spec = nullptr;
+        SDL_GPUTexture* surface = nullptr;
+        SDL_GPUTexture* reflections = nullptr; // alpha holds the hit distance
+        std::array<float, 4> clip_zw{}, sun{};
+    };
+    void write_ray_reconstruction_guides(SDL_GPUTexture* depth, const RayReconstructionInputs& inputs,
+        sgt::host::RayReconstructionGuides& guides);
     SceneFilter temporal_output;
     unsigned temporal_width = 0, temporal_height = 0;
     uint64_t temporal_frame = 0;
@@ -886,8 +901,9 @@ class XboxGraphics
     bool ensure_temporal(unsigned width, unsigned height, std::ostream& log);
     SDL_GPUTexture* reconstruct_scene(SDL_GPUTexture* color, SDL_GPUTexture* depth,
         unsigned width, unsigned height, const std::array<float, 4>& mirror_rect, std::ostream& log,
-        const sgt::host::ScreenSpaceReflections::PassCheckpoint& checkpoint = {});
-    // FSR 3.1 frame generation (HUD-less snapshot + depth/motion preparation)
+        const sgt::host::ScreenSpaceReflections::PassCheckpoint& checkpoint = {},
+        const RayReconstructionInputs* ray_inputs = nullptr);
+    // FSR frame generation (HUD-less snapshot + depth/motion preparation)
     SDL_GPUGraphicsPipeline* fg_prepare_pipeline = nullptr;
     SDL_GPUTexture* fg_depth = nullptr;
     SDL_GPUTexture* fg_motion = nullptr;

@@ -1,6 +1,8 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <array>
 #include <cstdint>
+#include <string>
 
 namespace sgt::host
 {
@@ -15,10 +17,13 @@ struct FrameGenPrepareParams
     float near_plane = 0.25f;
     float far_plane = 1000.f;
     float fov_vertical = 0.8f;
+    float aspect = 4.f / 3.f;
     float camera_position[3] = {0.f, 0.f, 0.f};
     float camera_up[3] = {0.f, 1.f, 0.f};
     float camera_right[3] = {1.f, 0.f, 0.f};
     float camera_forward[3] = {0.f, 0.f, 1.f};
+    // Unjittered row-vector transform from this frame's clip space to the previous one.
+    std::array<float, 16> clip_to_previous_clip{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     bool reversed_depth = false;
     bool reset = false;
 };
@@ -26,20 +31,48 @@ struct FrameGenPrepareParams
 namespace frame_generation
 {
 
-// Load amd_fidelityfx_dx12.dll and install SDL3 D3D12 swapchain hooks before renderer creation.
-bool install_hooks();
+struct Request
+{
+    std::string upscaler = "auto"; // The active upscaler decides whose frame generation runs.
+    unsigned multiplier = 0; // 2-6 displayed frames per rendered frame, or zero for automatic.
+    unsigned frame_limit = 0;
+    bool hdr = false;
+};
 
-// Remove SDL3 D3D12 swapchain hooks and release resources after renderer destruction.
+// Load the vendor runtime and install the SDL swapchain hooks before renderer creation.
+bool install_hooks(const Request& request);
+
+// The renderer fell back to SDR, so stop converting its output to HDR10.
+void disable_hdr10_output();
+
+// Give the HDR10 conversion pass its device once the renderer exists.
+void attach_device(SDL_GPUDevice* device);
+
+// Drop references to the game's textures before they are destroyed.
+void release_textures();
+
+// Call while the renderer still exists. Its swapchain then takes the vendor runtime down with it.
+void begin_shutdown();
+
+// Remove the hooks after renderer destruction.
 void uninstall_hooks();
 
-// True when the FSR 3.1 frame-generation swapchain is active on the current renderer.
+// Apply a new multiplier or frame limit without a restart.
+void tune(unsigned multiplier, unsigned frame_limit);
+
+// True when a vendor swapchain is active on the current renderer.
 bool active();
+
+// Name of the active technology, such as "DLSS".
+const char* active_name();
 
 // Query current swapchain dimensions and HDR state (returns false if inactive).
 bool swapchain_info(int& width, int& height, bool& hdr);
 
-// Dispatch FFX frame-generation prepare pass on the given SDL GPU command buffer.
-// depth must be R32_FLOAT and motion must be R16G16_FLOAT in FFX pixel units (prev - curr, +Y down).
+// Start a frame's latency tracking, sleeping if the vendor wants to. Repeated calls do nothing until the next present.
+void begin_frame();
+
+// Hand over depth and motion. depth must be R32_FLOAT, motion R16G16_FLOAT in pixels (prev - curr, +Y down).
 bool prepare(SDL_GPUCommandBuffer* command, SDL_GPUTexture* depth, SDL_GPUTexture* motion, const FrameGenPrepareParams& params);
 
 // Configure frame generation for the upcoming SDL_RenderPresent on the main thread.

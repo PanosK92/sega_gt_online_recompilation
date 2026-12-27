@@ -175,6 +175,7 @@ bool apply_effect_switches(SDL_Renderer* renderer, const GraphicsSettings& setti
            SDL_SetBooleanProperty(props, "sgt.gtao", settings.gtao) &&
            SDL_SetBooleanProperty(props, "sgt.ssr", settings.ssr) &&
            SDL_SetBooleanProperty(props, "sgt.path_traced_gi", settings.path_traced_gi) &&
+           SDL_SetBooleanProperty(props, "sgt.ray_reconstruction", settings.ray_reconstruction) &&
            SDL_SetBooleanProperty(props, "sgt.volumetric_lighting", settings.volumetric_lighting) &&
            SDL_SetBooleanProperty(props, "sgt.bloom", settings.bloom) &&
            SDL_SetBooleanProperty(props, "sgt.fidelityfx_cas", settings.fidelityfx_cas) &&
@@ -303,12 +304,12 @@ bool effect_switches_changed(const GraphicsSettings& a, const GraphicsSettings& 
     return std::tie(a.fxaa, a.anisotropic_filtering, a.gran_turismo_7_tonemapping, a.motion_blur,
                     a.depth_of_field, a.hd_textures, a.pbr, a.ibl, a.per_pixel_lighting, a.factory_paints, a.gtao, a.shadows, a.ssr,
                     a.track_lighting, a.headlight_illumination, a.dynamic_reflections,
-                    a.auto_exposure, a.fidelityfx_cas, a.path_traced_gi, a.bloom,
+                    a.auto_exposure, a.fidelityfx_cas, a.path_traced_gi, a.ray_reconstruction, a.bloom,
                     a.volumetric_lighting) !=
            std::tie(b.fxaa, b.anisotropic_filtering, b.gran_turismo_7_tonemapping, b.motion_blur,
                     b.depth_of_field, b.hd_textures, b.pbr, b.ibl, b.per_pixel_lighting, b.factory_paints, b.gtao, b.shadows, b.ssr,
                     b.track_lighting, b.headlight_illumination, b.dynamic_reflections,
-                    b.auto_exposure, b.fidelityfx_cas, b.path_traced_gi, b.bloom,
+                    b.auto_exposure, b.fidelityfx_cas, b.path_traced_gi, b.ray_reconstruction, b.bloom,
                     b.volumetric_lighting);
 }
 } // namespace
@@ -444,6 +445,9 @@ void poll_graphics_settings(SDL_Renderer* renderer)
         if (next.race_frame_limit != previous.race_frame_limit &&
             !SDL_SetNumberProperty(props, "sgt.race_frame_limit", next.race_frame_limit))
             throw std::runtime_error(SDL_GetError());
+        if (std::tie(next.frame_generation_multiplier, next.race_frame_limit) !=
+            std::tie(previous.frame_generation_multiplier, previous.race_frame_limit))
+            frame_generation::tune(next.frame_generation_multiplier, next.race_frame_limit);
         if (next.high_quality_fonts != previous.high_quality_fonts)
         {
             if (!SDL_SetBooleanProperty(props, "sgt.high_quality_fonts", next.high_quality_fonts))
@@ -568,9 +572,9 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     if (frame_generation)
     {
         if (want_d3d12)
-            frame_generation::install_hooks();
+            frame_generation::install_hooks({upscaler, frame_generation_multiplier, race_frame_limit, hdr});
         else
-            std::printf("FSR 3.1 frame generation requires Direct3D 12; skipped on backend '%s'.\n", backend.c_str());
+            std::printf("Frame generation requires Direct3D 12; skipped on backend '%s'.\n", backend.c_str());
     }
 #endif
 
@@ -578,7 +582,9 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     if (hdr && renderer)
     {
         auto* device = SDL_GetGPURendererDevice(renderer);
-        if (!device || SDL_GetGPUSwapchainTextureFormat(device, window) != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT)
+        const auto format = device ? SDL_GetGPUSwapchainTextureFormat(device, window) : SDL_GPU_TEXTUREFORMAT_INVALID;
+        // DLSS and XeSS frame generation present HDR10; the renderer itself stays in floating point.
+        if (format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT && format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM)
         {
             SDL_DestroyRenderer(renderer);
             renderer = nullptr;
@@ -588,6 +594,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
     if (hdr && !renderer)
     {
         std::printf("HDR unavailable: %s. Using SDR on the requested backend.\n", SDL_GetError());
+        frame_generation::disable_hdr10_output();
         SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
         renderer = SDL_CreateRendererWithProperties(props);
     }
@@ -650,6 +657,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
 
     if (auto* gpu_device = SDL_GetGPURendererDevice(renderer))
     {
+        frame_generation::attach_device(gpu_device);
         const char* active_driver = SDL_GetGPUDeviceDriver(gpu_device);
 #ifdef _WIN32
         if (active_driver && std::strcmp(active_driver, "direct3d12") == 0)
@@ -677,10 +685,10 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
         }
         char milestone[192]{};
         std::snprintf(milestone, sizeof(milestone),
-                      "GPU ready: %s %dx (mirror %dx) hdr=%d upscaler=%s/%s fg=%d upgrades=%d",
+                      "GPU ready: %s %dx (mirror %dx) hdr=%d upscaler=%s/%s fg=%s upgrades=%d",
                       active_driver ? active_driver : "unknown", scale,
                       mirror_resolution_multiplier, renderer_hdr(renderer) ? 1 : 0,
-                      selected, upscaler_mode.c_str(), frame_generation::active() ? 1 : 0,
+                      selected, upscaler_mode.c_str(), frame_generation::active_name(),
                       graphics_upgrades ? 1 : 0);
         crash_context(milestone);
         std::puts(milestone);
@@ -785,6 +793,11 @@ bool renderer_ssr(SDL_Renderer* r)
 bool renderer_path_traced_gi(SDL_Renderer* r)
 {
     return read_upgraded_bool(r, "sgt.path_traced_gi", false);
+}
+
+bool renderer_ray_reconstruction(SDL_Renderer* r)
+{
+    return read_upgraded_bool(r, "sgt.ray_reconstruction", false);
 }
 
 bool renderer_volumetric_lighting(SDL_Renderer* r)

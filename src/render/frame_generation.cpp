@@ -1,541 +1,419 @@
 #include "render/frame_generation.h"
-#include "app/package_paths.h"
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <chrono>
-#include <condition_variable>
-#include <cstdio>
-#include <cstring>
-#include <mutex>
-
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <d3d12.h>
-#include <dxgi1_6.h>
-#include <ffx_api/ffx_api.h>
-#include <ffx_api/ffx_api_loader.h>
-#include <ffx_api/ffx_framegeneration.h>
-#include <ffx_api/dx12/ffx_api_dx12.h>
+#include "app/graphics_settings.h"
+#include "render/frame_generation_backend.h"
+#include "render/xbox_shaders.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #endif
 
 namespace sgt::host::frame_generation
 {
 #ifdef _WIN32
+std::atomic<std::uint64_t> generated_frame_count{0};
+
+unsigned Tuning::automatic_multiplier() const
+{
+    const double rendered = frame_limit ? double(frame_limit) : 60.0;
+    return unsigned(std::clamp(std::ceil(refresh_hz / rendered - 0.1), 2.0, 6.0));
+}
+
 namespace
 {
 
+using sgt::render::load_shader;
 using SwapchainCreateHook = void*(SDLCALL*)(void*, void*, void*, void*, void*, void*);
 using SwapchainResizeHook = void(SDLCALL*)(void*);
 using SwapchainDestroyHook = bool(SDLCALL*)(void*);
-using SetSwapchainHooksFn = void(SDLCALL*)(SwapchainCreateHook, SwapchainResizeHook, SwapchainResizeHook, SwapchainDestroyHook);
 using BeforePresentHook = void(SDLCALL*)(void*);
-using SetBeforePresentFn = void(SDLCALL*)(BeforePresentHook);
-using NativeComputeCallback = bool(SDLCALL*)(void*, void*, void**, Uint32, void*);
-using RunFrameGenPrepareFn = bool(SDLCALL*)(SDL_GPUCommandBuffer*, SDL_GPUTexture**, Uint32, NativeComputeCallback, void*);
-using GetTextureResourceFn = void*(SDLCALL*)(SDL_GPUTexture*);
+using AfterPresentHook = void(SDLCALL*)(void*, long);
+using PresentConversion = bool(SDLCALL*)(SDL_GPUCommandBuffer*, SDL_GPUTexture*, SDL_GPUTexture*, Uint32, Uint32);
 
-struct ContextParams
+struct SdlHooks
 {
-    uint32_t display_width = 0;
-    uint32_t display_height = 0;
-    uint32_t max_render_width = 0;
-    uint32_t max_render_height = 0;
-    uint32_t format = 0;
-    bool hdr = false;
-    bool reversed_depth = false;
-
-    bool operator==(const ContextParams& other) const
-    {
-        return display_width == other.display_width && display_height == other.display_height &&
-               max_render_width == other.max_render_width && max_render_height == other.max_render_height &&
-               format == other.format && hdr == other.hdr && reversed_depth == other.reversed_depth;
-    }
+    void(SDLCALL* swapchain)(SwapchainCreateHook, SwapchainResizeHook, SwapchainResizeHook, SwapchainDestroyHook) = nullptr;
+    void(SDLCALL* before_present)(BeforePresentHook) = nullptr;
+    void(SDLCALL* after_present)(AfterPresentHook) = nullptr;
+    void(SDLCALL* conversion)(PresentConversion) = nullptr;
 };
 
 std::mutex g_mutex;
-HMODULE g_module = nullptr;
-bool g_load_attempted = false;
-ffxFunctions g_ffx = {};
+SdlHooks g_hooks;
+std::unique_ptr<Backend> g_backend;
+IDXGISwapChain3* g_swapchain = nullptr; // Owned by SDL.
+SwapchainInfo g_output;
+Tuning g_tuning;
+bool g_closing = false;
+bool g_frame_begun = false;
 
-SetSwapchainHooksFn g_set_hooks = nullptr;
-SetBeforePresentFn g_set_before_present = nullptr;
-RunFrameGenPrepareFn g_run_prepare = nullptr;
-GetTextureResourceFn g_get_texture_resource = nullptr;
+// HDR10 output. SDL draws linear scRGB and this pass encodes it for the swapchain.
+bool g_hdr10 = false;
+bool g_skip_sdr_swapchain = false;
+SDL_GPUDevice* g_device = nullptr;
+SDL_GPUGraphicsPipeline* g_hdr10_pipeline = nullptr;
+SDL_GPUSampler* g_hdr10_sampler = nullptr;
+SDL_GPUTexture* g_hdr10_hudless = nullptr;
+uint32_t g_hdr10_width = 0;
+uint32_t g_hdr10_height = 0;
+SDL_GPUTexture* g_hudless_source = nullptr; // Converted alongside the coming present.
 
-ID3D12Device* g_device = nullptr;
-ffxContext g_context_swapchain = nullptr;
-ffxContext g_context_fg = nullptr;
-IDXGISwapChain4* g_swapchain_fg = nullptr;
-
-uint32_t g_display_width = 0;
-uint32_t g_display_height = 0;
-DXGI_FORMAT g_dxgi_format = DXGI_FORMAT_UNKNOWN;
-ContextParams g_created = {};
-
-uint64_t g_frame_id = 0;
-bool g_generation_enabled = false;
-bool g_prepared_this_frame = false;
-bool g_logged_create_error = false;
-bool g_logged_dispatch_error = false;
-
-// Lock-free state read by AMD's frame_generation_callback (may execute on FFX pacing thread).
-std::atomic<uint32_t> g_transfer_function{FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB};
-std::atomic<float> g_max_luminance_nits{300.f};
-std::atomic<bool> g_reset_this_frame{true};
-std::atomic<uint64_t> g_generated_frames{0};
-
-uint32_t to_transfer_function(DXGI_FORMAT format)
+bool resolve_sdl_locked(SdlBridge& bridge)
 {
-    if (format == DXGI_FORMAT_R16G16B16A16_FLOAT)
-    {
-        return FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB;
-    }
-    if (format == DXGI_FORMAT_R10G10B10A2_UNORM)
-    {
-        return FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ;
-    }
-    return FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
-}
-
-bool load_runtime_locked()
-{
-    if (g_load_attempted)
-    {
-        return g_module != nullptr;
-    }
-    g_load_attempted = true;
-
-    const auto path = cache_directory() / L"amd_fidelityfx_dx12.dll";
-    g_module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (g_module)
-    {
-        ffxLoadFunctions(&g_ffx, g_module);
-    }
-    if (!g_module || !g_ffx.CreateContext || !g_ffx.DestroyContext || !g_ffx.Configure || !g_ffx.Query || !g_ffx.Dispatch)
-    {
-        std::printf("FSR 3.1 frame generation unavailable: cannot load amd_fidelityfx_dx12.dll (Windows %lu).\n",
-                    static_cast<unsigned long>(GetLastError()));
-        if (g_module)
-        {
-            FreeLibrary(g_module);
-            g_module = nullptr;
-        }
-        g_ffx = {};
-        return false;
-    }
-    std::printf("FSR 3.1 frame generation runtime loaded (amd_fidelityfx_dx12.dll).\n");
-    return true;
-}
-
-bool resolve_sdl_exports_locked()
-{
-    if (g_set_hooks && g_run_prepare && g_get_texture_resource)
-    {
-        return true;
-    }
     HMODULE sdl = GetModuleHandleW(L"SDL3.dll");
     if (!sdl)
     {
         return false;
     }
-    g_set_hooks = reinterpret_cast<SetSwapchainHooksFn>(GetProcAddress(sdl, "SDL_SGT_SetD3D12SwapchainHooks_v1"));
-    g_set_before_present = reinterpret_cast<SetBeforePresentFn>(GetProcAddress(sdl, "SDL_SGT_SetD3D12BeforePresent_v1"));
-    g_run_prepare = reinterpret_cast<RunFrameGenPrepareFn>(GetProcAddress(sdl, "SDL_SGT_RunD3D12FrameGenPrepare_v1"));
-    g_get_texture_resource = reinterpret_cast<GetTextureResourceFn>(GetProcAddress(sdl, "SDL_SGT_GetD3D12TextureResource_v1"));
-    return g_set_hooks && g_run_prepare && g_get_texture_resource;
+    const auto resolve = [sdl](auto& function, const char* name)
+    {
+        function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(GetProcAddress(sdl, name));
+        return function != nullptr;
+    };
+    return resolve(g_hooks.swapchain, "SDL_SGT_SetD3D12SwapchainHooks_v1") &&
+           resolve(g_hooks.before_present, "SDL_SGT_SetD3D12BeforePresent_v1") &&
+           resolve(g_hooks.after_present, "SDL_SGT_SetD3D12AfterPresent_v1") &&
+           resolve(g_hooks.conversion, "SDL_SGT_SetGPUPresentConversion_v1") &&
+           resolve(bridge.run_prepare, "SDL_SGT_RunD3D12FrameGenPrepare_v1") &&
+           resolve(bridge.texture_resource, "SDL_SGT_GetD3D12TextureResource_v1");
 }
 
-ffxReturnCode_t frame_generation_callback(ffxDispatchDescFrameGeneration* params, void* user_context)
+// SDL also picks the first high-performance adapter.
+bool find_adapter(DXGI_ADAPTER_DESC1& desc)
 {
-    if (!params || !user_context)
+    HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const auto create = dxgi ? reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(GetProcAddress(dxgi, "CreateDXGIFactory1")) : nullptr;
+    IDXGIFactory6* factory = nullptr;
+    IDXGIAdapter1* adapter = nullptr;
+    const bool found = create && SUCCEEDED(create(IID_PPV_ARGS(&factory))) &&
+                       SUCCEEDED(factory->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter))) &&
+                       SUCCEEDED(adapter->GetDesc1(&desc));
+    if (adapter)
     {
-        return FFX_API_RETURN_ERROR_PARAMETER;
+        adapter->Release();
     }
-    params->backbufferTransferFunction = g_transfer_function.load(std::memory_order_relaxed);
-    params->minMaxLuminance[0] = 0.0f;
-    params->minMaxLuminance[1] = g_max_luminance_nits.load(std::memory_order_relaxed);
-    params->reset = g_reset_this_frame.exchange(false, std::memory_order_relaxed);
-
-    ffxReturnCode_t result = g_ffx.Dispatch(static_cast<ffxContext*>(user_context), &params->header);
-    if (result == FFX_API_RETURN_OK && params->numGeneratedFrames > 0)
+    if (factory)
     {
-        g_generated_frames.fetch_add(params->numGeneratedFrames, std::memory_order_relaxed);
+        factory->Release();
     }
-    else if (result != FFX_API_RETURN_OK && !g_logged_dispatch_error)
-    {
-        std::printf("FSR 3.1 frame generation dispatch failed: %u (rect=%d,%d %dx%d).\n",
-                    static_cast<unsigned>(result),
-                    params->generationRect.left, params->generationRect.top,
-                    params->generationRect.width, params->generationRect.height);
-        g_logged_dispatch_error = true;
-    }
-    return result;
+    return found;
 }
 
-// The frame-generation swapchain waits for composition of the previous
-// real image inside Present. Signal at the end of that work so the game
-// can sleep while the presentation thread is still preparing it.
-std::mutex g_composition_mutex;
-std::condition_variable g_composed;
-uint64_t g_composed_id = 0;
-uint64_t g_pending_id = 0;
-
-ffxReturnCode_t compose_frame(ffxCallbackDescFrameGenerationPresent* frame, void*)
+double monitor_refresh(HWND window)
 {
-    if (!frame || !frame->commandList || !frame->currentBackBuffer.resource || !frame->outputSwapChainBuffer.resource ||
-        frame->currentUI.resource || frame->outputSwapChainBuffer.state != FFX_API_RESOURCE_STATE_PRESENT ||
-        (frame->currentBackBuffer.state != FFX_API_RESOURCE_STATE_PRESENT &&
-         frame->currentBackBuffer.state != FFX_API_RESOURCE_STATE_UNORDERED_ACCESS))
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+        EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
     {
-        return FFX_API_RETURN_ERROR_PARAMETER;
+        return double(mode.dmDisplayFrequency);
     }
-
-    // We supply a HUD-less color input for interpolation. The final HUD is
-    // already in the back buffer, with no separate UI plane to composite.
-    auto* commands = static_cast<ID3D12GraphicsCommandList*>(frame->commandList);
-    auto* source = static_cast<ID3D12Resource*>(frame->currentBackBuffer.resource);
-    auto* target = static_cast<ID3D12Resource*>(frame->outputSwapChainBuffer.resource);
-    const auto state = frame->currentBackBuffer.state == FFX_API_RESOURCE_STATE_UNORDERED_ACCESS
-        ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_PRESENT;
-    D3D12_RESOURCE_BARRIER copy[2]{};
-    copy[0].Transition = {source, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, state, D3D12_RESOURCE_STATE_COPY_SOURCE};
-    copy[1].Transition = {target, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST};
-    commands->ResourceBarrier(2, copy);
-    commands->CopyResource(target, source);
-    for (auto& barrier : copy)
-    {
-        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-    }
-    commands->ResourceBarrier(2, copy);
-    if (!frame->isGeneratedFrame)
-    {
-        {
-            std::lock_guard<std::mutex> lock(g_composition_mutex);
-            g_composed_id = frame->frameID;
-        }
-        g_composed.notify_one();
-    }
-    return FFX_API_RETURN_OK;
+    return 60.0;
 }
 
-void SDLCALL on_before_present(void* swapchain)
+void update_output_locked(IDXGISwapChain3* swapchain)
 {
-    uint64_t previous;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    if (swapchain && SUCCEEDED(swapchain->GetDesc1(&desc)))
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        if (!g_generation_enabled || static_cast<IDXGISwapChain3*>(g_swapchain_fg) != swapchain)
-        {
-            return;
-        }
-        previous = g_pending_id;
-        g_pending_id = g_frame_id;
-    }
-    if (!previous)
-    {
-        return;
-    }
-
-    // SDL already queued the current frame. Sleep until the presenter has
-    // recorded the previous real copy. FSR still enforces its own fences.
-    std::unique_lock<std::mutex> lock(g_composition_mutex);
-    if (g_composed_id && !g_composed.wait_for(lock, std::chrono::milliseconds(32),
-                                             [previous] { return g_composed_id == previous; }))
-    {
-        // Resume waiting only after the next callback if a frame was dropped.
-        g_composed_id = 0;
+        g_output = {desc.Width, desc.Height, desc.Format};
     }
 }
 
-void configure_locked(bool enabled, ID3D12Resource* hudless, const SDL_Rect& rect)
-{
-    if (!g_context_fg || !g_swapchain_fg)
-    {
-        return;
-    }
-    // Disabling an already disabled context can still synchronize with the present queue.
-    if (!enabled && !g_generation_enabled)
-    {
-        return;
-    }
-
-    ffxConfigureDescFrameGeneration config = {};
-    config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
-    config.swapChain = g_swapchain_fg;
-    config.presentCallback = enabled && g_set_before_present ? compose_frame : nullptr;
-    config.frameGenerationCallback = enabled ? frame_generation_callback : nullptr;
-    config.frameGenerationCallbackUserContext = enabled ? &g_context_fg : nullptr;
-    config.frameGenerationEnabled = enabled;
-    config.allowAsyncWorkloads = false;
-    config.HUDLessColor = (enabled && hudless) ? ffxApiGetResourceDX12(hudless, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ) : FfxApiResource{};
-    config.generationRect.left = rect.x;
-    config.generationRect.top = rect.y;
-    config.generationRect.width = rect.w;
-    config.generationRect.height = rect.h;
-    config.frameID = g_frame_id;
-
-    ffxReturnCode_t result = g_ffx.Configure(&g_context_fg, &config.header);
-    if (result == FFX_API_RETURN_OK)
-    {
-        g_generation_enabled = enabled;
-    }
-    if (!enabled || result != FFX_API_RETURN_OK)
-    {
-        g_pending_id = 0;
-    }
-    if (result != FFX_API_RETURN_OK && !g_logged_dispatch_error)
-    {
-        std::printf("FSR 3.1 frame generation configure failed: %u.\n", static_cast<unsigned>(result));
-        g_logged_dispatch_error = true;
-    }
-}
-
-void destroy_fg_context_locked()
-{
-    if (!g_context_fg)
-    {
-        return;
-    }
-    configure_locked(false, nullptr, SDL_Rect{0, 0, 0, 0});
-    g_ffx.DestroyContext(&g_context_fg, nullptr);
-    g_context_fg = nullptr;
-    g_generation_enabled = false;
-    g_prepared_this_frame = false;
-    g_reset_this_frame.store(true, std::memory_order_relaxed);
-}
-
-bool create_fg_context_locked(const ContextParams& params)
-{
-    if (!g_device || !g_swapchain_fg)
-    {
-        return false;
-    }
-
-    ffxCreateBackendDX12Desc backend_desc = {};
-    backend_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
-    backend_desc.device = g_device;
-
-    ffxCreateContextDescFrameGeneration desc = {};
-    desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
-    desc.header.pNext = &backend_desc.header;
-    desc.flags = (params.reversed_depth ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0u) |
-                 (params.hdr ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0u);
-    desc.displaySize = {params.display_width, params.display_height};
-    desc.maxRenderSize = {params.max_render_width, params.max_render_height};
-    desc.backBufferFormat = params.format;
-
-    ffxReturnCode_t result = g_ffx.CreateContext(&g_context_fg, &desc.header, nullptr);
-    if (result != FFX_API_RETURN_OK)
-    {
-        g_context_fg = nullptr;
-        if (!g_logged_create_error)
-        {
-            std::printf("FSR 3.1 frame generation context creation failed: %u.\n", static_cast<unsigned>(result));
-            g_logged_create_error = true;
-        }
-        return false;
-    }
-
-    g_created = params;
-    g_logged_create_error = false;
-    g_logged_dispatch_error = false;
-    g_reset_this_frame.store(true, std::memory_order_relaxed);
-    std::printf("FSR 3.1 frame generation ready: display %ux%u, render %ux%u, %s.\n",
-                params.display_width, params.display_height,
-                params.max_render_width, params.max_render_height,
-                params.hdr ? "HDR scRGB" : "SDR");
-    return true;
-}
-
-void update_swapchain_desc_locked(IDXGISwapChain3* swapchain)
-{
-    if (!swapchain)
-    {
-        return;
-    }
-    DXGI_SWAP_CHAIN_DESC1 desc = {};
-    if (SUCCEEDED(swapchain->GetDesc1(&desc)))
-    {
-        g_display_width = desc.Width;
-        g_display_height = desc.Height;
-        g_dxgi_format = desc.Format;
-        g_transfer_function.store(to_transfer_function(desc.Format), std::memory_order_relaxed);
-    }
-}
-
-void* SDLCALL on_swapchain_create(void* device, void* command_queue, void* factory, void* hwnd, void* desc1, void* fullscreen_desc)
+void* SDLCALL on_swapchain_create(void* device, void* queue, void* factory, void* window, void* desc, void* fullscreen)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!load_runtime_locked())
+    if (!g_backend || g_closing || g_swapchain)
     {
         return nullptr;
     }
-    // If a previous swapchain somehow survived, tear down cleanly first.
-    if (g_context_fg)
-    {
-        destroy_fg_context_locked();
-    }
-    if (g_context_swapchain)
-    {
-        if (g_swapchain_fg)
-        {
-            g_swapchain_fg->Release();
-            g_swapchain_fg = nullptr;
-        }
-        g_ffx.DestroyContext(&g_context_swapchain, nullptr);
-        g_context_swapchain = nullptr;
-    }
+    SwapchainRequest request;
+    request.device = static_cast<ID3D12Device*>(device);
+    request.queue = static_cast<ID3D12CommandQueue*>(queue);
+    request.factory = static_cast<IDXGIFactory4*>(factory);
+    request.window = static_cast<HWND>(window);
+    request.desc = static_cast<DXGI_SWAP_CHAIN_DESC1*>(desc);
+    request.fullscreen = static_cast<DXGI_SWAP_CHAIN_FULLSCREEN_DESC*>(fullscreen);
 
-    IDXGISwapChain4* swapchain = nullptr;
-    ffxCreateContextDescFrameGenerationSwapChainForHwndDX12 create_desc = {};
-    create_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_FOR_HWND_DX12;
-    create_desc.swapchain = &swapchain;
-    create_desc.hwnd = static_cast<HWND>(hwnd);
-    create_desc.desc = static_cast<DXGI_SWAP_CHAIN_DESC1*>(desc1);
-    create_desc.fullscreenDesc = static_cast<DXGI_SWAP_CHAIN_FULLSCREEN_DESC*>(fullscreen_desc);
-    create_desc.dxgiFactory = static_cast<IDXGIFactory*>(factory);
-    create_desc.gameQueue = static_cast<ID3D12CommandQueue*>(command_queue);
-
-    ffxReturnCode_t result = g_ffx.CreateContext(&g_context_swapchain, &create_desc.header, nullptr);
-    if (result != FFX_API_RETURN_OK || !swapchain)
+    // SDL claims the window in SDR and replaces that swapchain at once. Leave the throwaway one plain.
+    const bool throwaway = g_skip_sdr_swapchain && request.desc->Format != DXGI_FORMAT_R10G10B10A2_UNORM;
+    g_skip_sdr_swapchain = false;
+    if (throwaway)
     {
-        std::printf("FSR 3.1 frame generation swapchain creation failed: %u (falling back to standard swapchain).\n",
-                    static_cast<unsigned>(result));
-        g_context_swapchain = nullptr;
         return nullptr;
     }
 
-    g_device = static_cast<ID3D12Device*>(device);
-    g_swapchain_fg = swapchain;
-    g_frame_id = 0;
-    g_pending_id = 0;
+    g_swapchain = g_backend->create_swapchain(request);
+    if (!g_swapchain)
     {
-        std::lock_guard<std::mutex> composition_lock(g_composition_mutex);
-        g_composed_id = 0;
+        return nullptr;
     }
-    g_prepared_this_frame = false;
-    g_generation_enabled = false;
-    update_swapchain_desc_locked(swapchain);
-    return static_cast<IDXGISwapChain3*>(swapchain);
+    g_tuning.refresh_hz = monitor_refresh(request.window);
+    g_frame_begun = false;
+    update_output_locked(g_swapchain);
+    std::printf("%s frame generation swapchain: %ux%u, %s, %.0f Hz display.\n", g_backend->name(), g_output.width, g_output.height,
+                g_output.format == DXGI_FORMAT_R10G10B10A2_UNORM ? "HDR10" : g_output.format == DXGI_FORMAT_R16G16B16A16_FLOAT ? "HDR scRGB" : "SDR",
+                g_tuning.refresh_hz);
+    return g_swapchain;
 }
 
-void SDLCALL on_swapchain_before_resize(void* swapchain)
+void SDLCALL on_before_resize(void* swapchain)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_swapchain_fg && static_cast<void*>(static_cast<IDXGISwapChain3*>(g_swapchain_fg)) == swapchain)
+    if (g_swapchain && g_swapchain == swapchain)
     {
-        destroy_fg_context_locked();
+        g_backend->before_resize();
     }
 }
 
-void SDLCALL on_swapchain_after_resize(void* swapchain)
+void SDLCALL on_after_resize(void* swapchain)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_swapchain_fg && static_cast<void*>(static_cast<IDXGISwapChain3*>(g_swapchain_fg)) == swapchain)
+    if (g_swapchain && g_swapchain == swapchain)
     {
-        update_swapchain_desc_locked(static_cast<IDXGISwapChain3*>(swapchain));
+        update_output_locked(g_swapchain);
     }
 }
 
 bool SDLCALL on_swapchain_destroy(void* swapchain)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_swapchain_fg || static_cast<void*>(static_cast<IDXGISwapChain3*>(g_swapchain_fg)) != swapchain)
+    const bool owned = g_swapchain && g_swapchain == swapchain;
+    if (owned)
+    {
+        g_backend->destroy_swapchain(g_swapchain);
+        g_swapchain = nullptr;
+        g_output = {};
+        g_hudless_source = nullptr;
+        g_frame_begun = false;
+    }
+    if (g_closing && g_backend)
+    {
+        // The vendor runtime has to go before SDL destroys the device.
+        if (!owned)
+        {
+            static_cast<IDXGISwapChain3*>(swapchain)->Release();
+        }
+        g_backend->shutdown();
+        g_backend.reset();
+        return true;
+    }
+    return owned;
+}
+
+void begin_frame_locked()
+{
+    if (g_swapchain && !g_frame_begun)
+    {
+        g_frame_begun = true;
+        g_backend->begin_frame(g_tuning);
+    }
+}
+
+void SDLCALL on_before_present(void* swapchain)
+{
+    std::unique_lock<std::mutex> lock(g_mutex);
+    if (g_swapchain && g_swapchain == swapchain)
+    {
+        begin_frame_locked();
+        g_backend->before_present(lock);
+    }
+}
+
+void SDLCALL on_after_present(void* swapchain, long result)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_swapchain && g_swapchain == swapchain)
+    {
+        g_backend->after_present(result);
+        g_frame_begun = false;
+    }
+}
+
+bool draw_hdr10(SDL_GPUCommandBuffer* command, SDL_GPUTexture* source, SDL_GPUTexture* target, uint32_t width, uint32_t height)
+{
+    SDL_GPUColorTargetInfo color{};
+    color.texture = target;
+    color.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    auto* pass = SDL_BeginGPURenderPass(command, &color, 1, nullptr);
+    if (!pass)
     {
         return false;
     }
-    destroy_fg_context_locked();
-    g_swapchain_fg->Release();
-    g_swapchain_fg = nullptr;
-    if (g_context_swapchain)
-    {
-        g_ffx.DestroyContext(&g_context_swapchain, nullptr);
-        g_context_swapchain = nullptr;
-    }
-    g_device = nullptr;
-    g_display_width = 0;
-    g_display_height = 0;
-    g_dxgi_format = DXGI_FORMAT_UNKNOWN;
+    const SDL_GPUViewport viewport{0.f, 0.f, float(width), float(height), 0.f, 1.f};
+    const SDL_Rect scissor{0, 0, int(width), int(height)};
+    const SDL_GPUTextureSamplerBinding binding{source, g_hdr10_sampler};
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_SetGPUScissor(pass, &scissor);
+    SDL_BindGPUGraphicsPipeline(pass, g_hdr10_pipeline);
+    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
     return true;
 }
 
-struct PrepareCallbackData
+// Runs inside SDL_RenderPresent, after every draw of the frame has been recorded.
+bool SDLCALL on_convert_present(SDL_GPUCommandBuffer* command, SDL_GPUTexture* source, SDL_GPUTexture* target, Uint32 width, Uint32 height)
 {
-    const FrameGenPrepareParams* params = nullptr;
-    uint64_t frame_id = 0;
-};
-
-bool SDLCALL prepare_compute_callback(void* /*device*/, void* command_list, void** resources, Uint32 count, void* userdata)
-{
-    if (!command_list || !resources || count < 2 || !userdata)
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_hdr10_pipeline)
     {
         return false;
     }
-    const auto& data = *static_cast<const PrepareCallbackData*>(userdata);
-    const auto& p = *data.params;
-
-    ffxDispatchDescFrameGenerationPrepareCameraInfo camera_info = {};
-    camera_info.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
-    std::memcpy(camera_info.cameraPosition, p.camera_position, sizeof(float) * 3);
-    std::memcpy(camera_info.cameraUp, p.camera_up, sizeof(float) * 3);
-    std::memcpy(camera_info.cameraRight, p.camera_right, sizeof(float) * 3);
-    std::memcpy(camera_info.cameraForward, p.camera_forward, sizeof(float) * 3);
-
-    ffxDispatchDescFrameGenerationPrepare prepare = {};
-    prepare.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
-    prepare.header.pNext = &camera_info.header;
-    prepare.frameID = data.frame_id;
-    prepare.commandList = command_list;
-    prepare.renderSize = {static_cast<uint32_t>(p.render_width), static_cast<uint32_t>(p.render_height)};
-    prepare.jitterOffset = {p.jitter_x, p.jitter_y};
-    prepare.motionVectorScale = {1.0f, 1.0f};
-    prepare.frameTimeDelta = std::clamp(p.delta_ms, 0.5f, 250.0f);
-    prepare.cameraNear = p.reversed_depth ? p.far_plane : p.near_plane;
-    prepare.cameraFar = p.reversed_depth ? p.near_plane : p.far_plane;
-    prepare.cameraFovAngleVertical = std::clamp(p.fov_vertical, 0.1f, 3.0f);
-    prepare.viewSpaceToMetersFactor = 1.0f;
-    prepare.depth = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(resources[0]), FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    prepare.motionVectors = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(resources[1]), FFX_API_RESOURCE_STATE_COMPUTE_READ);
-
-    ffxReturnCode_t result = g_ffx.Dispatch(&g_context_fg, &prepare.header);
-    if (result != FFX_API_RETURN_OK)
+    if (g_hudless_source && g_hdr10_hudless)
     {
-        if (!g_logged_dispatch_error)
-        {
-            std::printf("FSR 3.1 frame generation prepare failed: %u.\n", static_cast<unsigned>(result));
-            g_logged_dispatch_error = true;
-        }
-        return false;
+        draw_hdr10(command, g_hudless_source, g_hdr10_hudless, g_hdr10_width, g_hdr10_height);
     }
-    return true;
+    g_hudless_source = nullptr;
+    return draw_hdr10(command, source, target, width, height);
+}
+
+SDL_GPUTexture* hdr10_hudless_locked()
+{
+    if (g_hdr10_hudless && g_hdr10_width == g_output.width && g_hdr10_height == g_output.height)
+    {
+        return g_hdr10_hudless;
+    }
+    if (g_hdr10_hudless)
+    {
+        SDL_ReleaseGPUTexture(g_device, g_hdr10_hudless);
+    }
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    info.width = g_hdr10_width = g_output.width;
+    info.height = g_hdr10_height = g_output.height;
+    info.layer_count_or_depth = info.num_levels = 1;
+    g_hdr10_hudless = SDL_CreateGPUTexture(g_device, &info);
+    return g_hdr10_hudless;
 }
 
 } // namespace
 #endif
 
-bool install_hooks()
+bool install_hooks(const Request& request)
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!resolve_sdl_exports_locked())
+    if (request.upscaler == "off")
     {
-        std::printf("FSR 3.1 frame generation unavailable: SDL3 D3D12 swapchain hook exports missing.\n");
+        std::printf("Frame generation needs an upscaler: choose DLSS, XeSS or FSR.\n");
         return false;
     }
-    if (!load_runtime_locked())
+    DXGI_ADAPTER_DESC1 adapter{};
+    if (!find_adapter(adapter))
+    {
+        std::printf("Frame generation unavailable: no Direct3D 12 adapter found.\n");
+        return false;
+    }
+    const std::string vendor = request.upscaler == "auto" ? GraphicsSettings::automatic_upscaler(adapter.VendorId) : request.upscaler;
+    auto backend = vendor == "dlss" ? create_dlss_backend() : vendor == "xess" ? create_xess_backend() : create_fsr_backend();
+    if (!resolve_sdl_locked(backend->bridge))
+    {
+        std::printf("Frame generation unavailable: rebuild SDL with tools/build-sdl.ps1.\n");
+        return false;
+    }
+    if (!backend->load(adapter.AdapterLuid))
     {
         return false;
     }
-    g_set_hooks(on_swapchain_create, on_swapchain_before_resize, on_swapchain_after_resize, on_swapchain_destroy);
-    if (g_set_before_present)
-    {
-        g_set_before_present(on_before_present);
-    }
+    g_backend = std::move(backend);
+    g_tuning.multiplier = request.multiplier;
+    g_tuning.frame_limit = request.frame_limit;
+    g_closing = false;
+    g_hdr10 = g_skip_sdr_swapchain = request.hdr && g_backend->needs_hdr10();
+    g_hooks.conversion(g_hdr10 ? on_convert_present : nullptr);
+    g_hooks.before_present(on_before_present);
+    g_hooks.after_present(on_after_present);
+    g_hooks.swapchain(on_swapchain_create, on_before_resize, on_after_resize, on_swapchain_destroy);
     return true;
 #else
+    (void)request;
     return false;
+#endif
+}
+
+void disable_hdr10_output()
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_hdr10)
+    {
+        g_hooks.conversion(nullptr);
+    }
+    g_hdr10 = g_skip_sdr_swapchain = false;
+#endif
+}
+
+void attach_device(SDL_GPUDevice* device)
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_hdr10 || g_device || !device)
+    {
+        return;
+    }
+    const auto vertex = load_shader(device, "fxaa", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const auto fragment = load_shader(device, "xbox_hdr10_output", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+    SDL_GPUColorTargetDescription target{};
+    target.format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vertex.get();
+    info.fragment_shader = fragment.get();
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.target_info.color_target_descriptions = &target;
+    info.target_info.num_color_targets = 1;
+    SDL_GPUSamplerCreateInfo sampler{};
+    sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+    sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    g_device = device;
+    g_hdr10_sampler = SDL_CreateGPUSampler(device, &sampler);
+    g_hdr10_pipeline = g_hdr10_sampler ? SDL_CreateGPUGraphicsPipeline(device, &info) : nullptr;
+    if (!g_hdr10_pipeline)
+    {
+        std::printf("HDR10 output pass unavailable: %s.\n", SDL_GetError());
+    }
+#else
+    (void)device;
+#endif
+}
+
+void release_textures()
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_hudless_source = nullptr;
+    if (g_swapchain)
+    {
+        g_backend->before_resize();
+    }
+#endif
+}
+
+void begin_shutdown()
+{
+#ifdef _WIN32
+    SDL_GPUDevice* device;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_closing = true;
+        device = g_device;
+        if (device)
+        {
+            SDL_ReleaseGPUTexture(device, g_hdr10_hudless);
+            SDL_ReleaseGPUGraphicsPipeline(device, g_hdr10_pipeline);
+            SDL_ReleaseGPUSampler(device, g_hdr10_sampler);
+        }
+        g_hdr10_hudless = g_hudless_source = nullptr;
+        g_hdr10_pipeline = nullptr;
+        g_hdr10_sampler = nullptr;
+        g_device = nullptr;
+    }
 #endif
 }
 
@@ -543,22 +421,28 @@ void uninstall_hooks()
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_set_before_present)
+    if (g_hooks.swapchain)
     {
-        g_set_before_present(nullptr);
+        g_hooks.swapchain(nullptr, nullptr, nullptr, nullptr);
+        g_hooks.before_present(nullptr);
+        g_hooks.after_present(nullptr);
+        g_hooks.conversion(nullptr);
     }
-    if (g_set_hooks)
-    {
-        g_set_hooks(nullptr, nullptr, nullptr, nullptr);
-    }
-    destroy_fg_context_locked();
-    if (g_module && !g_context_swapchain)
-    {
-        FreeLibrary(g_module);
-        g_module = nullptr;
-        g_load_attempted = false;
-        g_ffx = {};
-    }
+    g_backend.reset();
+    g_swapchain = nullptr;
+    g_output = {};
+#endif
+}
+
+void tune(unsigned multiplier, unsigned frame_limit)
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_tuning.multiplier = multiplier;
+    g_tuning.frame_limit = frame_limit;
+#else
+    (void)multiplier;
+    (void)frame_limit;
 #endif
 }
 
@@ -566,9 +450,19 @@ bool active()
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
-    return g_context_swapchain != nullptr && g_swapchain_fg != nullptr;
+    return g_swapchain != nullptr;
 #else
     return false;
+#endif
+}
+
+const char* active_name()
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_swapchain ? g_backend->name() : "off";
+#else
+    return "off";
 #endif
 }
 
@@ -576,13 +470,14 @@ bool swapchain_info(int& width, int& height, bool& hdr)
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_context_swapchain || !g_swapchain_fg || g_display_width == 0 || g_display_height == 0)
+    if (!g_swapchain || !g_output.width || !g_output.height)
     {
         return false;
     }
-    width = static_cast<int>(g_display_width);
-    height = static_cast<int>(g_display_height);
-    hdr = g_dxgi_format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    width = int(g_output.width);
+    height = int(g_output.height);
+    // The renderer stays in linear scRGB either way; HDR10 is only the final encoding.
+    hdr = g_output.format == DXGI_FORMAT_R16G16B16A16_FLOAT || g_output.format == DXGI_FORMAT_R10G10B10A2_UNORM;
     return true;
 #else
     (void)width;
@@ -592,52 +487,25 @@ bool swapchain_info(int& width, int& height, bool& hdr)
 #endif
 }
 
+void begin_frame()
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(g_mutex);
+    begin_frame_locked();
+#endif
+}
+
 bool prepare(SDL_GPUCommandBuffer* command, SDL_GPUTexture* depth, SDL_GPUTexture* motion, const FrameGenPrepareParams& params)
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_context_swapchain || !g_swapchain_fg || !g_run_prepare || !command || !depth || !motion)
+    if (!g_swapchain || !command || !depth || !motion || !g_output.width || !g_output.height ||
+        params.render_width <= 0 || params.render_height <= 0)
     {
         return false;
     }
-    if (g_display_width == 0 || g_display_height == 0 || params.render_width <= 0 || params.render_height <= 0)
-    {
-        return false;
-    }
-
-    ContextParams wanted = {};
-    wanted.display_width = g_display_width;
-    wanted.display_height = g_display_height;
-    wanted.max_render_width = static_cast<uint32_t>(params.render_width);
-    wanted.max_render_height = static_cast<uint32_t>(params.render_height);
-    wanted.format = ffxApiGetSurfaceFormatDX12(g_dxgi_format);
-    wanted.hdr = g_dxgi_format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-    wanted.reversed_depth = params.reversed_depth;
-
-    if (g_context_fg && !(wanted == g_created))
-    {
-        // Note: only recreate if dimensions/format/depth mode changed.
-        destroy_fg_context_locked();
-    }
-    if (!g_context_fg && !create_fg_context_locked(wanted))
-    {
-        return false;
-    }
-
-    ++g_frame_id;
-    if (params.reset)
-    {
-        g_reset_this_frame.store(true, std::memory_order_relaxed);
-    }
-
-    PrepareCallbackData cb_data = {};
-    cb_data.params = &params;
-    cb_data.frame_id = g_frame_id;
-
-    SDL_GPUTexture* textures[2] = {depth, motion};
-    bool ok = g_run_prepare(command, textures, 2, prepare_compute_callback, &cb_data);
-    g_prepared_this_frame = ok;
-    return ok;
+    begin_frame_locked();
+    return g_backend->prepare(command, depth, motion, g_output, params);
 #else
     (void)command;
     (void)depth;
@@ -651,27 +519,18 @@ void end_frame(SDL_GPUTexture* hudless, const SDL_Rect& generation_rect, bool en
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_context_fg || !g_swapchain_fg)
+    g_hudless_source = nullptr;
+    if (!g_swapchain)
     {
-        g_prepared_this_frame = false;
         return;
     }
-
-    ID3D12Resource* hudless_res = (enable && hudless && g_get_texture_resource)
-                                      ? static_cast<ID3D12Resource*>(g_get_texture_resource(hudless))
-                                      : nullptr;
-    const bool can_generate = enable && g_prepared_this_frame && hudless_res != nullptr &&
-                              generation_rect.w > 0 && generation_rect.h > 0;
-    if (can_generate)
+    SDL_GPUTexture* image = enable && generation_rect.w > 0 && generation_rect.h > 0 ? hudless : nullptr;
+    if (image && g_output.format == DXGI_FORMAT_R10G10B10A2_UNORM)
     {
-        g_max_luminance_nits.store(std::clamp(max_luminance_nits, 80.0f, 10000.0f), std::memory_order_relaxed);
-        configure_locked(true, hudless_res, generation_rect);
+        g_hudless_source = image;
+        image = g_hdr10_pipeline ? hdr10_hudless_locked() : nullptr;
     }
-    else
-    {
-        configure_locked(false, nullptr, SDL_Rect{0, 0, 0, 0});
-    }
-    g_prepared_this_frame = false;
+    g_backend->end_frame(g_backend->bridge.resource(image), generation_rect, g_output, g_tuning, max_luminance_nits);
 #else
     (void)hudless;
     (void)generation_rect;
@@ -683,7 +542,7 @@ void end_frame(SDL_GPUTexture* hudless, const SDL_Rect& generation_rect, bool en
 std::uint64_t generated_frames()
 {
 #ifdef _WIN32
-    return g_generated_frames.load(std::memory_order_relaxed);
+    return generated_frame_count.load(std::memory_order_relaxed);
 #else
     return 0;
 #endif

@@ -51,7 +51,7 @@ cbuffer RtgiConstants : register(b0, space0)
     float4 oldCamForward;   // xyz = previous camera world forward, w = cameraStatic (0/1)
     float2 sizes;           // x = fullW, y = fullH
     uint radiance_cache_reset_frame;
-    uint padding;
+    uint ray_reconstruction; // 1 = skip the denoisers and use uncorrelated noise
     float4 invSizes;        // x = 1/fullW, y = 1/fullH, zw reserved
     float4 mirrorRect;      // normalized UV rect (x0, y0, x1, y1) of rear-view mirror
     float4 sunDirStrength;  // xyz = world dir TOWARD sun, w = sunStrength (0..1)
@@ -95,6 +95,15 @@ float2 rtgiQuasiRand2(uint2 pixel, uint frame, uint sampleIdx)
     float b1 = frac(52.9829189 * frac(dot(fp.yx + float2(37.0, 17.0), float2(0.06711056, 0.00583715))));
     float t = float((frame * 4u + sampleIdx) & 4095u);
     return float2(frac(b0 + t * 0.7548776662466927), frac(b1 + t * 0.5698402909980532));
+}
+
+// Uncorrelated in space and time, as DLSS Ray Reconstruction expects.
+uint rtgiWhiteNoiseSeed(uint2 pixel, uint frame)
+{
+    uint seed = pixel.x + pixel.y * 16384u + frame * 0x9E3779B9u;
+    seed = (seed ^ (seed >> 16u)) * 0x7FEB352Du;
+    seed = (seed ^ (seed >> 15u)) * 0x846CA68Bu;
+    return seed ^ (seed >> 16u);
 }
 
 // Reconstruct positive-Z view position from full-res pixel coordinate and ao_geometry.w.

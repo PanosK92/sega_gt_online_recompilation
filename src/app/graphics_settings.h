@@ -132,6 +132,7 @@ struct GraphicsSettings
     std::string fsr_mode = "quality";
     std::string xess_mode = "quality";
     bool frame_generation = false;
+    unsigned frame_generation_multiplier = 0; // Zero lets the vendor or the display rate decide.
     bool pbr = true;
     bool ibl = true;
     bool per_pixel_lighting = true;
@@ -141,6 +142,7 @@ struct GraphicsSettings
     bool shadows = true;
     bool ssr = false;
     bool path_traced_gi = false;
+    bool ray_reconstruction = false;
     bool volumetric_lighting = false;
     bool bloom = true;
     bool gran_turismo_7_tonemapping = true;
@@ -200,6 +202,7 @@ bool renderer_gtao(SDL_Renderer*);
 bool renderer_shadows(SDL_Renderer*);
 bool renderer_ssr(SDL_Renderer*);
 bool renderer_path_traced_gi(SDL_Renderer*);
+bool renderer_ray_reconstruction(SDL_Renderer*);
 bool renderer_volumetric_lighting(SDL_Renderer*);
 bool renderer_bloom(SDL_Renderer*);
 bool renderer_gt7_tonemapping(SDL_Renderer*);

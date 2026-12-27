@@ -68,6 +68,7 @@ constexpr BoolGraphicsKey graphics_bool_keys[]{
     {"shadows", &GraphicsSettings::shadows},
     {"ssr", &GraphicsSettings::ssr},
     {"path_traced_gi", &GraphicsSettings::path_traced_gi},
+    {"ray_reconstruction", &GraphicsSettings::ray_reconstruction},
     {"volumetric_lighting", &GraphicsSettings::volumetric_lighting},
     {"bloom", &GraphicsSettings::bloom},
     {"gran_turismo_7_tonemapping", &GraphicsSettings::gran_turismo_7_tonemapping},
@@ -506,6 +507,14 @@ void parse_graphics_setting(ParseState& s, const std::string& section, const std
         if (limit != 0 && (limit < 30 || limit > 1000))
             s.fail("race_frame_limit must be 0 (uncapped) or 30 to 1000");
         s.result.graphics.race_frame_limit = limit;
+        return;
+    }
+    if (key == "frame_generation_multiplier")
+    {
+        s.require_unique(key, key);
+        if (!one_of(value, {"auto", "2", "3", "4", "5", "6"}))
+            s.fail("frame_generation_multiplier must be auto or 2 to 6");
+        s.result.graphics.frame_generation_multiplier = value == "auto" ? 0u : unsigned(value[0] - '0');
         return;
     }
     if (key == "mirror_resolution_multiplier")

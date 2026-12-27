@@ -103,6 +103,9 @@ add_executable(sega_gt_online
     src/render/dlss.cpp
     src/render/temporal_upscaler.cpp
     src/render/frame_generation.cpp
+    src/render/frame_generation_dlss.cpp
+    src/render/frame_generation_fsr.cpp
+    src/render/frame_generation_xess.cpp
     src/render/road_markings.cpp
     src/render/xbox_road_markings.cpp
     src/render/font_rasterizer.cpp
@@ -390,8 +393,10 @@ compile_shader(xbox_visible_reflection frag "${SHADER_SRC_DIR}/xbox_visible_refl
 
 # Post-processing, lighting, AO, RTGI, SSR, shafts, bloom, exposure, tone mapping, AA
 compile_shader(xbox_temporal_prepare frag "${SHADER_SRC_DIR}/xbox_temporal_prepare.frag.hlsl" PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
+compile_shader(xbox_rr_guides        frag "${SHADER_SRC_DIR}/xbox_rr_guides.frag.hlsl"        PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(xbox_temporal_output  frag "${SHADER_SRC_DIR}/xbox_temporal_output.frag.hlsl"  PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(xbox_fg_prepare       frag "${SHADER_SRC_DIR}/xbox_fg_prepare.frag.hlsl"       PROFILE ps_6_0)
+compile_shader(xbox_hdr10_output     frag "${SHADER_SRC_DIR}/xbox_hdr10_output.frag.hlsl"     PROFILE ps_6_0)
 compile_shader(xbox_ao_geometry      frag "${SHADER_SRC_DIR}/xbox_ao_geometry.frag.hlsl"  PROFILE ps_6_0)
 compile_shader(xbox_ao_apply         frag "${SHADER_SRC_DIR}/xbox_ao_apply.frag.hlsl"     PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")
 compile_shader(xbox_contact_apply    frag "${SHADER_SRC_DIR}/xbox_ao_apply.frag.hlsl"     PROFILE ps_6_0 DEFINES XBOX_CONTACT_SHADOWS=1 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")
@@ -492,8 +497,8 @@ file(WRITE "${SHADER_MANIFEST}" "${SHADER_MANIFEST_CONTENT}\n")
 if(WIN32)
     include(tools/fetch-dlss.cmake)
     include(tools/fetch-fsr.cmake)
-    include(tools/fetch-fsr-fg.cmake)
     include(tools/fetch-xess.cmake)
+    include(tools/fetch-streamline.cmake)
 
     enable_language(RC)
 
@@ -506,9 +511,11 @@ if(WIN32)
             "${CMAKE_SOURCE_DIR}/tools/bundle_runtime.py"
             "${CMAKE_SOURCE_DIR}/.local/SDL3-3.4.16/bin/SDL3.dll"
             "${FSR_RUNTIME}" "${FSR_SDK_ROOT}/docs/license.md"
-            "${FSR_FG_RUNTIME}" "${FSR_FG_LICENSE}"
+            "${FSR_FG_RUNTIME}"
             "${XESS_SDK_ROOT}/bin/libxess.dll" "${XESS_SDK_ROOT}/LICENSE.txt"
-            "${DLSS_SDK_ROOT}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${DLSS_SDK_ROOT}/LICENSE.txt"
+            "${XESS_SDK_ROOT}/bin/libxess_fg.dll" "${XESS_SDK_ROOT}/bin/libxell.dll"
+            ${STREAMLINE_RUNTIME} "${STREAMLINE_SDK_ROOT}/license.txt"
+            "${DLSS_SDK_ROOT}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${DLSS_SDK_ROOT}/lib/Windows_x86_64/rel/nvngx_dlssd.dll" "${DLSS_SDK_ROOT}/LICENSE.txt"
             "${CMAKE_SOURCE_DIR}/third_party/fidelityfx/LICENSE.txt"
             "${CMAKE_SOURCE_DIR}/third_party/fidelityfx/NOTICE.txt"
             "${CMAKE_SOURCE_DIR}/third_party/fidelityfx/blue_noise.bin"
@@ -533,9 +540,10 @@ if(WIN32)
     )
     target_include_directories(sega_gt_online SYSTEM PRIVATE
         "${XESS_SDK_ROOT}/inc"
+        "${STREAMLINE_SDK_ROOT}/include"
         "${FSR_SDK_ROOT}/Kits/FidelityFX/api/include"
         "${FSR_SDK_ROOT}/Kits/FidelityFX/upscalers/include"
-        "${FSR_FG_SDK_ROOT}/ffx-api/include"
+        "${FSR_SDK_ROOT}/Kits/FidelityFX/framegeneration/include"
     )
     target_link_libraries(sega_gt_online PRIVATE
         delayimp dbghelp bcrypt user32 comdlg32 dwrite gdi32 ws2_32 iphlpapi winhttp uxtheme dwmapi comctl32 shell32 ole32

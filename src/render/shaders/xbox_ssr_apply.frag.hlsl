@@ -25,7 +25,7 @@ cbuffer Settings : register(b0, space3)
     float4 viewSignFlags; // xyz = sign(m[0], m[5], m[11]), w = flags (1=ssrSurface, 2=baseline, 4=hdr, 8=parked, 16=rtRefl)
     float4 frameInfo;     // width, height, invW, invH
     float4 mirrorRect;    // normalized UV rect (x0, y0, x1, y1) of rear-view mirror
-    float4 extra;         // frameIndex, rtReflInvW, rtReflInvH, 0
+    float4 extra;         // frameIndex, rtReflInvW, rtReflInvH, rayReconstruction (0/1)
 };
 
 float linearDepth(float rawDepth)
@@ -143,7 +143,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
 
         // Roughness-aware bilateral smoothing on satin paint/floors; mirror-sharp on chrome/clearcoat.
         float blurRad = clamp((ssrRough - 0.04) * 5.0, 0.0, 2.2);
-        if (blurRad > 0.15)
+        if (extra.w > 0.5)
+        {
+            // Ray Reconstruction needs the untouched ray. Alpha is its hit distance.
+            float4 ray = rtRefl.Load(int3(int2(position.xy), 0));
+            float maxDistance = parked ? 45.0 : 165.0;
+            alphaSum = ray.a > 0.0 ? 1.0 - smoothstep(maxDistance * 0.78, maxDistance, ray.a) : 0.0;
+            rtSum = ray.rgb * alphaSum;
+            wSum = 1.0;
+        }
+        else if (blurRad > 0.15)
         {
             float2 rtStep = max(extra.yz, frameInfo.zw) * blurRad;
             static const float2 kCross[4] = {

@@ -149,7 +149,8 @@ const Presentation presentation[]{
     {"graphics", "resolution_multiplier", graphics_section, L"Render resolution", nullptr},
     {"graphics", "upscaler", display_section, L"Upscaler", "Auto uses DLSS on NVIDIA, XeSS on Intel and FSR on AMD"},
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
-    {"graphics", "frame_generation", display_section, L"Frame generation", "Insert an extra frame between rendered frames"},
+    {"graphics", "frame_generation", display_section, L"Frame generation", "Uses your upscaler's own: DLSS (RTX 40 and 50), XeSS or FSR"},
+    {"graphics", "frame_generation_multiplier", display_section, L"Frame generation multiplier", "Auto fits your display. Up to 6\u00D7 on RTX 50, or 2\u00D7 where the GPU has no multi-frame support"},
     {"graphics", "hdr", display_section, L"HDR", "High dynamic range output"},
     {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics", "Toggle all effects without losing your settings"},
     {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution", nullptr},
@@ -161,6 +162,7 @@ const Presentation presentation[]{
     {"graphics", "shadows", graphics_section, L"Shadows (WIP)", "Dynamic car, headlight and track shadows"},
     {"graphics", "gtao", graphics_section, L"Ambient occlusion", "CORTAO darkens creases and contact points"},
     {"graphics", "path_traced_gi", graphics_section, L"Aether GI (WIP)", "Multi-bounce global illumination and ray-traced reflections (Direct3D 12, DXR 1.1)"},
+    {"graphics", "ray_reconstruction", graphics_section, L"DLSS Ray Reconstruction", "Cleaner, sharper Aether GI on NVIDIA RTX GPUs. Needs the DLSS upscaler"},
     {"graphics", "ssr", graphics_section, L"Screen-space reflections (WIP)", "Aether GI replaces these with ray-traced reflections"},
     {"graphics", "volumetric_lighting", graphics_section, L"Volumetric lighting", "Sun shafts during races"},
     {"graphics", "gran_turismo_7_tonemapping", graphics_section, L"Tone mapping", "GT7 highlight curve and auto exposure"},
@@ -283,6 +285,20 @@ void present(Field& f, int index)
         f.summary = L"Unavailable on Linux (requires Direct3D 12)";
 #endif
     }
+    if (f.key == "frame_generation")
+    {
+        f.depends_on = "upscaler";
+        f.depends_off = "off";
+    }
+    if (f.key == "frame_generation_multiplier")
+    {
+        f.choices = {"auto", "2", "3", "4", "5", "6"};
+        f.depends_on = "frame_generation";
+#ifndef _WIN32
+        f.unavailable = true;
+        f.summary = L"Unavailable on Linux (requires Direct3D 12)";
+#endif
+    }
 #ifndef _WIN32
     if (f.key == "frame_generation")
     {
@@ -298,7 +314,16 @@ void present(Field& f, int index)
         f.initial = "false";
         f.value = "false";
     }
+    if (f.key == "ray_reconstruction")
+    {
+        f.unavailable = true;
+        f.summary = L"Unavailable on Linux (requires Direct3D 12 and DLSS)";
+        f.initial = "false";
+        f.value = "false";
+    }
 #endif
+    if (f.key == "ray_reconstruction")
+        f.depends_on = "path_traced_gi";
     if (f.key == "hd_textures")
     {
         const size_t count = hd_texture_pack_count();
@@ -629,7 +654,7 @@ std::wstring segment_label(const Field& f, const std::string& value)
     if (f.key == "aspect_ratio")
         return value == "0" ? L"4:3" : value == "3" ? L"16:10" : value == "1" ? L"16:9" : L"21:9";
     if (value == "auto" && f.section == "graphics") return L"Auto";
-    if (f.key == "resolution_multiplier" || f.key == "mirror_resolution_multiplier")
+    if (f.key == "resolution_multiplier" || f.key == "mirror_resolution_multiplier" || f.key == "frame_generation_multiplier")
         return wide(value) + L"\u00D7";
     if (value == "dlss")
         return L"DLSS";
@@ -825,6 +850,8 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
 
     const bool vulkan = find("backend").value == "vulkan";
     const bool wheel = find("enabled").value == "true";
+    const auto& upscaler = find("upscaler").value;
+    const bool dlss = !vulkan && (upscaler == "auto" || upscaler == "dlss");
     const bool ray_tracing = !vulkan && find("path_traced_gi").value == "true";
     for (auto& f : fields)
     {
@@ -838,6 +865,11 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             f.hidden = true;
         if (f.key == "upscaler" || f.key == "upscaler_mode" || f.key == "frame_generation" || f.key == "path_traced_gi")
             f.hidden |= vulkan || f.unavailable;
+        // FSR always doubles, so it has nothing to choose.
+        if (f.key == "frame_generation_multiplier")
+            f.hidden |= vulkan || f.unavailable || upscaler == "off" || upscaler == "fsr";
+        if (f.key == "ray_reconstruction")
+            f.hidden |= !dlss || f.unavailable;
         // Preserve the preferred SSR setting when temporarily using ray tracing.
         if (f.key == "ssr" && ray_tracing)
             f.hidden = true;
@@ -886,9 +918,9 @@ void organize_settings(std::vector<Field>& fields)
     };
 
     group(display_section, "advanced_display", L"Advanced display", L"Graphics API, HDR, sync and upscaling",
-          {"backend", "vsync", "hdr", "upscaler", "upscaler_mode", "frame_generation"});
+          {"backend", "vsync", "hdr", "upscaler", "upscaler_mode", "frame_generation", "frame_generation_multiplier"});
     group(graphics_section, "materials_lighting", L"Materials and lighting", L"Paint, shading, shadows, reflections and ray tracing",
-          {"pbr", "ibl", "per_pixel_lighting", "factory_paints", "shadows", "gtao", "ssr", "path_traced_gi"});
+          {"pbr", "ibl", "per_pixel_lighting", "factory_paints", "shadows", "gtao", "ssr", "path_traced_gi", "ray_reconstruction"});
     group(graphics_section, "image_effects", L"Image and effects", L"Mirrors, filtering, sun shafts, tone mapping and focus",
           {"mirror_resolution_multiplier", "anisotropic_filtering", "volumetric_lighting", "gran_turismo_7_tonemapping", "bloom", "depth_of_field", "fidelityfx_cas"});
     group(camera_section, "camera_tuning", L"Camera tuning", L"Speed FOV, chase position, stiffness and cornering",
@@ -1128,6 +1160,16 @@ int verify_launcher()
     ui.refresh(view, nullptr);
     if (!control_by_key("ssr").hidden || control_by_key("gtao").hidden)
         throw std::runtime_error("Aether GI should only replace screen-space reflections");
+    auto& upscaler_choice = control_by_key("upscaler");
+    const auto previous_upscaler = upscaler_choice.value;
+    upscaler_choice.value = "dlss";
+    ui.refresh(view, nullptr);
+    const bool offered = !control_by_key("ray_reconstruction").hidden;
+    upscaler_choice.value = "fsr";
+    ui.refresh(view, nullptr);
+    if (!offered || !control_by_key("ray_reconstruction").hidden)
+        throw std::runtime_error("Ray Reconstruction must follow Aether GI and the DLSS upscaler");
+    upscaler_choice.value = previous_upscaler;
     control_by_key("path_traced_gi").value = "false";
     ui.refresh(view, nullptr);
     if (control_by_key("ssr").hidden || control_by_key("ssr").value != "true")

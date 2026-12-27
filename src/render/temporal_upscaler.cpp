@@ -1,6 +1,5 @@
 #include "app/package_paths.h"
 #include "render/temporal_upscaler.h"
-#include "render/dlss.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -183,7 +182,7 @@ struct TemporalUpscaler::Impl
 
 TemporalUpscaler::TemporalUpscaler(SDL_GPUDevice* device, int width, int height, bool linear,
                                    const std::string& provider, const std::string& mode,
-                                   bool reversed_depth, bool infinite_depth)
+                                   bool reversed_depth, bool infinite_depth, bool ray_reconstruction)
     : impl_(std::make_unique<Impl>())
 {
     auto& p = *impl_;
@@ -194,7 +193,7 @@ TemporalUpscaler::TemporalUpscaler(SDL_GPUDevice* device, int width, int height,
     p.reversed_depth = reversed_depth;
     if (provider == "dlss")
     {
-        p.dlss = std::make_unique<Dlss>(device, width, height, linear, mode, reversed_depth);
+        p.dlss = std::make_unique<Dlss>(device, width, height, linear, mode, reversed_depth, ray_reconstruction);
         return;
     }
 #ifdef _WIN32
@@ -302,6 +301,11 @@ bool TemporalUpscaler::active() const
     return impl_->dlss ? impl_->dlss->active() : impl_->enabled;
 }
 
+bool TemporalUpscaler::ray_reconstruction() const
+{
+    return impl_->dlss && impl_->dlss->ray_reconstruction();
+}
+
 const std::string& TemporalUpscaler::provider() const
 {
     return impl_->provider;
@@ -342,11 +346,12 @@ bool TemporalUpscaler::evaluate(SDL_GPUCommandBuffer* command, SDL_GPUTexture* c
                                 SDL_GPUTexture* depth, SDL_GPUTexture* motion,
                                 SDL_GPUTexture* reactive, SDL_GPUTexture* output,
                                 const std::array<float, 2>& jitter, float fov,
-                                float near_plane, float far_plane)
+                                float near_plane, float far_plane,
+                                const RayReconstructionGuides* guides)
 {
     auto& p = *impl_;
     if (p.dlss)
-        return p.dlss->evaluate(command, color, depth, motion, reactive, output, jitter);
+        return p.dlss->evaluate(command, color, depth, motion, reactive, output, jitter, guides);
 #ifdef _WIN32
     if (!p.enabled)
         return false;

@@ -15,6 +15,7 @@
 #include <d3d12.h>
 #include <nvsdk_ngx_helpers.h>
 #include <nvsdk_ngx_helpers_d3d.h>
+#include <nvsdk_ngx_helpers_dlssd_d3d.h>
 #endif
 
 namespace sgt::host
@@ -137,7 +138,7 @@ float halton(unsigned n, unsigned base)
 struct Dlss::Impl
 {
     int width, height;
-    bool enabled = false, reset_history = true;
+    bool enabled = false, reset_history = true, ray_reconstruction = false;
     unsigned frame = 0, phases = 8;
     Uint64 last_time = 0;
 #ifdef _WIN32
@@ -158,6 +159,28 @@ struct Dlss::Impl
     static bool SDLCALL create(void*, void* command, void**, Uint32, void* userdata)
     {
         auto& p = *static_cast<Impl*>(userdata);
+        if (p.ray_reconstruction)
+        {
+            NVSDK_NGX_DLSSD_Create_Params options{};
+            options.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+            options.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+            options.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+            options.InWidth = p.width;
+            options.InHeight = p.height;
+            options.InTargetWidth = p.output_width;
+            options.InTargetHeight = p.output_height;
+            options.InPerfQualityValue = p.quality;
+            // Ray Reconstruction has no exposure input or automatic exposure.
+            options.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
+                                           (p.hdr ? NVSDK_NGX_DLSS_Feature_Flags_IsHDR : 0) |
+                                           (p.reversed_depth ? NVSDK_NGX_DLSS_Feature_Flags_DepthInverted : 0);
+            const auto result =
+                NGX_D3D12_CREATE_DLSSD_EXT(static_cast<ID3D12GraphicsCommandList*>(command), 1, 1,
+                                           &p.handle, p.context->parameters, &options);
+            if (NVSDK_NGX_FAILED(result))
+                std::printf("DLSS Ray Reconstruction creation failed: NGX 0x%08x.\n", unsigned(result));
+            return NVSDK_NGX_SUCCEED(result);
+        }
         NVSDK_NGX_DLSS_Create_Params options{};
         options.Feature.InWidth = p.width;
         options.Feature.InHeight = p.height;
@@ -184,7 +207,41 @@ struct Dlss::Impl
         Impl* impl;
         std::array<float, 2> jitter;
         float delta_ms;
+        const RayReconstructionGuides* guides;
     };
+
+    static bool SDLCALL evaluate_ray_reconstruction(void*, void* command, void** textures, Uint32, void* userdata)
+    {
+        const auto& frame = *static_cast<Evaluation*>(userdata);
+        auto& p = *frame.impl;
+        auto world_to_view = frame.guides->world_to_view;
+        auto view_to_clip = frame.guides->view_to_clip;
+        NVSDK_NGX_D3D12_DLSSD_Eval_Params options{};
+        options.pInColor = static_cast<ID3D12Resource*>(textures[0]);
+        options.pInDepth = static_cast<ID3D12Resource*>(textures[1]);
+        options.pInMotionVectors = static_cast<ID3D12Resource*>(textures[2]);
+        options.pInDiffuseAlbedo = static_cast<ID3D12Resource*>(textures[3]);
+        options.pInSpecularAlbedo = static_cast<ID3D12Resource*>(textures[4]);
+        options.pInNormals = static_cast<ID3D12Resource*>(textures[5]);
+        options.pInRoughness = static_cast<ID3D12Resource*>(textures[5]);
+        options.pInSpecularHitDistance = static_cast<ID3D12Resource*>(textures[6]);
+        options.pInOutput = static_cast<ID3D12Resource*>(textures[7]);
+        options.pInWorldToViewMatrix = world_to_view.data();
+        options.pInViewToClipMatrix = view_to_clip.data();
+        options.InJitterOffsetX = frame.jitter[0];
+        options.InJitterOffsetY = frame.jitter[1];
+        options.InRenderSubrectDimensions = {unsigned(p.width), unsigned(p.height)};
+        options.InMVScaleX = options.InMVScaleY = 1;
+        options.InReset = p.reset_history ? 1 : 0;
+        options.InPreExposure = options.InExposureScale = 1;
+        options.InFrameTimeDeltaInMsec = frame.delta_ms;
+        const auto result =
+            NGX_D3D12_EVALUATE_DLSSD_EXT(static_cast<ID3D12GraphicsCommandList*>(command), p.handle,
+                                         p.context->parameters, &options);
+        if (NVSDK_NGX_FAILED(result))
+            std::printf("DLSS Ray Reconstruction evaluation failed: NGX 0x%08x.\n", unsigned(result));
+        return NVSDK_NGX_SUCCEED(result);
+    }
 
     static bool SDLCALL evaluate(void*, void* command, void** textures, Uint32, void* userdata)
     {
@@ -215,7 +272,7 @@ struct Dlss::Impl
 };
 
 Dlss::Dlss(SDL_GPUDevice* device, int output_width, int output_height, bool hdr,
-           const std::string& mode, bool reversed_depth)
+           const std::string& mode, bool reversed_depth, bool ray_reconstruction)
     : impl_(std::make_unique<Impl>())
 {
     auto& p = *impl_;
@@ -234,38 +291,64 @@ Dlss::Dlss(SDL_GPUDevice* device, int output_width, int output_height, bool hdr,
                     : mode == "performance"      ? NVSDK_NGX_PerfQuality_Value_MaxPerf
                     : mode == "ultra_performance" ? NVSDK_NGX_PerfQuality_Value_UltraPerformance
                                                   : NVSDK_NGX_PerfQuality_Value_MaxQuality;
-        unsigned width = 0, height = 0, max_w, max_h, min_w, min_h;
-        float sharpness;
-        check(NGX_DLSS_GET_OPTIMAL_SETTINGS(p.context->parameters, output_width, output_height,
-                                            p.quality, &width, &height, &max_w, &max_h, &min_w,
-                                            &min_h, &sharpness),
-              "DLSS optimal resolution query failed");
-        if (!width || !height || width > unsigned(output_width) || height > unsigned(output_height))
-            throw std::runtime_error("DLSS returned an invalid render resolution");
-        p.width = int(width);
-        p.height = int(height);
-        p.phases = unsigned(std::max(
-            8.f, std::ceil(8.f * float(output_width * output_width) / float(width * width))));
-        auto* command = SDL_AcquireGPUCommandBuffer(device);
-        if (!command)
-            throw std::runtime_error(SDL_GetError());
-        const bool ok = p.context->compute(command, nullptr, 0, Impl::create, &p);
-        auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-        if (!fence)
-            throw std::runtime_error(SDL_GetError());
-        // Poll the timeline fence without holding SDL's submit lock so background
-        // DLSS initialization never stalls the main render loop's submissions.
-        while (!SDL_QueryGPUFence(device, fence))
-            SDL_Delay(1);
-        SDL_ReleaseGPUFence(device, fence);
-        if (!ok)
-            throw std::runtime_error("NGX could not create DLSS Super Resolution");
+        const auto create_feature = [&](bool reconstruct_rays)
+        {
+            p.ray_reconstruction = reconstruct_rays;
+            unsigned width = 0, height = 0, max_w, max_h, min_w, min_h;
+            float sharpness;
+            const auto query = reconstruct_rays ? NGX_DLSSD_GET_OPTIMAL_SETTINGS : NGX_DLSS_GET_OPTIMAL_SETTINGS;
+            check(query(p.context->parameters, output_width, output_height, p.quality, &width, &height,
+                        &max_w, &max_h, &min_w, &min_h, &sharpness),
+                  "DLSS optimal resolution query failed");
+            if (!width || !height || width > unsigned(output_width) || height > unsigned(output_height))
+                throw std::runtime_error("DLSS returned an invalid render resolution");
+            p.width = int(width);
+            p.height = int(height);
+            // NVIDIA recommends at least 32 positions for Ray Reconstruction.
+            p.phases = unsigned(std::max(reconstruct_rays ? 32.f : 8.f,
+                std::ceil(8.f * float(output_width * output_width) / float(width * width))));
+            auto* command = SDL_AcquireGPUCommandBuffer(device);
+            if (!command)
+                throw std::runtime_error(SDL_GetError());
+            const bool ok = p.context->compute(command, nullptr, 0, Impl::create, &p);
+            auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+            if (!fence)
+                throw std::runtime_error(SDL_GetError());
+            // Poll the timeline fence without holding SDL's submit lock so background
+            // DLSS initialization never stalls the main render loop's submissions.
+            while (!SDL_QueryGPUFence(device, fence))
+                SDL_Delay(1);
+            SDL_ReleaseGPUFence(device, fence);
+            if (!ok)
+                throw std::runtime_error(reconstruct_rays ? "NGX could not create DLSS Ray Reconstruction"
+                                                          : "NGX could not create DLSS Super Resolution");
+        };
+        if (ray_reconstruction)
+        {
+            try
+            {
+                int available = 0;
+                p.context->parameters->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &available);
+                if (!available)
+                    throw std::runtime_error("this GPU or driver does not support it");
+                create_feature(true);
+            }
+            catch (const std::exception& error)
+            {
+                std::printf("DLSS Ray Reconstruction unavailable: %s. Using DLSS Super Resolution.\n", error.what());
+                ray_reconstruction = false;
+                p.handle = nullptr;
+            }
+        }
+        if (!ray_reconstruction)
+            create_feature(false);
         p.enabled = true;
-        std::printf("DLSS %s: %dx%d -> %dx%d, %u jitter phases, auto exposure, UI excluded.\n",
-                    mode.c_str(), p.width, p.height, output_width, output_height, p.phases);
+        std::printf("DLSS %s%s: %dx%d -> %dx%d, %u jitter phases, UI excluded.\n",
+                    mode.c_str(), p.ray_reconstruction ? " with Ray Reconstruction" : "",
+                    p.width, p.height, output_width, output_height, p.phases);
         char milestone[160]{};
-        std::snprintf(milestone, sizeof(milestone), "DLSS %s ready: %dx%d -> %dx%d",
-                      mode.c_str(), p.width, p.height, output_width, output_height);
+        std::snprintf(milestone, sizeof(milestone), "DLSS %s%s ready: %dx%d -> %dx%d",
+                      mode.c_str(), p.ray_reconstruction ? " RR" : "", p.width, p.height, output_width, output_height);
         crash_context(milestone);
     }
     catch (const std::exception& error)
@@ -283,6 +366,7 @@ Dlss::Dlss(SDL_GPUDevice* device, int output_width, int output_height, bool hdr,
     (void)hdr;
     (void)reversed_depth;
     (void)mode;
+    (void)ray_reconstruction;
 #endif
 }
 
@@ -291,6 +375,11 @@ Dlss::~Dlss() = default;
 bool Dlss::active() const
 {
     return impl_->enabled;
+}
+
+bool Dlss::ray_reconstruction() const
+{
+    return impl_->ray_reconstruction;
 }
 
 int Dlss::render_width() const
@@ -324,17 +413,27 @@ void Dlss::reset()
 
 bool Dlss::evaluate(SDL_GPUCommandBuffer* command, SDL_GPUTexture* color, SDL_GPUTexture* depth,
                     SDL_GPUTexture* motion, SDL_GPUTexture* bias, SDL_GPUTexture* output,
-                    const std::array<float, 2>& jitter)
+                    const std::array<float, 2>& jitter, const RayReconstructionGuides* guides)
 {
 #ifdef _WIN32
     auto& p = *impl_;
-    if (!p.enabled)
+    if (!p.enabled || (p.ray_reconstruction && !guides))
         return false;
     const auto now = SDL_GetTicksNS();
     const float delta = p.last_time ? float(double(now - p.last_time) / 1000000) : 16.666667f;
-    Impl::Evaluation evaluation{&p, jitter, std::clamp(delta, .1f, 1000.f)};
-    SDL_GPUTexture* textures[]{color, depth, motion, bias, output};
-    const bool ok = p.context->compute(command, textures, 5, Impl::evaluate, &evaluation);
+    Impl::Evaluation evaluation{&p, jitter, std::clamp(delta, .1f, 1000.f), guides};
+    bool ok = false;
+    if (p.ray_reconstruction)
+    {
+        SDL_GPUTexture* textures[]{color, depth, motion, guides->diffuse_albedo, guides->specular_albedo,
+                                   guides->normal_roughness, guides->hit_distance, output};
+        ok = p.context->compute(command, textures, 8, Impl::evaluate_ray_reconstruction, &evaluation);
+    }
+    else
+    {
+        SDL_GPUTexture* textures[]{color, depth, motion, bias, output};
+        ok = p.context->compute(command, textures, 5, Impl::evaluate, &evaluation);
+    }
     p.reset_history = !ok;
     p.last_time = now;
     // Stop using a failing feature. The scene restores unjittered native rendering.
@@ -349,6 +448,7 @@ bool Dlss::evaluate(SDL_GPUCommandBuffer* command, SDL_GPUTexture* color, SDL_GP
     (void)bias;
     (void)output;
     (void)jitter;
+    (void)guides;
     return false;
 #endif
 }

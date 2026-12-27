@@ -333,3 +333,113 @@ __declspec(dllexport) void SDLCALL SDL_SGT_SetD3D12BeforePresent_v1(SGTBeforePre
     d3d_path.write_text(d3d)
 
 print("SDL Vulkan + D3D12 frame generation bridges ready")
+
+# --- After-present marker, and HDR10 output for frame generators that reject scRGB ---
+d3d = d3d_path.read_text()
+v2_marker = "// SGT frame generation presentation v2"
+if v2_marker not in d3d:
+    changes = [
+        (
+            "__declspec(dllexport) void SDLCALL SDL_SGT_SetD3D12SwapchainHooks_v1(",
+            v2_marker
+            + """.
+typedef void (SDLCALL *SGTAfterPresentHook)(void *swapchain, long result);
+static SGTAfterPresentHook g_sgt_after_present = NULL;
+
+__declspec(dllexport) void SDLCALL SDL_SGT_SetD3D12AfterPresent_v1(SGTAfterPresentHook hook)
+{
+    g_sgt_after_present = hook;
+}
+
+__declspec(dllexport) void SDLCALL SDL_SGT_SetD3D12SwapchainHooks_v1(""",
+        ),
+        (
+            "    if (swapchainComposition == SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR) {\n        return true;",
+            """    // A hooked swapchain is validated when the frame generator creates it.
+    if (swapchainComposition == SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR ||
+        (swapchainComposition == SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084 && g_sgt_swapchain_create)) {
+        return true;""",
+        ),
+        (
+            "        renderer->sgtLastPresentHR = (Sint64)(Uint32)res;\n",
+            """        renderer->sgtLastPresentHR = (Sint64)(Uint32)res;
+        if (g_sgt_after_present) {
+            g_sgt_after_present(windowData->swapchain, (long)res);
+        }
+""",
+        ),
+    ]
+    for old, new in changes:
+        assert d3d.count(old) == 1, f"Unexpected presentation v2 anchor: {old[:70]}"
+        d3d = d3d.replace(old, new, 1)
+    d3d_path.write_text(d3d)
+
+render_path = root / "src/render/gpu/SDL_render_gpu.c"
+render = render_path.read_text()
+if v2_marker not in render:
+    fetch_format = "SDL_GetGPUSwapchainTextureFormat(data->device, renderer->window)"
+    fetch_window_format = "SDL_GetGPUSwapchainTextureFormat(data->device, window)"
+    changes = [
+        (
+            "static bool CreateBackbuffer(GPU_RenderData *data, Uint32 w, Uint32 h, SDL_GPUTextureFormat fmt)",
+            v2_marker
+            + """. The game replaces the last blit to convert
+// the linear scRGB back buffer into the HDR10 swapchain.
+typedef bool (SDLCALL *SGTPresentConversion)(SDL_GPUCommandBuffer *command_buffer, SDL_GPUTexture *source,
+    SDL_GPUTexture *target, Uint32 width, Uint32 height);
+static SGTPresentConversion g_sgt_present_conversion = NULL;
+
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+void SDLCALL SDL_SGT_SetGPUPresentConversion_v1(SGTPresentConversion conversion)
+{
+    g_sgt_present_conversion = conversion;
+}
+
+static bool SGT_ConvertsPresent(GPU_RenderData *data)
+{
+    return g_sgt_present_conversion && data->swapchain.composition == SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084;
+}
+
+static SDL_GPUTextureFormat SGT_BackbufferFormat(GPU_RenderData *data, SDL_Window *window)
+{
+    return SGT_ConvertsPresent(data) ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+                                     : SDL_GetGPUSwapchainTextureFormat(data->device, window);
+}
+
+static SDL_GPUSwapchainComposition SGT_LinearComposition(void)
+{
+    return g_sgt_present_conversion ? SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084
+                                    : SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR;
+}
+
+static bool CreateBackbuffer(GPU_RenderData *data, Uint32 w, Uint32 h, SDL_GPUTextureFormat fmt)""",
+        ),
+        (
+            "            SDL_BlitGPUTexture(data->state.command_buffer, &blit_info);\n\n            SDL_SubmitGPUCommandBuffer",
+            """            if (!SGT_ConvertsPresent(data) ||
+                !g_sgt_present_conversion(data->state.command_buffer, data->backbuffer.texture, swapchain,
+                    swapchain_texture_width, swapchain_texture_height)) {
+                SDL_BlitGPUTexture(data->state.command_buffer, &blit_info);
+            }
+
+            SDL_SubmitGPUCommandBuffer""",
+        ),
+        (fetch_format, "SGT_BackbufferFormat(data, renderer->window)"),
+        (fetch_window_format, "SGT_BackbufferFormat(data, window)"),
+        (
+            "        ? SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR : SDL_GPU_SWAPCHAINCOMPOSITION_SDR;",
+            "        ? SGT_LinearComposition() : SDL_GPU_SWAPCHAINCOMPOSITION_SDR;",
+        ),
+        (
+            "            data->swapchain.composition = SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR;",
+            "            data->swapchain.composition = SGT_LinearComposition();",
+        ),
+    ]
+    # Count the format queries before the helper adds one of its own.
+    assert render.count(fetch_format) == 1 and render.count(fetch_window_format) == 1
+    for old, new in changes[1:] + changes[:1]:
+        assert render.count(old) == 1, f"Unexpected present conversion anchor: {old[:70]}"
+        render = render.replace(old, new, 1)
+    render_path.write_text(render)
