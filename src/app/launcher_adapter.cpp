@@ -1,6 +1,7 @@
 #include "app/package_paths.h"
 #include "app/launcher_adapter.h"
 #include "app_version.h"
+#include "render/frame_generation.h"
 #include "render/hd_textures.h"
 #include "render/render_resolution.h"
 #include "settings_defaults.h"
@@ -150,7 +151,7 @@ const Presentation presentation[]{
     {"graphics", "upscaler", display_section, L"Upscaler", "Auto uses DLSS on NVIDIA, XeSS on Intel and FSR on AMD"},
     {"graphics", "upscaler_mode", display_section, L"Upscaler quality", "Render scale before upscaling"},
     {"graphics", "frame_generation", display_section, L"Frame generation", "Uses your upscaler's own: DLSS (RTX 40 and 50), XeSS or FSR"},
-    {"graphics", "frame_generation_multiplier", display_section, L"Frame generation multiplier", "Auto fits your display. Up to 6\u00D7 on RTX 50, or 2\u00D7 where the GPU has no multi-frame support"},
+    {"graphics", "frame_generation_multiplier", display_section, L"Frame generation multiplier", "Displayed frames per rendered frame. Auto fits your display"},
     {"graphics", "hdr", display_section, L"HDR", "High dynamic range output"},
     {"graphics", "graphics_upgrades", graphics_section, L"Enhanced graphics", "Toggle all effects without losing your settings"},
     {"graphics", "mirror_resolution_multiplier", graphics_section, L"Mirror resolution", nullptr},
@@ -853,6 +854,27 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
     const auto& upscaler = find("upscaler").value;
     const bool dlss = !vulkan && (upscaler == "auto" || upscaler == "dlss");
     const bool ray_tracing = !vulkan && find("path_traced_gi").value == "true";
+#ifdef _WIN32
+    const unsigned most_frames = frame_generation::maximum_multiplier(upscaler);
+    auto& generation = find("frame_generation");
+    generation.unavailable = false;
+    generation.summary = most_frames > 1 || upscaler == "off" ? L"Uses your upscaler's own: DLSS (RTX 40 and 50), XeSS or FSR"
+                                         : L"DLSS frame generation needs an RTX 40 or 50. Choose FSR or XeSS as the upscaler instead";
+    if (most_frames > 1)
+    {
+        auto& multiplier = find("frame_generation_multiplier");
+        multiplier.choices = {"auto"};
+        for (unsigned frames = 2; frames <= most_frames; ++frames)
+        {
+            multiplier.choices.push_back(std::to_string(frames));
+        }
+        if (std::find(multiplier.choices.begin(), multiplier.choices.end(), multiplier.value) == multiplier.choices.end())
+        {
+            multiplier.value = multiplier.choices.back();
+        }
+        multiplier.summary = L"Displayed frames per rendered frame. Auto fits your display, up to " + std::to_wstring(most_frames) + L"\u00D7 with this upscaler";
+    }
+#endif
     for (auto& f : fields)
     {
         f.hidden = false;
@@ -865,9 +887,13 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
             f.hidden = true;
         if (f.key == "upscaler" || f.key == "upscaler_mode" || f.key == "frame_generation" || f.key == "path_traced_gi")
             f.hidden |= vulkan || f.unavailable;
-        // FSR always doubles, so it has nothing to choose.
+#ifdef _WIN32
         if (f.key == "frame_generation_multiplier")
-            f.hidden |= vulkan || f.unavailable || upscaler == "off" || upscaler == "fsr";
+            f.hidden |= vulkan || most_frames < 2;
+#else
+        if (f.key == "frame_generation_multiplier")
+            f.hidden |= f.unavailable;
+#endif
         if (f.key == "ray_reconstruction")
             f.hidden |= !dlss || f.unavailable;
         // Preserve the preferred SSR setting when temporarily using ray tracing.
@@ -876,6 +902,10 @@ void refresh_settings(std::vector<Field>& fields, const Field* changed)
         if (!f.depends_on.empty())
             f.hidden |= find(f.depends_on).value == (f.depends_off.empty() ? "false" : f.depends_off);
     }
+#ifdef _WIN32
+    // Gray it out rather than hide it, so its summary can say what to choose.
+    generation.unavailable = most_frames < 2;
+#endif
 }
 
 void organize_settings(std::vector<Field>& fields)
@@ -1169,6 +1199,32 @@ int verify_launcher()
     ui.refresh(view, nullptr);
     if (!offered || !control_by_key("ray_reconstruction").hidden)
         throw std::runtime_error("Ray Reconstruction must follow Aether GI and the DLSS upscaler");
+    const struct
+    {
+        const char* upscaler;
+        uint32_t vendor;
+        const wchar_t* adapter;
+        unsigned most;
+    } limits[]{
+        {"dlss", 0x10de, L"NVIDIA GeForce RTX 5070 Ti", 6}, {"auto", 0x10de, L"NVIDIA GeForce RTX 5090 Laptop GPU", 6},
+        {"dlss", 0x10de, L"NVIDIA GeForce RTX 4070", 2}, {"dlss", 0x10de, L"NVIDIA RTX 2000 Ada Generation", 2},
+        {"dlss", 0x10de, L"NVIDIA GeForce RTX 3080", 1}, {"dlss", 0x1002, L"AMD Radeon RX 9070", 1},
+        {"fsr", 0x10de, L"NVIDIA GeForce RTX 5070 Ti", 2}, {"auto", 0x1002, L"AMD Radeon RX 9070", 2},
+        {"xess", 0x10de, L"NVIDIA GeForce RTX 5070 Ti", 2}, {"auto", 0x8086, L"Intel(R) Arc(TM) B580 Graphics", 4}};
+    for (const auto& limit : limits)
+    {
+        if (frame_generation::maximum_multiplier(limit.upscaler, limit.vendor, limit.adapter) != limit.most)
+            throw std::runtime_error(std::string("Wrong frame generation limit for ") + limit.upscaler);
+    }
+    auto& multiplier_choice = control_by_key("frame_generation_multiplier");
+    control_by_key("frame_generation").value = "true";
+    multiplier_choice.value = "6";
+    upscaler_choice.value = "fsr";
+    ui.refresh(view, &upscaler_choice);
+    if (multiplier_choice.hidden || multiplier_choice.value != "2" || multiplier_choice.choices != std::vector<std::string>{"auto", "2"})
+        throw std::runtime_error("The frame generation multiplier did not follow the upscaler");
+    control_by_key("frame_generation").value = "false";
+    multiplier_choice.value = "auto";
     upscaler_choice.value = previous_upscaler;
     control_by_key("path_traced_gi").value = "false";
     ui.refresh(view, nullptr);
@@ -1268,6 +1324,7 @@ int verify_launcher()
     {
         if (field.kind == Kind::disc) field.value = utf8(test_disc.wstring());
         else if (field.kind == Kind::toggle) field.value = field.initial == "true" ? "false" : "true";
+        else if (field.key == "frame_generation_multiplier") field.value = "2"; // Higher values depend on the upscaler and GPU.
         else if (field.kind == Kind::choice)
             field.value = field.initial == field.choices.back() ? field.choices.front() : field.choices.back();
         else if (field.kind == Kind::slider)

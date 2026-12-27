@@ -39,6 +39,13 @@ struct Request
     bool hdr = false;
 };
 
+// Most displayed frames per rendered frame the upscaler offers on an adapter, or one if it has no frame
+// generation there. The driver has the final say once the game runs.
+unsigned maximum_multiplier(const std::string& upscaler, uint32_t vendor, const std::wstring& adapter);
+
+// The same for the adapter the game will use.
+unsigned maximum_multiplier(const std::string& upscaler);
+
 // Load the vendor runtime and install the SDL swapchain hooks before renderer creation.
 bool install_hooks(const Request& request);
 

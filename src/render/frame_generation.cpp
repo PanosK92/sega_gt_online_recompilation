@@ -1,6 +1,6 @@
 #include "render/frame_generation.h"
-#ifdef _WIN32
 #include "app/graphics_settings.h"
+#ifdef _WIN32
 #include "render/frame_generation_backend.h"
 #include "render/xbox_shaders.h"
 #include <algorithm>
@@ -294,6 +294,53 @@ SDL_GPUTexture* hdr10_hudless_locked()
 
 } // namespace
 #endif
+
+unsigned maximum_multiplier(const std::string& upscaler, uint32_t vendor, const std::wstring& adapter)
+{
+    const std::string active = upscaler == "auto" ? GraphicsSettings::automatic_upscaler(vendor) : upscaler;
+    if (active == "fsr")
+    {
+        return 2;
+    }
+    if (active == "xess")
+    {
+        return vendor == 0x8086 ? 4 : 2;
+    }
+    if (active != "dlss" || vendor != 0x10de)
+    {
+        return 1;
+    }
+    const auto named = [&adapter](const wchar_t* text)
+    {
+        return adapter.find(text) != std::wstring::npos;
+    };
+    // Workstation cards reuse the older numbers, so check their architecture first.
+    if (named(L"RTX 40") || named(L"Ada Generation"))
+    {
+        return 2;
+    }
+    if (named(L"RTX 20") || named(L"RTX 30") || named(L"RTX A") || named(L"GTX") || named(L"Quadro"))
+    {
+        return 1;
+    }
+    return 6;
+}
+
+unsigned maximum_multiplier(const std::string& upscaler)
+{
+#ifdef _WIN32
+    static const DXGI_ADAPTER_DESC1 adapter = []
+    {
+        DXGI_ADAPTER_DESC1 desc{};
+        find_adapter(desc);
+        return desc;
+    }();
+    return maximum_multiplier(upscaler, adapter.VendorId, adapter.Description);
+#else
+    (void)upscaler;
+    return 1;
+#endif
+}
 
 bool install_hooks(const Request& request)
 {
