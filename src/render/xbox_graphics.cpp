@@ -454,8 +454,12 @@ void XboxGraphics::configure_frame_generation_for_present(bool scene_valid)
         }
     }
 
+    // SDL scales draws into a texture by that texture's white point, not the window's. Without this the
+    // HUD-less image is darker than the HDR frame and the generator mistakes the whole scene for HUD.
+    const float target_white = hdr ? SDL_GetFloatProperty(SDL_GetRendererProperties(renderer), SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT, 1.f) : 1.f;
+
     // Ensure swapchain-matched HUD-less render target (exact format & colorspace of swapchain).
-    if (!fg_hudless_target || fg_target_w != sw || fg_target_h != sh || fg_target_hdr != hdr)
+    if (!fg_hudless_target || fg_target_w != sw || fg_target_h != sh || fg_target_hdr != hdr || fg_target_white != target_white)
     {
         if (fg_hudless_target)
         {
@@ -467,6 +471,7 @@ void XboxGraphics::configure_frame_generation_for_present(bool scene_valid)
             SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_TARGET) &&
             SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, hdr ? SDL_PIXELFORMAT_RGBA64_FLOAT : SDL_PIXELFORMAT_BGRA32) &&
             SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, hdr ? SDL_COLORSPACE_SRGB_LINEAR : SDL_COLORSPACE_SRGB) &&
+            SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT, target_white) &&
             SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, sw) &&
             SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, sh))
         {
@@ -479,6 +484,7 @@ void XboxGraphics::configure_frame_generation_for_present(bool scene_valid)
             fg_target_w = sw;
             fg_target_h = sh;
             fg_target_hdr = hdr;
+            fg_target_white = target_white;
         }
     }
 

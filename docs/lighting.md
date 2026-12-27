@@ -331,7 +331,9 @@ swapchain hooks and each vendor has one backend file beside it.
 
 `frame_generation` is `off`, `auto` or `2` to `6`. `auto` divides the display's refresh rate by
 the race frame limit. DLSS and XeSS do not accept scRGB swapchains, so with
-HDR on a final pass encodes the frame as HDR10. DLSS stops generating while
+HDR on a final pass encodes the frame as HDR10. The HUD-less image must use
+the display's SDR white level, or the generator mistakes the whole scene for
+HUD and distorts it. DLSS stops generating while
 the window is in the background. `SGT_FRAMEGEN_LOG=1` prints the vendor logs.
 
 ### Ray Reconstruction

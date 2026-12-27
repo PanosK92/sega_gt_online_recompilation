@@ -916,6 +916,7 @@ class XboxGraphics
     SDL_Texture* fg_hudless_target = nullptr;
     int fg_target_w = 0, fg_target_h = 0;
     bool fg_target_hdr = false;
+    float fg_target_white = 0.f;
     bool fg_prepared_frame = false;
     Uint64 fg_last_prepare_ns = 0;
     void prepare_frame_generation(SDL_GPUTexture* hudless_input, SDL_GPUTexture* depth_tex,
