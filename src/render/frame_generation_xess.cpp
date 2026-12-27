@@ -277,7 +277,7 @@ public:
         return prepared;
     }
 
-    void end_frame(ID3D12Resource* hudless, const SDL_Rect& rect, const SwapchainInfo&, const Tuning& tuning, float) override
+    void end_frame(ID3D12Resource* hudless, ID3D12Resource*, const SDL_Rect& rect, const SwapchainInfo&, const Tuning& tuning, float) override
     {
         if (!prepared || !hudless || !tag(XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, hudless, rect) || !tag(XEFG_SWAPCHAIN_RES_BACKBUFFER, nullptr, rect))
         {

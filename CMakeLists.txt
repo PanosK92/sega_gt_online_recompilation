@@ -397,6 +397,7 @@ compile_shader(xbox_rr_guides        frag "${SHADER_SRC_DIR}/xbox_rr_guides.frag
 compile_shader(xbox_temporal_output  frag "${SHADER_SRC_DIR}/xbox_temporal_output.frag.hlsl"  PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
 compile_shader(xbox_fg_prepare       frag "${SHADER_SRC_DIR}/xbox_fg_prepare.frag.hlsl"       PROFILE ps_6_0)
 compile_shader(xbox_hdr10_output     frag "${SHADER_SRC_DIR}/xbox_hdr10_output.frag.hlsl"     PROFILE ps_6_0)
+compile_shader(xbox_fg_hud           frag "${SHADER_SRC_DIR}/xbox_fg_hud.frag.hlsl"           PROFILE ps_6_0)
 compile_shader(xbox_ao_geometry      frag "${SHADER_SRC_DIR}/xbox_ao_geometry.frag.hlsl"  PROFILE ps_6_0)
 compile_shader(xbox_ao_apply         frag "${SHADER_SRC_DIR}/xbox_ao_apply.frag.hlsl"     PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")
 compile_shader(xbox_contact_apply    frag "${SHADER_SRC_DIR}/xbox_ao_apply.frag.hlsl"     PROFILE ps_6_0 DEFINES XBOX_CONTACT_SHADOWS=1 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli" "${SHADER_SRC_DIR}/xbox_stage_ibl.hlsli")

@@ -80,8 +80,8 @@ public:
     virtual void begin_frame(const Tuning&) {}
     virtual bool prepare(SDL_GPUCommandBuffer* command, SDL_GPUTexture* depth, SDL_GPUTexture* motion,
                          const SwapchainInfo& output, const FrameGenPrepareParams& params) = 0;
-    // Null hudless disables generation for the coming present.
-    virtual void end_frame(ID3D12Resource* hudless, const SDL_Rect& rect, const SwapchainInfo& output,
+    // Null hudless disables generation for the coming present. hud_mask is optional.
+    virtual void end_frame(ID3D12Resource* hudless, ID3D12Resource* hud_mask, const SDL_Rect& rect, const SwapchainInfo& output,
                            const Tuning& tuning, float max_luminance_nits) = 0;
     // May release the lock while waiting.
     virtual void before_present(std::unique_lock<std::mutex>& lock) = 0;

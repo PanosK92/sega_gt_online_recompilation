@@ -903,7 +903,7 @@ class XboxGraphics
         unsigned width, unsigned height, const std::array<float, 4>& mirror_rect, std::ostream& log,
         const sgt::host::ScreenSpaceReflections::PassCheckpoint& checkpoint = {},
         const RayReconstructionInputs* ray_inputs = nullptr);
-    // FSR frame generation (HUD-less snapshot + depth/motion preparation)
+    // Frame generation (HUD-less snapshot + depth/motion preparation)
     SDL_GPUGraphicsPipeline* fg_prepare_pipeline = nullptr;
     SDL_GPUTexture* fg_depth = nullptr;
     SDL_GPUTexture* fg_motion = nullptr;
@@ -922,7 +922,13 @@ class XboxGraphics
     void prepare_frame_generation(SDL_GPUTexture* hudless_input, SDL_GPUTexture* depth_tex,
         unsigned width, unsigned height, bool has_scene_velocity,
         const std::array<float, 4>& mirror_rect, bool reused_temporal, bool camera_cut);
-    void configure_frame_generation_for_present(bool scene_valid);
+    // The final frame whose alpha holds HUD coverage: zeroed by the scene copy, raised by each HUD draw.
+    SDL_GPUTexture* fg_hud_frame = nullptr;
+    SDL_GPUGraphicsPipeline* fg_hud_pipeline = nullptr;
+    SDL_GPUTexture* fg_hud_mask = nullptr;
+    int fg_hud_mask_w = 0, fg_hud_mask_h = 0;
+    SDL_GPUTexture* extract_hud_mask(const SDL_FRect& area, int width, int height);
+    void configure_frame_generation_for_present(SDL_Texture* final_frame);
     struct SceneDepth
     {
         SDL_GPUTexture* texture;

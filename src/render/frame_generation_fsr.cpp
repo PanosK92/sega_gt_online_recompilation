@@ -378,7 +378,7 @@ public:
         return prepared;
     }
 
-    void end_frame(ID3D12Resource* hudless, const SDL_Rect& rect, const SwapchainInfo&, const Tuning&, float max_luminance_nits) override
+    void end_frame(ID3D12Resource* hudless, ID3D12Resource*, const SDL_Rect& rect, const SwapchainInfo&, const Tuning&, float max_luminance_nits) override
     {
         max_nits = std::clamp(max_luminance_nits, 80.0f, 10000.0f);
         configure(prepared ? hudless : nullptr, rect);

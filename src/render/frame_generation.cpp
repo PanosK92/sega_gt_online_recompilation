@@ -562,7 +562,7 @@ bool prepare(SDL_GPUCommandBuffer* command, SDL_GPUTexture* depth, SDL_GPUTextur
 #endif
 }
 
-void end_frame(SDL_GPUTexture* hudless, const SDL_Rect& generation_rect, bool enable, float max_luminance_nits)
+void end_frame(SDL_GPUTexture* hudless, SDL_GPUTexture* hud_mask, const SDL_Rect& generation_rect, bool enable, float max_luminance_nits)
 {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -577,9 +577,10 @@ void end_frame(SDL_GPUTexture* hudless, const SDL_Rect& generation_rect, bool en
         g_hudless_source = image;
         image = g_hdr10_pipeline ? hdr10_hudless_locked() : nullptr;
     }
-    g_backend->end_frame(g_backend->bridge.resource(image), generation_rect, g_output, g_tuning, max_luminance_nits);
+    g_backend->end_frame(g_backend->bridge.resource(image), g_backend->bridge.resource(hud_mask), generation_rect, g_output, g_tuning, max_luminance_nits);
 #else
     (void)hudless;
+    (void)hud_mask;
     (void)generation_rect;
     (void)enable;
     (void)max_luminance_nits;

@@ -407,24 +407,80 @@ void XboxGraphics::update_hdr_display()
     display_headroom = (std::max)(1.f, SDL_GetFloatProperty(properties, SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT, 1.f));
 }
 
-void XboxGraphics::configure_frame_generation_for_present(bool scene_valid)
+SDL_GPUTexture* XboxGraphics::extract_hud_mask(const SDL_FRect& area, int width, int height)
+{
+    if (!fg_hud_pipeline)
+    {
+        const auto vertex = sgt::render::load_shader(device, "fxaa", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+        const auto fragment = sgt::render::load_shader(device, "xbox_fg_hud", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+        SDL_GPUColorTargetDescription target{};
+        target.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = vertex.get();
+        info.fragment_shader = fragment.get();
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.target_info.color_target_descriptions = &target;
+        info.target_info.num_color_targets = 1;
+        fg_hud_pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+    }
+    if (!fg_hud_mask || fg_hud_mask_w != width || fg_hud_mask_h != height)
+    {
+        if (fg_hud_mask) SDL_ReleaseGPUTexture(device, fg_hud_mask);
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        info.width = fg_hud_mask_w = width;
+        info.height = fg_hud_mask_h = height;
+        info.layer_count_or_depth = info.num_levels = 1;
+        fg_hud_mask = SDL_CreateGPUTexture(device, &info);
+    }
+    auto* command = fg_hud_pipeline && fg_hud_mask && screen_sampler ? SDL_AcquireGPUCommandBuffer(device) : nullptr;
+    if (!command)
+    {
+        return nullptr;
+    }
+    SDL_GPUColorTargetInfo target{};
+    target.texture = fg_hud_mask;
+    target.load_op = SDL_GPU_LOADOP_CLEAR;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    auto* pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+    if (!pass)
+    {
+        SDL_CancelGPUCommandBuffer(command);
+        return nullptr;
+    }
+    const SDL_GPUViewport viewport{area.x, area.y, area.w, area.h, 0.f, 1.f};
+    const SDL_GPUTextureSamplerBinding binding{fg_hud_frame, screen_sampler};
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_BindGPUGraphicsPipeline(pass, fg_hud_pipeline);
+    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    return SDL_SubmitGPUCommandBuffer(command) ? fg_hud_mask : nullptr;
+}
+
+void XboxGraphics::configure_frame_generation_for_present(SDL_Texture* final_frame)
 {
     if (!sgt::host::frame_generation::active())
     {
         fg_prepared_frame = false;
+        fg_hud_frame = nullptr;
         return;
     }
 
     int sw = 0, sh = 0;
     bool hdr = false;
     int out_w = 0, out_h = 0;
-    if (!scene_valid || !fg_prepared_frame || !fg_hudless_scene ||
+    if (!final_frame || !fg_prepared_frame || !fg_hudless_scene ||
         !sgt::host::frame_generation::swapchain_info(sw, sh, hdr) ||
         !SDL_GetRenderOutputSize(renderer, &out_w, &out_h) ||
         sw <= 0 || sh <= 0 || out_w != sw || out_h != sh)
     {
-        sgt::host::frame_generation::end_frame(nullptr, SDL_Rect{0, 0, 0, 0}, false, 0.f);
+        sgt::host::frame_generation::end_frame(nullptr, nullptr, SDL_Rect{0, 0, 0, 0}, false, 0.f);
         fg_prepared_frame = false;
+        fg_hud_frame = nullptr;
         return;
     }
 
@@ -490,8 +546,9 @@ void XboxGraphics::configure_frame_generation_for_present(bool scene_valid)
 
     if (!fg_hudless_display || !fg_hudless_target)
     {
-        sgt::host::frame_generation::end_frame(nullptr, SDL_Rect{0, 0, 0, 0}, false, 0.f);
+        sgt::host::frame_generation::end_frame(nullptr, nullptr, SDL_Rect{0, 0, 0, 0}, false, 0.f);
         fg_prepared_frame = false;
+        fg_hud_frame = nullptr;
         return;
     }
 
@@ -522,8 +579,12 @@ void XboxGraphics::configure_frame_generation_for_present(bool scene_valid)
 
     auto* hudless_gpu = static_cast<SDL_GPUTexture*>(
         SDL_GetPointerProperty(SDL_GetTextureProperties(fg_hudless_target), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
-    sgt::host::frame_generation::end_frame(hudless_gpu, gen_rect, true, max_nits);
+    const bool has_mask = fg_hud_frame && fg_hud_frame ==
+        SDL_GetPointerProperty(SDL_GetTextureProperties(final_frame), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr);
+    auto* hud_mask = has_mask ? extract_hud_mask(frect, sw, sh) : nullptr;
+    sgt::host::frame_generation::end_frame(hudless_gpu, hud_mask, gen_rect, true, max_nits);
     fg_prepared_frame = false;
+    fg_hud_frame = nullptr;
 }
 
 void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
@@ -1084,7 +1145,7 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
             }
         }
         sgt::host::capture_requested_photo(f.renderer);
-        f.graphics.configure_frame_generation_for_present(f.texture != nullptr);
+        f.graphics.configure_frame_generation_for_present(f.texture);
         if (!SDL_RenderPresent(f.renderer))
             f.error = SDL_GetError();
         else
@@ -1555,6 +1616,8 @@ XboxGraphics::~XboxGraphics()
     if (fg_depth) SDL_ReleaseGPUTexture(device, fg_depth);
     if (fg_motion) SDL_ReleaseGPUTexture(device, fg_motion);
     if (fg_prepare_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, fg_prepare_pipeline);
+    if (fg_hud_mask) SDL_ReleaseGPUTexture(device, fg_hud_mask);
+    if (fg_hud_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, fg_hud_pipeline);
     for (const auto& entry : clear_pipelines) if (entry.second) SDL_ReleaseGPUGraphicsPipeline(device, entry.second);
     if (screen_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, screen_pipeline);
     if (replay_depth_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, replay_depth_pipeline);

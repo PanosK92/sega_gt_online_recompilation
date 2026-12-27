@@ -84,7 +84,9 @@ bool prepare(SDL_GPUCommandBuffer* command, SDL_GPUTexture* depth, SDL_GPUTextur
 
 // Configure frame generation for the upcoming SDL_RenderPresent on the main thread.
 // When enable is false or hudless is null, disables interpolation for this present (e.g. 2D menus/movies).
-void end_frame(SDL_GPUTexture* hudless, const SDL_Rect& generation_rect, bool enable, float max_luminance_nits);
+// hud_mask holds HUD coverage at the output size. Without it the vendor guesses the HUD by comparing hudless
+// with the final frame, which misses HUD pixels that happen to match the scene behind them.
+void end_frame(SDL_GPUTexture* hudless, SDL_GPUTexture* hud_mask, const SDL_Rect& generation_rect, bool enable, float max_luminance_nits);
 
 // Total interpolated frames produced so far (atomic, safe from any thread).
 std::uint64_t generated_frames();

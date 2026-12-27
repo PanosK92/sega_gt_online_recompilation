@@ -258,7 +258,11 @@ void XboxGraphics::draw_quad_strip(Cpu& cpu, std::ostream& log)
     if (focus) pending_dof = {};
     // UV normalization uses Xbox coordinates, but the PAL display filter operates on the rendered image.
     const auto source_scale = target_scale(unit.texture);
-    const float settings[] = {quad.target[2] / source_scale, quad.target[3] / source_scale, (stage.factor0 >> 24) / 255.f, specular ? 1.f : 0.f};
+    // Frame generation needs to know what the HUD covers, so its draws add up in this alpha.
+    const bool tracks_hud = fg_prepared_frame && !focus && scene == filtered_scene_output && !interp_recording_active();
+    if (tracks_hud) fg_hud_frame = color_target;
+    else if (fg_hud_frame == color_target) fg_hud_frame = nullptr;
+    const float settings[] = {quad.target[2] / source_scale, quad.target[3] / source_scale, tracks_hud ? 0.f : (stage.factor0 >> 24) / 255.f, specular ? 1.f : 0.f};
     if (interp_recording_active() && is_guest_surface_recordable(color_target))
     {
         XboxInterpQuadStripOp qop{};

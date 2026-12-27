@@ -174,8 +174,9 @@ class DlssBackend final : public Backend
                 const sl::ResourceTag tags[]{
                     {nullptr, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent},
                     {nullptr, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent},
-                    {nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent}};
-                set_tags(*token, viewport, tags, 3, nullptr);
+                    {nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent},
+                    {nullptr, sl::kBufferTypeUIAlpha, sl::ResourceLifecycle::eValidUntilPresent}};
+                set_tags(*token, viewport, tags, 4, nullptr);
             }
         }
     }
@@ -404,7 +405,7 @@ public:
         return prepared;
     }
 
-    void end_frame(ID3D12Resource* hudless, const SDL_Rect& rect, const SwapchainInfo&, const Tuning& tuning, float) override
+    void end_frame(ID3D12Resource* hudless, ID3D12Resource* hud_mask, const SDL_Rect& rect, const SwapchainInfo&, const Tuning& tuning, float) override
     {
         if (!token || !prepared || !hudless)
         {
@@ -412,11 +413,13 @@ public:
             return;
         }
         sl::Resource image(sl::ResourceType::eTex2d, hudless, uint32_t(sampled_state));
+        sl::Resource mask(sl::ResourceType::eTex2d, hud_mask, uint32_t(sampled_state));
         const sl::Extent extent{uint32_t(rect.y), uint32_t(rect.x), uint32_t(rect.w), uint32_t(rect.h)};
         const sl::ResourceTag tags[]{
             {&image, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &extent},
-            {nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle::eValidUntilPresent, &extent}};
-        if (!check(set_tags(*token, viewport, tags, 2, nullptr), "slSetTagForFrame"))
+            {nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle::eValidUntilPresent, &extent},
+            {hud_mask ? &mask : nullptr, sl::kBufferTypeUIAlpha, sl::ResourceLifecycle::eValidUntilPresent, &extent}};
+        if (!check(set_tags(*token, viewport, tags, 3, nullptr), "slSetTagForFrame"))
         {
             apply(sl::DLSSGMode::eOff, options.numFramesToGenerate);
             return;

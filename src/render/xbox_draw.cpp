@@ -291,6 +291,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     }
     const uint32_t mask = blend.enable_color_write_mask ? blend.color_write_mask : 15;
     if (count_visibility && mask) cpu.stop(cpu.eip, "Xbox visibility draw with color writes");
+    const bool covers_scene = fg_hud_frame && color_target == fg_hud_frame && (mask & 7);
     // NV097_SET_ZMIN_MAX_CONTROL selects culling or clamping at the depth limits.
     const auto zclamp = (zmin_max_control >> 4) & 15;
     if (zclamp > 1) cpu.stop(cpu.eip, "Xbox depth clamp mode");
@@ -516,7 +517,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     };
     const bool strip = !paint && (primitive == 6 || primitive == 9);
     const std::array<uint32_t, 7> pipeline_key{mask | (uint32_t(strip) << 5) | (uint32_t(points) << 6) | (uint32_t(count_visibility) << 7) | (material.shader_index << 8) |
-        (uint32_t(zero_target_alpha) << 15) | (uint32_t(color_format) << 16),
+        (uint32_t(zero_target_alpha) << 15) | (uint32_t(color_format) << 16) | (uint32_t(covers_scene) << 24),
         uint32_t(blend.enable_blend) | (uint32_t(blend.src_color_blendfactor) << 8) |
             (uint32_t(blend.dst_color_blendfactor) << 16) | (uint32_t(blend.color_blend_op) << 24),
         uint32_t(draw_depth.enable_depth_test) | (uint32_t(draw_depth.enable_depth_write) << 1) |
@@ -672,7 +673,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                 b.color_write_mask = 0;
             }
         }
-        else if (zero_target_alpha)
+        else if (zero_target_alpha || covers_scene)
         {
             // Z8R8G8B8 discards output alpha. RGB blending and alpha testing
             // still consume the original source alpha.
@@ -686,6 +687,14 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             b.enable_blend = true;
             b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
             b.src_alpha_blendfactor = b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            if (covers_scene)
+            {
+                // Accumulate HUD coverage for frame generation. The game never writes this alpha itself.
+                b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                b.enable_color_write_mask = true;
+                b.color_write_mask = static_cast<SDL_GPUColorComponentFlags>(mask | SDL_GPU_COLORCOMPONENT_A);
+            }
         }
         SDL_GPUGraphicsPipelineCreateInfo p{};
         p.vertex_shader = vs.get();
