@@ -14,6 +14,7 @@
 #include "app/launcher_adapter.h"
 #include "app/package_paths.h"
 #include "app/runtime_bundle.h"
+#include "audio/music_folder.h"
 #include "recompilation_launcher.h"
 #include <SDL3/SDL_main.h>
 #include <chrono>
@@ -388,6 +389,12 @@ int main(int argc, char** argv)
         {
             host::set_crash_dialog_enabled(false);
             return host::verify_launcher();
+        }
+        if (command == L"--open-music-folder" && argc == 2)
+        {
+            host::set_crash_dialog_enabled(false);
+            host::open_music_folder();
+            return 0;
         }
         const bool calibrate = command == L"--wheel-setup";
         const bool verify_materials = command == L"--verify-inferred-materials";

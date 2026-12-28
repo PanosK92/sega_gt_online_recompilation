@@ -115,6 +115,9 @@ add_executable(sega_gt_online
     # Audio engine & HRTF spatialization
     src/audio/xbox_audio.cpp
     src/audio/hrtf_tables.cpp
+    src/audio/music_folder.cpp
+    src/audio/song_decoder.cpp
+    src/audio/user_music.cpp
 
     # Gamepad, DualSense haptics, driving camera & racing wheel input
     src/input/xbox_input.cpp

@@ -998,6 +998,28 @@ std::string path_key(std::string path)
     return path;
 }
 
+uint32_t XboxFiles::open_host_file(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    File file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr), CloseHandle);
+    if (file.get() == INVALID_HANDLE_VALUE)
+    {
+        (void)file.release();
+        return 0xffffffffu;
+    }
+#else
+    PosixFile file;
+    file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file.fd < 0) return 0xffffffffu;
+    file.path = path;
+    file.options = 0x20; // Synchronous, like the game's own song handles.
+#endif
+    files.emplace(next_handle, std::move(file));
+    file_paths.emplace(next_handle, path);
+    return next_handle++;
+}
+
 bool XboxFiles::close(uint32_t handle)
 {
     storage_scans.erase(handle);

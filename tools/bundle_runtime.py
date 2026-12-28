@@ -76,6 +76,7 @@ files += [
     ("assets/cortao-occluder-lut.bin", root / "third_party/cortao/occluder_lut_24x24x16_16_rays.bin"),
     ("assets/cortao-bent-normal-lut.bin", root / "third_party/cortao/bent_normal_lut_16_rays.bin"),
     ("licenses/cortao/LICENSE", root / "third_party/cortao/LICENSE"),
+    ("licenses/audio-decoders/LICENSE.txt", root / "third_party/audio_decoders/LICENSE.txt"),
     ("licenses/spartan/LICENSE.md", root / "third_party/spartan/LICENSE.md"),
     ("licenses/spartan/rtgi.md", root / "src/render/shaders/spartan/license.md"),
 ]

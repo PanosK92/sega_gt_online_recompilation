@@ -2696,7 +2696,7 @@ struct Launcher
                      : code       ? L"Process stopped with an error. See the activity log."
                      : clearing ? L"Clean package ready to zip. Next launch rebuilds the assets."
                                 : L"Game closed. Ready when you are.";
-            if (!settings_window.empty() && !code) status = settings_window + L" closed.";
+            if (!settings_window.empty() && !code) status = L"Ready when you are.";
             settings_window.clear();
             if (was_scan && !code) status = L"Catalog ready. Choose Process all or Process this image.";
             tone = code && code != ERROR_CANCELLED ? Tone::error : Tone::saved;

@@ -39,6 +39,16 @@ Maxing everything out on onboard graphics or an ancient PC will absolutely cause
 3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
 4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** visual upgrades are off by default. Press **`Ctrl+G`** in game to flip them on or off live, or turn on **Graphics → Enhanced graphics** in the launcher to keep them on. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
 
+### Play your own music
+
+The original Xbox game could play soundtracks ripped to the console's hard disk. Here you just use a folder:
+
+1. In the launcher, open **Sound → Music folder**. This creates `music/` next to the executable.
+2. Drop in **MP3, FLAC, OGG (Vorbis), WAV or WMA** files. Each folder becomes an album, and loose songs go under **My Music**.
+3. Start the game, pause a race and press **Y** (Triangle, or `I` on a keyboard) for **Change BGM**. Pick your album under **Change Soundtrack**.
+
+The game reads the folder when it starts, up to 1,024 songs. Clearing the cache never touches it.
+
 On Linux, close the game window to return to the launcher. Closing the launcher also closes the game or wheel calibration window it opened. If cache cleanup is in progress, the launcher waits for it to finish.
 
 ---
@@ -142,7 +152,7 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | **Frame generation up to x6** | One setting that uses your upscaler's own technology on Direct3D 12: DLSS up to x6 on RTX 50 or x2 on RTX 40, XeSS up to x4 on supported Intel GPUs or x2 elsewhere, and FSR x2. The launcher only offers what your setup supports |
 | **Aspect & frame rate** | Switch live between 4:3, 16:10, 16:9 and 21:9 with an auto-anchored HUD. Set a 30–1000 FPS cap or run uncapped while physics stay at 60 Hz. |
 | **Live camera & FOV** | Driving FOV (`40°–85°`), speed FOV (`+0°–15°`), chase distance (`-2.0 m` to `+3.0 m`), height (`-0.4 m` to `+1.2 m`), yaw stiffness, look-to-apex (`0°–15°`), hood camera, and 360° right-stick orbit |
-| **Fonts & audio** | 4× re-rasterized HD bitmap fonts, HRTF 3D spatial audio, and Xbox custom soundtrack (`MUSIC` / `ST.DB`) support |
+| **Fonts & audio** | 4× re-rasterized HD bitmap fonts, HRTF 3D spatial audio, and [your own music](#play-your-own-music) in the original soundtrack menu |
 
 ### Garage, Tuning, Mods & Randomizer
 | Feature | Details |

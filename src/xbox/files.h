@@ -129,6 +129,8 @@ public:
     uint32_t query(Cpu& cpu);
     uint32_t query_directory(Cpu& cpu, std::ostream& log);
     uint32_t transfer(Cpu& cpu, bool write);
+    // Opens a file of the player's for reading. Returns a guest handle, or 0xffffffff.
+    uint32_t open_host_file(const std::filesystem::path& path);
     bool close(uint32_t handle);
     bool is_known_handle(uint32_t handle) const
     {

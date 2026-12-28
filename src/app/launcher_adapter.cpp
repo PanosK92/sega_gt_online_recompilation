@@ -1,6 +1,7 @@
 #include "app/package_paths.h"
 #include "app/launcher_adapter.h"
 #include "app_version.h"
+#include "audio/music_folder.h"
 #include "render/frame_generation.h"
 #include "render/hd_textures.h"
 #include "render/render_resolution.h"
@@ -105,6 +106,7 @@ enum Section
     gameplay_section,
     mods_section,
     interface_section,
+    sound_section,
     online_section,
     wheel_section,
     maintenance_section,
@@ -112,18 +114,19 @@ enum Section
 };
 
 const wchar_t* section_names[section_count]{L"Display", L"Graphics", L"Camera",   L"Gameplay", L"Mods",
-                                            L"Interface", L"Online", L"Wheel",    L"Maintenance"};
+                                            L"Interface", L"Sound", L"Online", L"Wheel", L"Maintenance"};
 const wchar_t* section_notes[section_count]{L"Display mode, frame rate and upscaling",
                                             L"Visual upgrades are in development. Press Ctrl+G to compare in game.",
                                             L"Field of view, chase camera and driving views",
                                             L"Driving, rivals and quality of life",
                                             L"Optional rule changes that alter original Xbox gameplay",
                                             L"Language, fonts and menus",
+                                            L"Play your own music in the game",
                                             L"LAN and multiplayer",
                                             L"Steering wheel, pedals and shifter",
                                             L"Package cleanup"};
 const wchar_t* section_icons[section_count]{L"\xE7F4", L"\xE790", L"\xE722", L"\xE7FC", L"\xEA86",
-                                            L"\xE771", L"\xE774", L"\xE804", L"\xE90F"};
+                                            L"\xE771", L"\xE8D6", L"\xE774", L"\xE804", L"\xE90F"};
 
 const wchar_t* wheel_setup_hint = L"Wheel > Calibrate controls";
 
@@ -688,8 +691,25 @@ std::wstring segment_label(const Field& f, const std::string& value)
     return label;
 }
 
+// Counts the player's songs, looking again at most every two seconds so files added while the launcher is open show up.
+std::wstring music_summary()
+{
+    static unsigned long long next_scan = 0;
+    static std::wstring text;
+    if (current_tick_ms() < next_scan) return text;
+    size_t songs = 0;
+    const auto albums = scan_music_folder();
+    for (const auto& album : albums) songs += album.songs.size();
+    text = !songs ? L"No songs yet. Add MP3, FLAC, OGG, WAV or WMA files"
+                  : std::to_wstring(songs) + (songs == 1 ? L" song in " : L" songs in ") + std::to_wstring(albums.size()) +
+                        (albums.size() == 1 ? L" album" : L" albums") + L", ready for your next game start";
+    next_scan = current_tick_ms() + 2000;
+    return text;
+}
+
 std::wstring summary_of(const Field& f)
 {
+    if (f.key == "music_folder") return music_summary();
     if (f.key == "mirror_resolution_multiplier")
     {
         const int n = std::atoi(f.value.c_str());
@@ -991,6 +1011,29 @@ void organize_settings(std::vector<Field>& fields)
     notice.summary = L"Only touch this section if you know about computers and how strong yours is. Old PC or onboard graphics? Leave it alone.";
     notice.caution = notice.wide = notice.transient = notice.live = notice.ignores_master = true;
     fields.push_back(std::move(notice));
+
+    Field music;
+    music.kind = Kind::notice;
+    music.section = "launcher";
+    music.key = "music_notice";
+    music.category = sound_section;
+    music.rank = 0;
+    music.label = L"Race to your own music";
+    music.summary = L"1. Put songs in the music folder next to the game. Each folder inside it becomes an album.  2. Start the game and pause a race.  3. Press Y (Triangle, or I on a keyboard) for Change BGM and pick your album under Change Soundtrack.";
+    music.wide = music.transient = music.live = true;
+    fields.push_back(std::move(music));
+
+    Field folder;
+    folder.kind = Kind::action;
+    folder.opens_window = true;
+    folder.section = "launcher";
+    folder.key = "music_folder";
+    folder.category = sound_section;
+    folder.rank = 1;
+    folder.label = L"Music folder";
+    folder.help = "Open the music folder next to the game and add MP3, FLAC, OGG, WAV or WMA songs. Folders become albums. The game reads new songs when it starts.";
+    folder.live = folder.transient = true;
+    fields.push_back(std::move(folder));
     refresh_settings(fields, nullptr);
 }
 
@@ -1033,7 +1076,8 @@ Config configuration()
         return fields;
     };
     config.action_command = [](const std::string& key, const std::vector<Field>&) {
-        if (key != "calibrate") throw std::runtime_error("Unknown wheel setup action");
+        if (key == "music_folder") return quote(executable().wstring()) + L" --open-music-folder";
+        if (key != "calibrate") throw std::runtime_error("Unknown launcher action " + key);
         return quote(executable().wstring()) + L" --wheel-setup";
     };
     config.binding_command = [](const Field& field, const std::vector<Field>&) {
@@ -1155,6 +1199,10 @@ int verify_launcher()
         !language.dropdown || !std::equal(language.choices.begin(), language.choices.end(),
                                          xbox_languages.begin(), xbox_languages.end()))
         throw std::runtime_error("AI difficulty or language dropdown lost an option");
+    const auto& music = control_by_key("music_folder");
+    if (music.category != sound_section || !music.opens_window || control_by_key("music_notice").category != sound_section ||
+        ui.summary(music).empty() || ui.action_command("music_folder", view).find(L" --open-music-folder") == std::wstring::npos)
+        throw std::runtime_error("The Sound section must explain and open the music folder");
     const auto& christmas = control_by_key("christmas_mode");
     if (christmas.kind != Kind::toggle || christmas.initial != "false" || !christmas.restart ||
         christmas.live || christmas.category != mods_section || christmas.group != "restored_content")

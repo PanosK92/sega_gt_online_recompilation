@@ -24,6 +24,7 @@
 #include "app/crash_report.h"
 #include "app/graphics_settings.h"
 #include "app/package_paths.h"
+#include "audio/user_music.h"
 #include "audio/xbox_audio.h"
 #include "input/xbox_input.h"
 #include "qol/factory_paints.h"
@@ -82,6 +83,7 @@ struct FastDispatchTable
     {
         const uint16_t idx = ensure_block(pc);
         if (!idx) return;
+        if (services.size() > 255) throw std::runtime_error("Too many native services for 8-bit dispatch ids");
         blocks[idx].tags[pc & 255] |= 4;
         blocks[idx].service_ids[pc & 255] = static_cast<uint8_t>(services.size());
         services.push_back(fn);
@@ -3473,6 +3475,9 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     for_each_xbox_platform_service([](uint32_t address, XboxPlatformService fn, void* ctx) {
         static_cast<FastDispatchTable*>(ctx)->add_service(address, fn);
     }, &fast_dispatch);
+    install_user_music(virtual_memory, [](void* ctx, uint32_t address, XboxPlatformService fn) {
+        static_cast<FastDispatchTable*>(ctx)->add_service(address, fn);
+    }, &fast_dispatch, log);
     // Disable the Original Xbox 64 MiB >6-car downgrade throttle (FUN_00069c80).
     // On PC this prevents LOD0/LOD1 load/unload mismatches across Career DAT_0051fc60 transitions
     // (which crashed FUN_0012bf10 -> FUN_0003f2f0 -> FUN_001788e0 and leaked LOD1/soundbank 6)
