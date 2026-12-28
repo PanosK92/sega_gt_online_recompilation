@@ -89,6 +89,7 @@ struct Config
     const wchar_t* cleanup_summary = L"";
     const char* graphics_master = "";
     unsigned icon_resource = 1;
+    unsigned hero_resource = 0; // RCDATA JPEG or PNG shown beside the settings. 0 uses the icon's cover art.
     D2D1_RECT_F cover_source{38, 0, 218, 256};
     std::vector<Section> sections;
     std::function<std::vector<Field>()> restore;

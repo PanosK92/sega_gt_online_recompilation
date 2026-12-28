@@ -1050,6 +1050,7 @@ Config configuration()
     config.cleanup_detail = L"The next launch restores support files and prepares assets from your disc.";
     config.cleanup_summary = L"Delete cached assets, settings and all player saves";
     config.graphics_master = "graphics_upgrades";
+    config.hero_resource = 40;
     for (int i = 0; i < section_count; ++i)
         config.sections.push_back({section_names[i], section_notes[i], section_icons[i]});
     config.refresh = refresh_settings;

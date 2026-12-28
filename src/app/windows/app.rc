@@ -3,6 +3,7 @@
 #include "app_version.h"
 
 1 ICON "sega_gt_online.ico"
+40 RCDATA "launcher_hero.jpg"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION SGT_VERSION_MAJOR,SGT_VERSION_MINOR,SGT_VERSION_PATCH,0

@@ -160,30 +160,31 @@ std::wstring quote(const std::wstring& value)
 namespace
 {
 using Microsoft::WRL::ComPtr;
-constexpr UINT32 background = 0x080B11;
-constexpr UINT32 column_fill = 0x0B0F17;
-constexpr UINT32 surface = 0x0E131C;
-constexpr UINT32 surface_hover = 0x151C29;
-constexpr UINT32 field_fill = 0x0A0E15;
-constexpr UINT32 border = 0x1C2332;
-constexpr UINT32 hairline = 0x161C28;
-constexpr UINT32 ink = 0xEEF2F8;
-constexpr UINT32 soft_ink = 0xC4CCD8;
-constexpr UINT32 muted = 0x8A95A8;
-constexpr UINT32 faint = 0x566073;
-constexpr UINT32 accent = 0x3DDCC8;
-constexpr UINT32 accent_blue = 0x4C8DFF;
+constexpr UINT32 background = 0x050506;
+constexpr UINT32 surface = 0x0E0F11;
+constexpr UINT32 surface_hover = 0x191B1E;
+constexpr UINT32 field_fill = 0x121315;
+constexpr UINT32 border = 0x24272B;
+constexpr UINT32 border_hover = 0x3A3F45;
+constexpr UINT32 ink = 0xF4F6F8;
+constexpr UINT32 soft_ink = 0xCBD0D6;
+constexpr UINT32 muted = 0x9BA2AA;
+constexpr UINT32 faint = 0x6A7179;
+constexpr UINT32 accent = 0x7FDBFF;
+constexpr UINT32 accent_deep = 0x4CC4FF;
+constexpr UINT32 on_accent = 0x03131B;
 constexpr UINT32 good = 0x3DDC84;
 constexpr UINT32 warn = 0xF5B547;
 constexpr UINT32 danger = 0xFF5A5F;
-constexpr UINT32 track_off = 0x252D3D;
-constexpr UINT32 selected_fill = 0x222D40;
-constexpr COLORREF edit_ink = RGB(238, 242, 248), edit_fill = RGB(10, 14, 21);
+constexpr UINT32 track_off = 0x26292D;
+constexpr UINT32 selected_fill = 0x2A2E33;
+constexpr COLORREF edit_ink = RGB(244, 246, 248), edit_fill = RGB(18, 19, 21);
 
 constexpr float minimum_width = 1200, minimum_height = 760;
 float window_width = minimum_width, window_height = minimum_height;
-constexpr float header_height = 88, help_height = 68, dock_height = 76, pad = 28;
-constexpr float footer_height = help_height + dock_height;
+constexpr float header_height = 128, footer_height = 104, pad = 48;
+// Rows start left of the text so their highlight can surround it.
+constexpr float list_left = pad - 18;
 float panel_width = window_width;
 float panel_height = window_height - header_height - footer_height;
 
@@ -221,12 +222,6 @@ bool inside(const D2D1_RECT_F& r, float x, float y)
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
 
-struct Card
-{
-    D2D1_RECT_F rect;
-    bool danger;
-};
-
 struct Header
 {
     int section;
@@ -237,12 +232,12 @@ struct Canvas
 {
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
-    ComPtr<ID2D1Bitmap> cover;
+    ComPtr<ID2D1Bitmap> cover, hero;
 };
 
-constexpr int hit_browse = 10, hit_copy = 11, hit_launch = 12, hit_credit = 13, hit_search = 14,
+constexpr int hit_browse = 10, hit_launch = 12, hit_credit = 13, hit_search = 14,
               hit_comparisons = 15, hit_log_toggle = 16;
-D2D1_RECT_F disc_card{}, cover_rect{}, browse_rect{}, activity_card{}, copy_rect{},
+D2D1_RECT_F disc_card{}, browse_rect{},
     log_toggle_rect{}, comparisons_rect{}, launch_rect{}, credit_rect{}, search_rect{};
 
 struct Launcher
@@ -251,7 +246,7 @@ struct Launcher
     const int section_count, nav_count, maintenance_section;
 
     explicit Launcher(const Config& config)
-        : cfg(config), section_count(int(config.sections.size())), nav_count(section_count - 1),
+        : cfg(config), section_count(int(config.sections.size())), nav_count(section_count),
           maintenance_section(section_count - 1), section_top(section_count), nav_text_x(nav_count),
           nav_text_w(nav_count)
     {
@@ -287,12 +282,12 @@ struct Launcher
     ComPtr<ID2D1Factory> factory;
     ComPtr<IDWriteFactory> dwrite;
     ComPtr<IWICImagingFactory> imaging;
-    ComPtr<IWICFormatConverter> cover_pixels;
+    ComPtr<IWICFormatConverter> cover_pixels, hero_pixels;
     Canvas main_canvas, panel_canvas;
     ID2D1RenderTarget* rt = nullptr;
     ID2D1SolidColorBrush* brush = nullptr;
     ID2D1Bitmap* cover = nullptr;
-    ComPtr<IDWriteTextFormat> wordmark, tag, caption, nav, heading, label, body, body_wrap,
+    ComPtr<IDWriteTextFormat> wordmark, caption, nav, title, heading, label, body, body_wrap,
         button_text, launch_text, mono, segment_text;
     std::wstring icon_family;
     std::map<int, ComPtr<IDWriteTextFormat>> icon_formats;
@@ -300,9 +295,7 @@ struct Launcher
     HBRUSH edit_brush = CreateSolidBrush(edit_fill);
     int edit_height = 0, edit_offset = INT_MIN;
 
-    std::vector<Card> cards;
     std::vector<Header> headers;
-    std::vector<D2D1_RECT_F> lines;
     std::vector<int> order, chips;
     std::vector<float> section_top;
     float bindings_top = -1, content_height = 0;
@@ -318,6 +311,9 @@ struct Launcher
     int main_hover = -1;
     std::vector<float> nav_text_x, nav_text_w;
     float nav_x = 0, nav_w = 0;
+    int current_section = 0;
+    bool searching = false;
+    float section_fade = 1;
     bool disc_ok = false;
     std::wstring disc_name, disc_folder;
 
@@ -381,22 +377,22 @@ struct Launcher
         const auto text = family({L"Segoe UI Variable Text", L"Segoe UI"});
         icon_family = family({L"Segoe Fluent Icons", L"Segoe MDL2 Assets"});
         wordmark =
-            format(L"Segoe UI", 26, DWRITE_FONT_WEIGHT_BLACK, false, DWRITE_FONT_STYLE_ITALIC);
-        tag = format(display, 10.5f, DWRITE_FONT_WEIGHT_BOLD);
+            format(display, 26, DWRITE_FONT_WEIGHT_EXTRA_BOLD, false, DWRITE_FONT_STYLE_ITALIC);
+        title = format(display, 44, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         caption = format(text, 11, DWRITE_FONT_WEIGHT_BOLD);
         nav = format(display, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         heading = format(display, 18, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        label = format(text, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        label = format(text, 15, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         body = format(text, 12.5f, DWRITE_FONT_WEIGHT_NORMAL);
         body_wrap = format(text, 12.5f, DWRITE_FONT_WEIGHT_NORMAL, true);
         button_text = format(text, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        launch_text = format(display, 14.5f, DWRITE_FONT_WEIGHT_BOLD);
+        launch_text = format(display, 17, DWRITE_FONT_WEIGHT_BOLD);
         mono = format(family({L"Cascadia Mono", L"Consolas"}), 11.5f, DWRITE_FONT_WEIGHT_NORMAL);
         segment_text = format(text, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         for (int s = 0; s < nav_count; ++s)
         {
             nav_text_w[s] = measure(nav.Get(), cfg.sections[s].name);
-            nav_text_x[s] = s ? nav_text_x[s - 1] + nav_text_w[s - 1] + 26 : pad;
+            nav_text_x[s] = s ? nav_text_x[s - 1] + nav_text_w[s - 1] + 28 : pad;
         }
         update_chrome_rects();
 
@@ -426,7 +422,27 @@ struct Launcher
                 cover_pixels.Reset();
             if (icon)
                 DestroyIcon(icon);
+            load_hero();
         }
+    }
+
+    void load_hero()
+    {
+        const auto module = GetModuleHandleW(nullptr);
+        const auto found = cfg.hero_resource ? FindResourceW(module, MAKEINTRESOURCEW(cfg.hero_resource), MAKEINTRESOURCEW(10)) : nullptr;
+        const auto data = found ? LoadResource(module, found) : nullptr;
+        if (!data)
+            return;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(imaging->CreateStream(&stream)) ||
+            FAILED(stream->InitializeFromMemory(static_cast<BYTE*>(LockResource(data)), SizeofResource(module, found))) ||
+            FAILED(imaging->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) ||
+            FAILED(decoder->GetFrame(0, &frame)) || FAILED(imaging->CreateFormatConverter(&hero_pixels)) ||
+            FAILED(hero_pixels->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                           WICBitmapPaletteTypeCustom)))
+            hero_pixels.Reset();
     }
 
     bool begin(Canvas& canvas, HWND target)
@@ -449,6 +465,8 @@ struct Launcher
             if (cover_pixels)
                 canvas.target->CreateBitmapFromWicBitmap(cover_pixels.Get(), nullptr,
                                                          &canvas.cover);
+            if (hero_pixels)
+                canvas.target->CreateBitmapFromWicBitmap(hero_pixels.Get(), nullptr, &canvas.hero);
         }
         rt = canvas.target.Get();
         brush = canvas.brush.Get();
@@ -516,7 +534,7 @@ struct Launcher
     ComPtr<ID2D1LinearGradientBrush> accent_gradient(D2D1_RECT_F r, float alpha = 1)
     {
         return linear({r.left, r.top}, {r.right, r.bottom},
-                      {{0, D2D1::ColorF(accent, alpha)}, {1, D2D1::ColorF(accent_blue, alpha)}});
+                      {{0, D2D1::ColorF(accent, alpha)}, {1, D2D1::ColorF(accent_deep, alpha)}});
     }
 
     void glow(D2D1_POINT_2F center, float rx, float ry, UINT32 color, float alpha)
@@ -700,8 +718,25 @@ struct Launcher
         repaint();
     }
 
+    float list_right() const
+    {
+        return list_left + std::clamp(panel_width * .5f, 580.f, 820.f);
+    }
+
+    void open_section(int section)
+    {
+        if (GetWindowTextLengthW(search)) SetWindowTextW(search, L"");
+        if (section != current_section) section_fade = 0;
+        current_section = section;
+        scroll = scroll_target = 0;
+        hover = focus = -1;
+        layout();
+    }
+
     int active_section() const
     {
+        if (!searching)
+            return current_section;
         int active = -1, last = -1;
         for (int s = 0; s < nav_count; ++s)
         {
@@ -730,11 +765,12 @@ struct Launcher
             }
         };
         approach(scroll, scroll_target, .24f, .3f);
+        approach(section_fade, 1, .16f, .01f);
         for (int i = 0; i < int(fields.size()); ++i)
         {
             auto& f = fields[i];
             approach(f.on, target_on(f), .28f, .004f);
-            approach(f.hover, i == hover ? 1.f : 0.f, .3f, .01f);
+            approach(f.hover, i == hover || (focus_visible && i == focus) ? 1.f : 0.f, .22f, .01f);
         }
         if (int active = active_section(); active >= 0)
         {
@@ -804,7 +840,12 @@ struct Launcher
 
     float text_left(const Field& f) const
     {
-        return f.rect.left + (f.caution ? 62 : 18);
+        return f.rect.left + (f.caution ? 62 : f.group.empty() || searching ? 18 : 36);
+    }
+
+    bool always_described(const Field& f) const
+    {
+        return f.kind == Kind::notice || f.unavailable || f.opens_window || f.stacked || (f.kind == Kind::text && !inline_text(f));
     }
 
     float wrapped_height(IDWriteTextFormat* font, const std::wstring& value, float width)
@@ -819,14 +860,14 @@ struct Launcher
     // The summary wraps under the label, so the row grows to fit it at the row's current width.
     float fitted_height(Field& f)
     {
-        if (f.disclosure) return 48.f;
+        if (f.disclosure) return 58.f;
         f.summary_height = wrapped_height(body_wrap.Get(), cfg.summary(f), text_right(f) - text_left(f));
         const float content = 22 + f.summary_height;
         if (f.kind == Kind::text && !inline_text(f))
             return content + 58;
         if (f.stacked)
             return content + 70;
-        return std::max(64.f, content + 24);
+        return std::max(58.f, content + 18);
     }
 
     D2D1_RECT_F clear_button() const
@@ -860,31 +901,23 @@ struct Launcher
     {
         panel_width = window_width;
         panel_height = std::max(160.f, window_height - header_height - footer_height);
-        search_rect = {window_width - pad - 248, 9, window_width - pad, 41};
+        search_rect = {window_width - pad - 232, 28, window_width - pad, 60};
         const float credit_w = measure(body.Get(), L"Recompilation by ") + measure(body.Get(), L"Panos Karabelas") + 16;
-        credit_rect = {search_rect.left - 22 - credit_w, 13, search_rect.left - 22, 37};
+        credit_rect = {search_rect.left - 24 - credit_w, 32, search_rect.left - 24, 56};
 
-        const float dock_top = window_height - dock_height;
-        const float y_top = dock_top + 7, y_bot = window_height - 7;
-        const float usable = window_width - pad * 2;
-        const float gap = 12;
-        const float disc_w = std::clamp(usable * 0.31f, 330.f, 410.f);
-        const float launch_w = std::clamp(usable * 0.22f, 232.f, 280.f);
-        disc_card = {pad, y_top, pad + disc_w, y_bot};
-        cover_rect = {disc_card.left + 10, disc_card.top + 7, disc_card.left + 44, disc_card.bottom - 7};
-        browse_rect = {disc_card.right - 10 - 88, disc_card.top + 14, disc_card.right - 10, disc_card.bottom - 14};
-        launch_rect = {window_width - pad - launch_w, y_top, window_width - pad, y_bot};
-        activity_card = {disc_card.right + gap, y_top, launch_rect.left - gap, y_bot};
-        log_toggle_rect = {activity_card.right - 10 - 58, activity_card.top + 7, activity_card.right - 10, activity_card.top + 27};
-        copy_rect = {log_toggle_rect.left - 6 - 56, activity_card.top + 7, log_toggle_rect.left - 6, activity_card.top + 27};
-        comparisons_rect = {copy_rect.left - 6 - 104, activity_card.top + 7, copy_rect.left - 6, activity_card.top + 27};
+        const float top = window_height - 86, bottom = window_height - 30;
+        // The footer keeps the two columns above it: settings on the left, picture on the right.
+        const float cy = (top + bottom) / 2;
+        disc_card = {pad, top, list_right() - 18, bottom};
+        launch_rect = {list_right() + 44, top, window_width - pad, bottom};
+        browse_rect = {disc_card.right - 92, cy - 17, disc_card.right, cy + 17};
+        log_toggle_rect = {browse_rect.left - 8 - 92, cy - 17, browse_rect.left - 8, cy + 17};
+        comparisons_rect = {log_toggle_rect.left - 8 - 112, cy - 17, log_toggle_rect.left - 8, cy + 17};
     }
 
     void layout()
     {
-        cards.clear();
         headers.clear();
-        lines.clear();
         order.clear();
         chips.clear();
         const auto filter = query();
@@ -897,10 +930,12 @@ struct Launcher
                          });
         for (auto& f : fields)
             f.shown = false;
-        const float left = pad, full = panel_width - pad * 2;
-        const int cols = std::clamp(int(full / 350.f), 2, 4);
+        searching = !filter.empty();
+        const float left = list_left, full = list_right() - list_left;
+        const int cols = 1;
         const float col_w = full / float(cols);
-        float y = 16;
+        const float heading_height = searching ? 44.f : 78.f;
+        float y = 6;
         for (int s = 0; s < maintenance_section; ++s)
         {
             std::vector<int> rows, grid;
@@ -915,12 +950,13 @@ struct Launcher
             section_top[s] = -1;
             if (rows.empty() && grid.empty())
                 continue;
-            section_top[s] = y;
+            section_top[s] = searching ? y : 0;
+            if (!searching && s != current_section)
+                continue;
             headers.push_back({s, y});
-            y += 40;
+            y += heading_height;
             if (!rows.empty())
             {
-                const float top = y;
                 float row_y = y, row_height = 0;
                 int column = 0, last_span = 0;
                 std::vector<int> row_items;
@@ -942,11 +978,6 @@ struct Launcher
                     }
                     for (int idx : row_items)
                         fields[idx].rect.bottom = row_y + row_height;
-                    for (size_t k = 0; k + 1 < row_items.size(); ++k)
-                    {
-                        const float vx = fields[row_items[k]].rect.right;
-                        lines.push_back({vx, row_y + 14, vx + 1, row_y + row_height - 14});
-                    }
                     row_y += row_height;
                     row_height = 0;
                     column = 0;
@@ -983,8 +1014,6 @@ struct Launcher
                     f.stacked = (span == cols) && f.kind == Kind::choice && room(full) < min_text;
                     if (column > 0 && column + span > cols)
                         finish();
-                    if (column == 0 && row_y > top)
-                        lines.push_back({left + 18, row_y, left + full - 18, row_y + 1});
                     const float x = left + float(column) * col_w;
                     const float right = (column + span >= cols) ? (left + full) : (x + float(span) * col_w);
                     f.rect = {x, row_y, right, row_y + 64};
@@ -998,14 +1027,13 @@ struct Launcher
                         finish();
                 }
                 finish();
-                cards.push_back({{left, top, left + full, row_y}, false});
                 y = row_y + 14;
             }
             if (!grid.empty())
             {
                 bindings_top = y;
                 y += 38;
-                const int chip_cols = std::clamp(int((full - 28 + 8) / 185.f), 4, 8);
+                const int chip_cols = std::clamp(int((full - 28 + 8) / 185.f), 2, 8);
                 const float top = y, chip_width = (full - 28 - float(chip_cols - 1) * 8) / float(chip_cols);
                 for (size_t n = 0; n < grid.size(); ++n)
                 {
@@ -1017,7 +1045,6 @@ struct Launcher
                     f.rect = {x, cy, x + chip_width, cy + 36};
                 }
                 y = top + 14 + float((grid.size() + size_t(chip_cols) - 1) / size_t(chip_cols)) * 44 - 8 + 14;
-                cards.push_back({{left, top, left + full, y}, false});
                 y += 14;
             }
             y += 18;
@@ -1028,11 +1055,14 @@ struct Launcher
         section_top[maintenance_section] = -1;
         if (clear_shown)
         {
-            section_top[maintenance_section] = y;
+            section_top[maintenance_section] = searching ? y : 0;
+            clear_shown = searching || current_section == maintenance_section;
+        }
+        if (clear_shown)
+        {
             headers.push_back({maintenance_section, y});
-            y += 40;
+            y += heading_height;
             clear_row = {left, y, left + full, y + 76};
-            cards.push_back({clear_row, true});
             y += 76 + 14;
         }
         content_height = y + 12;
@@ -1040,6 +1070,8 @@ struct Launcher
         scroll = std::clamp(scroll, 0.f, max_scroll());
         if (hover >= 0 && !fields[hover].shown)
             hover = -1;
+        if (focus >= 0 && !fields[focus].shown)
+            focus = -1;
         edit_offset = INT_MIN;
         position_edits();
         animate();
@@ -1089,189 +1121,61 @@ struct Launcher
             return;
         rt->Clear(D2D1::ColorF(background));
 
-        // Top header bar with subtle cover-art backdrop glow on the left
-        fill({0, 0, window_width, header_height}, column_fill);
-        draw_cover({38, 104, 218, 175}, {0, 0, 440, header_height}, 0, .42f);
-        auto top_veil = linear({0, 0}, {0, header_height},
-                               {{0, D2D1::ColorF(column_fill, .45f)},
-                                {.6f, D2D1::ColorF(column_fill, .78f)},
-                                {1, D2D1::ColorF(column_fill, .96f)}});
-        rt->FillRectangle({0, 0, 440, header_height}, top_veil.Get());
-        auto top_fade = linear({0, 0}, {440, 0},
-                               {{0, D2D1::ColorF(column_fill, .35f)},
-                                {.65f, D2D1::ColorF(column_fill, .82f)},
-                                {1, D2D1::ColorF(column_fill, 1)}});
-        rt->FillRectangle({0, 0, 440, header_height}, top_fade.Get());
-
-        // Bottom dock surface with soft accent ambient glow
-        const float dock_top = window_height - dock_height;
-        fill({0, dock_top, window_width, window_height}, column_fill);
-        glow({window_width - 140, window_height + 24}, 320, 120, accent_blue, .10f);
-        glow({180, window_height + 24}, 260, 110, accent, .05f);
-        fill({0, dock_top, window_width, dock_top + 1}, hairline);
-
+        draw_hero(main_canvas, 0);
         draw_brand();
         draw_credit();
         draw_header();
-        draw_footer();
         draw_disc();
-        draw_activity();
         draw_launch();
         end(main_canvas);
     }
 
     void draw_brand()
     {
-        text(wordmark.Get(), cfg.wordmark, {pad, 4, 420, 34}, ink);
-        const float w = measure(wordmark.Get(), cfg.wordmark);
+        const std::wstring name = std::wstring(cfg.wordmark) + L" " + cfg.subtitle;
+        text(wordmark.Get(), name, {pad, 24, credit_rect.left - 60, 64}, ink);
+        const float w = measure(wordmark.Get(), name);
         for (int i = 0; i < 3; ++i)
         {
-            const float x = pad + w + 10 + i * 8.5f;
-            auto paint = accent_gradient({x, 10, x + 12, 31}, 1 - i * .3f);
-            polygon({{x + 7.f, 10}, {x + 11.5f, 10}, {x + 4.5f, 31}, {x, 31}}, paint.Get());
+            const float x = pad + w + 12 + i * 9.f;
+            polygon({{x + 7.f, 34}, {x + 11.f, 34}, {x + 4.f, 55}, {x, 55}}, solid(accent, 1 - i * .28f));
         }
-        spaced(tag.Get(), cfg.subtitle, pad + 1, 41, 4, accent);
-        const float subtitle_width = measure(tag.Get(), cfg.subtitle, 4);
-        spaced(tag.Get(), L"NATIVE PC", pad + 1 + subtitle_width + 12, 41, 4, soft_ink, .75f);
+    }
+
+    bool has_comparisons() const
+    {
+        return !comparisons.empty() || !active_action.empty();
+    }
+
+    void draw_footer_button(D2D1_RECT_F r, const wchar_t* caption_text, bool hot, bool on, bool enabled = true)
+    {
+        fill_round(r, 17, hot && enabled ? selected_fill : field_fill, enabled ? 1 : .5f);
+        text(button_text.Get(), caption_text, r, !enabled ? faint : hot || on ? accent : soft_ink, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
     void draw_disc()
     {
-        const bool busy = process != nullptr;
-        fill_round(disc_card, 12, surface, .90f);
-        stroke_round(disc_card, 12, border);
-        if (cover)
+        const float cy = (disc_card.top + disc_card.bottom) / 2, x = disc_card.left + 18;
+        const float end = (has_comparisons() ? comparisons_rect.left : log_toggle_rect.left) - 16;
+        UINT32 dot = disc_ok ? accent : warn, detail_color = disc_ok ? muted : warn;
+        std::wstring detail = disc_ok ? L"Ready to play" : L"Choose your game disc";
+        if (tone != Tone::idle)
         {
-            draw_cover(cfg.cover_source, cover_rect, 5, 1);
-            stroke_round(cover_rect, 5, 0xFFFFFF, .08f);
+            detail = status;
+            dot = tone == Tone::saved ? good : tone == Tone::error ? danger : accent;
+            detail_color = tone == Tone::error ? danger : soft_ink;
         }
-        else
-        {
-            fill_round(cover_rect, 5, field_fill);
-            icon(L"\xE958", cover_rect, 18, muted);
-        }
-        const float x = cover_rect.right + 10;
-        const float text_end = browse_rect.left - 8;
-        spaced(caption.Get(), L"GAME DISC", x, disc_card.top + 15, 1.3f, faint);
-        const float gw = measure(caption.Get(), L"GAME DISC", 1.3f);
-        const UINT32 state = disc_ok ? good : warn;
-        const std::wstring state_text = disc_ok ? L"Ready" : L"Not found";
-        const float sw = measure(caption.Get(), state_text) + 22;
-        const float px0 = std::min(x + gw + 8, text_end - sw);
-        if (px0 + sw <= text_end + 2)
-        {
-            D2D1_RECT_F pill{px0, disc_card.top + 6, px0 + sw, disc_card.top + 24};
-            fill_round(pill, 9, state, .12f);
-            circle(pill.left + 9, disc_card.top + 15, 2.75f, state);
-            text(caption.Get(), state_text, {pill.left + 15, pill.top, pill.right, pill.bottom}, state);
-        }
-        text(label.Get(), disc_name, {x, disc_card.top + 24, text_end, disc_card.top + 43}, ink);
-        text(body.Get(), disc_folder, {x, disc_card.top + 42, text_end, disc_card.bottom - 4}, muted);
-        const bool hot = main_hover == hit_browse && !busy;
-        fill_round(browse_rect, 8, hot ? 0x1E2738 : 0x161D2A, busy ? .5f : 1);
-        stroke_round(browse_rect, 8, hot ? 0x2C3850 : border);
-        const std::wstring caption_text = disc_ok ? L"Change" : L"Choose";
-        const float bw = measure(button_text.Get(), caption_text) + 20;
-        const float bx = (browse_rect.left + browse_rect.right - bw) / 2;
-        icon(L"\xE838", {bx, browse_rect.top, bx + 14, browse_rect.bottom}, 12,
-             busy ? faint : soft_ink);
-        text(button_text.Get(), caption_text,
-             {bx + 20, browse_rect.top, browse_rect.right, browse_rect.bottom}, busy ? faint : ink);
-    }
-
-    void draw_activity()
-    {
-        const bool empty = log_lines.empty() && log_partial.empty();
-        const bool has_comparisons = !comparisons.empty() || !active_action.empty();
-        const bool card_hot = main_hover == hit_log_toggle || activity_open;
-        fill_round(activity_card, 12, surface, .90f);
-        stroke_round(activity_card, 12, activity_open ? accent : card_hot ? 0x2C3850 : border,
-                     activity_open ? .65f : 1);
-
-        // Status dot + status message on the top line
-        UINT32 dot = muted;
-        if (tone == Tone::saved)
-            dot = good;
-        else if (tone == Tone::saving || tone == Tone::busy)
-            dot = accent;
-        else if (tone == Tone::error)
-            dot = danger;
-        float dot_alpha = 1;
-        if (process)
-            dot_alpha = .4f + .6f * (.5f + .5f * std::sin(float(GetTickCount64() % 1600) / 1600 * 6.2832f));
-        circle(activity_card.left + 16, activity_card.top + 17, 3, dot, dot_alpha);
-
-        // Right-aligned compact action pills on top row
-        float right_limit = log_toggle_rect.left - 8;
-        {
-            const bool hot = main_hover == hit_log_toggle;
-            fill_round(log_toggle_rect, 6, activity_open ? selected_fill : hot ? surface_hover : field_fill);
-            stroke_round(log_toggle_rect, 6, activity_open ? accent : hot ? 0x2C3850 : border,
-                         activity_open ? .6f : 1);
-            text(caption.Get(), activity_open ? L"Close" : L"Log", log_toggle_rect,
-                 activity_open ? accent : hot ? ink : muted, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
-        if (!empty)
-        {
-            const bool hot = main_hover == hit_copy;
-            fill_round(copy_rect, 6, hot ? surface_hover : field_fill);
-            stroke_round(copy_rect, 6, hot ? 0x2C3850 : border);
-            icon(L"\xE8C8", {copy_rect.left + 5, copy_rect.top, copy_rect.left + 19, copy_rect.bottom},
-                 11, hot ? ink : muted);
-            text(caption.Get(), L"Copy",
-                 {copy_rect.left + 21, copy_rect.top, copy_rect.right - 4, copy_rect.bottom},
-                 hot ? ink : muted);
-            right_limit = copy_rect.left - 8;
-        }
-        if (has_comparisons)
-        {
-            const bool hot = main_hover == hit_comparisons;
-            const D2D1_RECT_F comp_r{right_limit - 104, activity_card.top + 7, right_limit, activity_card.top + 27};
-            comparisons_rect = comp_r;
-            fill_round(comp_r, 6, hot ? selected_fill : surface_hover);
-            stroke_round(comp_r, 6, accent, hot ? .8f : .45f);
-            text(caption.Get(), L"Comparisons", comp_r, accent, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
-            right_limit = comp_r.left - 8;
-        }
-        else
-        {
-            comparisons_rect = {};
-        }
-
-        text(body.Get(), status,
-             {activity_card.left + 26, activity_card.top + 7, right_limit, activity_card.top + 27},
-             tone == Tone::error ? danger : soft_ink);
-
-        // Live output preview (up to 2 crisp mono lines)
-        D2D1_RECT_F area{activity_card.left + 14, activity_card.top + 29, activity_card.right - 14,
-                         activity_card.bottom - 5};
-        if (empty)
-        {
-            text(body.Get(), L"Launch output and asset preparation progress appear here.", area, faint);
-            return;
-        }
-        constexpr float line_height = 15;
-        const size_t capacity = std::max<size_t>(1, size_t((area.bottom - area.top) / line_height));
-        std::vector<const std::wstring*> visible;
-        if (!log_partial.empty())
-            visible.push_back(&log_partial);
-        for (auto it = log_lines.rbegin(); it != log_lines.rend() && visible.size() < capacity;
-             ++it)
-            visible.push_back(&*it);
-        std::reverse(visible.begin(), visible.end());
-        float y = area.top;
-        for (size_t i = 0; i < visible.size(); ++i, y += line_height)
-        {
-            const auto& line = *visible[i];
-            const auto low = lower(line);
-            UINT32 color = i + 1 == visible.size() ? ink : 0x9AA4B6;
-            if (low.find(L"one-time") != std::wstring::npos)
-                color = accent;
-            else if (low.find(L"error") != std::wstring::npos ||
-                     low.find(L"fail") != std::wstring::npos)
-                color = danger;
-            text(mono.Get(), line, {area.left, y, area.right, y + line_height}, color);
-        }
+        // While something runs, its newest line of output is the most useful status.
+        if (process && tone != Tone::error && (!log_partial.empty() || !log_lines.empty()))
+            detail = log_partial.empty() ? log_lines.back() : log_partial;
+        const float pulse = process ? .4f + .6f * (.5f + .5f * std::sin(float(GetTickCount64() % 1600) / 1600 * 6.2832f)) : 1;
+        circle(disc_card.left + 4, cy - 10, 3.5f, dot, pulse);
+        text(label.Get(), disc_name, {x, cy - 21, end, cy + 1}, ink);
+        text(body.Get(), detail, {x, cy + 1, end, cy + 21}, detail_color);
+        if (has_comparisons())
+            draw_footer_button(comparisons_rect, L"Comparisons", main_hover == hit_comparisons, comparison_open);
+        draw_footer_button(log_toggle_rect, activity_open ? L"Close log" : L"Log", main_hover == hit_log_toggle, activity_open);
+        draw_footer_button(browse_rect, disc_ok ? L"Change" : L"Choose", main_hover == hit_browse, !disc_ok, !process);
     }
 
     void draw_credit()
@@ -1280,11 +1184,11 @@ struct Launcher
         const std::wstring lead = L"Recompilation by ", name = L"Panos Karabelas";
         const float lw = measure(body.Get(), lead), nw = measure(body.Get(), name);
         const float x = credit_rect.left;
-        text(body.Get(), lead, {x, credit_rect.top, x + lw + 1, credit_rect.bottom}, faint);
+        text(body.Get(), lead, {x, credit_rect.top, x + lw + 1, credit_rect.bottom}, soft_ink, .8f);
         text(body.Get(), name, {x + lw, credit_rect.top, x + lw + nw + 1, credit_rect.bottom},
              hot ? accent : soft_ink);
         icon(L"\xE8A7", {x + lw + nw + 3, credit_rect.top, x + lw + nw + 16, credit_rect.bottom},
-             10, hot ? accent : faint);
+             10, hot ? accent : soft_ink);
     }
 
     void draw_launch()
@@ -1293,33 +1197,24 @@ struct Launcher
         if (!process)
         {
             const bool hot = main_hover == hit_launch;
+            glow({(r.left + r.right) / 2, (r.top + r.bottom) / 2}, (r.right - r.left) * .62f, 58, accent, hot ? .34f : .2f);
+            fill_round(r, 28, accent_gradient(r).Get());
             if (hot)
-                for (int k = 3; k >= 1; --k)
-                    fill_round(inset(r, -k * 3.f, -k * 3.f), 12 + k * 3.f, accent, .05f);
-            fill_round(r, 12, accent_gradient(r).Get());
-            auto shine = linear(
-                {0, r.top}, {0, r.bottom},
-                {{0, D2D1::ColorF(0xFFFFFF, hot ? .22f : .14f)}, {.5f, D2D1::ColorF(0xFFFFFF, 0)}});
-            fill_round(r, 12, shine.Get());
-            const std::wstring caption_text = L"LAUNCH GAME";
-            const float w = measure(launch_text.Get(), caption_text, 2.2f) + 26;
-            const float x = (r.left + r.right - w) / 2, cy = (r.top + r.bottom) / 2;
-            icon(L"\xE768", {x, r.top, x + 16, r.bottom}, 14, 0x041217);
-            spaced(launch_text.Get(), caption_text, x + 26, cy, 2.2f, 0x041217);
+                fill_round(r, 28, 0xFFFFFF, .18f);
+            text(launch_text.Get(), L"Play", r, on_accent, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
             return;
         }
-        fill_round(r, 12, 0x111824);
-        stroke_round(r, 12, border);
+        fill_round(r, 28, surface_hover);
         const float t = float(GetTickCount64() % 1800) / 1800;
         const float band = r.left + (r.right - r.left + 240) * t - 120;
         auto sweep = linear({band - 120, 0}, {band + 120, 0},
                             {{0, D2D1::ColorF(accent, 0)},
                              {.5f, D2D1::ColorF(accent, .16f)},
-                             {1, D2D1::ColorF(accent_blue, 0)}});
-        fill_round(r, 12, sweep.Get());
+                             {1, D2D1::ColorF(accent_deep, 0)}});
+        fill_round(r, 28, sweep.Get());
         if (!active_action.empty())
         {
-            const D2D1_RECT_F track{r.left + 16, r.bottom - 15, r.right - 16, r.bottom - 9};
+            const D2D1_RECT_F track{r.left + 26, r.bottom - 17, r.right - 26, r.bottom - 13};
             fill_round(track, 3, border);
             if (progress_total)
             {
@@ -1328,17 +1223,15 @@ struct Launcher
                 fill_round(filled, 3, accent);
             }
             const auto message = progress_total ? std::to_wstring(progress_done) + L" / " + std::to_wstring(progress_total) + L" images" : L"Reading game textures";
-            text(button_text.Get(), message, {r.left + 16, r.top + 8, r.right - 12, r.bottom - 20}, soft_ink);
+            text(button_text.Get(), message, {r.left + 26, r.top + 8, r.right - 20, r.bottom - 20}, soft_ink);
             return;
         }
-        const std::wstring state = clearing       ? L"CLEARING FILES"
-                                   : preparing    ? L"PREPARING ASSETS"
-                                   : game_visible ? L"GAME RUNNING"
-                                                  : L"STARTING";
+        const std::wstring state = clearing       ? L"Clearing"
+                                   : preparing    ? L"Preparing"
+                                   : game_visible ? L"Playing"
+                                                  : L"Starting";
         const auto line = state + L"   " + clock_text(GetTickCount64() - started);
-        const float w = measure(launch_text.Get(), line, 1.8f);
-        spaced(launch_text.Get(), line, (r.left + r.right - w) / 2, (r.top + r.bottom) / 2, 1.8f,
-               soft_ink);
+        text(launch_text.Get(), line, r, soft_ink, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
     void draw_header()
@@ -1349,21 +1242,19 @@ struct Launcher
             const bool hidden = section_top[s] < 0;
             UINT32 color = s == active ? ink : main_hover == s ? soft_ink : muted;
             text(nav.Get(), cfg.sections[s].name,
-                 {nav_text_x[s], 52, nav_text_x[s] + nav_text_w[s] + 4, 84}, color,
+                 {nav_text_x[s], 88, nav_text_x[s] + nav_text_w[s] + 4, 114}, color,
                  hidden ? .35f : 1);
         }
         if (active >= 0 && nav_w > 0)
         {
-            D2D1_RECT_F bar{nav_x, 84.5f, nav_x + nav_w, 87.f};
-            fill_round(bar, 1.25f, accent_gradient(bar).Get());
+            D2D1_RECT_F bar{nav_x, 118, nav_x + nav_w, 120};
+            glow({nav_x + nav_w / 2, 119}, nav_w * .75f, 9, accent, .35f);
+            fill_round(bar, 1, accent);
         }
         const bool hot = search_focus || main_hover == hit_search;
-        fill_round(search_rect, 9, field_fill);
-        stroke_round(search_rect, 9,
-                     search_focus ? accent
-                     : hot        ? 0x2C3850
-                                  : border,
-                     search_focus ? .7f : 1);
+        fill_round(search_rect, 16, field_fill);
+        if (hot)
+            stroke_round(search_rect, 16, search_focus ? accent : border_hover, search_focus ? .7f : 1);
         icon(L"\xE721",
              {search_rect.left + 8, search_rect.top, search_rect.left + 32, search_rect.bottom}, 13,
              search_focus ? accent : muted);
@@ -1372,66 +1263,83 @@ struct Launcher
                  {search_rect.right - 52, search_rect.top, search_rect.right - 10,
                   search_rect.bottom},
                  faint, 1, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        fill({0, header_height - 1, window_width, header_height}, hairline);
     }
 
-    void draw_footer()
+    // The full description of the setting in use, over the lower part of the picture.
+    void draw_info()
     {
-        const float top = window_height - footer_height;
-        const float bottom = window_height - dock_height;
-        const float x = pad, right = window_width - pad;
-        fill({0, top, window_width, top + 1}, hairline);
-        int info = hover >= 0 ? hover : edit_focus >= 0 ? edit_focus : focus_visible ? focus : -1;
-        if (info >= 0 && !activity_open && !comparison_open)
+        const float left = list_right() + 44, right = panel_width - pad;
+        const int info = hover >= 0 ? hover : edit_focus >= 0 ? edit_focus : focus_visible ? focus : -1;
+        std::wstring name, help, note;
+        UINT32 note_color = accent;
+        if (info >= 0)
         {
             const auto& f = fields[info];
-            text(label.Get(), f.label, {x, top + 6, right - 240, top + 25}, ink);
-            float tx = x + std::min(measure(label.Get(), f.label), right - 240 - x) + 10;
+            name = f.label;
+            help = wide(strip_timing(f.help));
             if (!f.disclosure && (f.restart || f.live || f.next_start))
             {
-                const UINT32 color = f.restart || f.next_start ? warn : accent;
-                const std::wstring note = f.restart ? L"Restart required" : f.live ? L"Applies live" : L"Applies on next start";
-                const float w = measure(caption.Get(), note) + 18;
-                fill_round({tx, top + 7, tx + w, top + 25}, 9, color, .12f);
-                text(caption.Get(), note, {tx, top + 7, tx + w, top + 25}, color, 1,
-                     DWRITE_TEXT_ALIGNMENT_CENTER);
+                note = f.restart ? L"Restart required" : f.live ? L"Applies live" : L"Applies on next start";
+                note_color = f.live && !f.restart ? accent : warn;
             }
-            if (!f.disclosure && !f.transient)
-                text(mono.Get(), L"[" + wide(f.section) + L"] " + wide(f.key),
-                     {right - 240, top + 6, right, top + 25}, faint, 1,
-                     DWRITE_TEXT_ALIGNMENT_TRAILING);
-            std::wstring help = wide(strip_timing(f.help));
             if (f.kind == Kind::binding)
             {
-                const std::wstring bound_desc = cfg.binding_text ? cfg.binding_text(f) : wide(f.value);
+                const std::wstring bound = cfg.binding_text ? cfg.binding_text(f) : wide(f.value);
+                const std::wstring hint = cfg.binding_hint;
                 if (cfg.binding_command)
-                {
-                    help = f.value == "none"
-                               ? L"Not bound. Click to assign in " + std::wstring(cfg.binding_hint) + L"."
-                               : L"Bound to " + bound_desc + L". Click to reassign or right-click to clear.";
-                }
+                    help = f.value == "none" ? L"Not bound. Click to assign in " + hint + L"." : L"Bound to " + bound + L". Click to reassign or right-click to clear.";
                 else
-                {
-                    help = (f.value == "none"
-                                ? L"Not bound. Configure in "
-                                : L"Bound to " + bound_desc + L". Reassign or clear in ") +
-                           std::wstring(cfg.binding_hint) + L".";
-                }
+                    help = (f.value == "none" ? L"Not bound. Configure in " : L"Bound to " + bound + L". Reassign or clear in ") + hint + L".";
             }
-            text(body_wrap.Get(), help, {x, top + 27, right, bottom - 4}, muted);
-            return;
         }
-        if (clear_hover && !activity_open && !comparison_open)
+        else if (clear_hover)
         {
-            text(label.Get(), L"Clear assets and player data", {x, top + 6, right, top + 25}, ink);
-            text(body_wrap.Get(), cfg.cleanup_detail, {x, top + 27, right, bottom - 4},
-                 muted);
-            return;
+            name = L"Clear assets and player data";
+            help = cfg.cleanup_detail;
         }
-        text(body.Get(),
-             L"Hover any setting for its full description   \u00B7   Ctrl+F to search   \u00B7   "
-             L"Click Activity below for full log   \u00B7   Changes save automatically",
-             {x, top, right, bottom}, faint);
+        else if (!searching)
+            help = cfg.sections[current_section].note;
+        const float height = wrapped_height(body_wrap.Get(), help, right - left);
+        float y = panel_height - 14 - height;
+        text(body_wrap.Get(), help, {left, y, right, panel_height}, soft_ink);
+        if (name.empty())
+            return;
+        y -= 27;
+        text(label.Get(), name, {left, y, right, y + 22}, ink);
+        if (!note.empty())
+            text(caption.Get(), note, {left, y - 20, right, y - 2}, note_color);
+    }
+
+    // The picture spans the whole window. The header and footer belong to the main window and the settings to its child,
+    // so both draw it in window coordinates and it meets without a seam.
+    void draw_hero(Canvas& canvas, float offset)
+    {
+        rt->SetTransform(D2D1::Matrix3x2F::Translation(0, -offset));
+        const D2D1_RECT_F area{0, 0, window_width, window_height};
+        auto shade = [&](D2D1_POINT_2F from, D2D1_POINT_2F to, std::initializer_list<D2D1_GRADIENT_STOP> stops)
+        {
+            rt->FillRectangle(area, linear(from, to, stops).Get());
+        };
+        if (auto* hero = canvas.hero.Get())
+        {
+            const auto size = hero->GetSize();
+            const float factor = std::max(window_width / size.width, window_height / size.height);
+            const float w = window_width / factor, h = window_height / factor;
+            const float sx = (size.width - w) * .7f, sy = (size.height - h) * .6f;
+            rt->DrawBitmap(hero, area, .85f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1::RectF(sx, sy, sx + w, sy + h));
+        }
+        else if (cover)
+        {
+            const auto& source = cfg.cover_source;
+            const float h = panel_height * .82f, w = h * (source.right - source.left) / (source.bottom - source.top);
+            draw_cover(source, {window_width - pad - w, header_height + 10, window_width - pad, header_height + 10 + h}, 14, .55f);
+        }
+        shade({0, 0}, {window_width, 0}, {{0, D2D1::ColorF(background, .86f)}, {.36f, D2D1::ColorF(background, .83f)}, {.52f, D2D1::ColorF(background, .62f)}, {.72f, D2D1::ColorF(background, .18f)}, {1, D2D1::ColorF(background, .05f)}});
+        shade({0, 0}, {0, header_height + 60}, {{0, D2D1::ColorF(background, .72f)}, {1, D2D1::ColorF(background, 0)}});
+        shade({0, window_height * .5f}, {0, window_height}, {{0, D2D1::ColorF(background, 0)}, {.6f, D2D1::ColorF(background, .72f)}, {1, D2D1::ColorF(background, .9f)}});
+        if (activity_open || comparison_open)
+            fill(area, background, .7f);
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
     D2D1_RECT_F activity_overlay_button(int i) const
@@ -1502,6 +1410,7 @@ struct Launcher
         if (!begin(panel_canvas, panel))
             return;
         rt->Clear(D2D1::ColorF(background));
+        draw_hero(panel_canvas, px(header_height) / scale);
         if (comparison_open)
         {
             draw_comparison();
@@ -1514,6 +1423,16 @@ struct Launcher
             end(panel_canvas);
             return;
         }
+        draw_info();
+        // Rows fade out at the edges they scroll under, and a new page fades in, without covering the picture.
+        const float edge = 18 / panel_height;
+        auto mask = linear({0, 0}, {0, panel_height},
+                           {{0, D2D1::ColorF(0, scroll > 1 ? 0.f : 1.f)}, {edge, D2D1::ColorF(0, 1.f)}, {1 - edge, D2D1::ColorF(0, 1.f)},
+                            {1, D2D1::ColorF(0, scroll < max_scroll() - 1 ? 0.f : 1.f)}});
+        ComPtr<ID2D1Layer> layer;
+        rt->CreateLayer(&layer);
+        rt->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, panel_width, panel_height), nullptr, D2D1_ANTIALIAS_MODE_ALIASED,
+                                            D2D1::Matrix3x2F::Identity(), section_fade, mask.Get()), layer.Get());
         const float offset = float(px(scroll)) / scale;
         rt->SetTransform(D2D1::Matrix3x2F::Translation(0, -offset));
         auto visible = [&](const D2D1_RECT_F& r)
@@ -1522,25 +1441,9 @@ struct Launcher
         };
         for (const auto& h : headers)
         {
-            const float y = h.y;
-            icon(cfg.sections[h.section].icon, {pad - 2, y, pad + 22, y + 32}, 16,
-                 h.section == maintenance_section ? danger : accent);
-            text(heading.Get(), cfg.sections[h.section].name, {pad + 30, y, panel_width, y + 32},
-                 ink);
-            const float w = measure(heading.Get(), cfg.sections[h.section].name);
-            text(body.Get(), cfg.sections[h.section].note,
-                 {pad + 30 + w + 12, y + 2, panel_width - pad, y + 32}, faint);
+            text(searching ? heading.Get() : title.Get(), cfg.sections[h.section].name,
+                 {pad - (searching ? 0 : 2), h.y, list_right(), h.y + (searching ? 36 : 60)}, searching ? accent : ink);
         }
-        for (const auto& card : cards)
-        {
-            if (!visible(card.rect))
-                continue;
-            fill_round(card.rect, 14, surface);
-            stroke_round(card.rect, 14, card.danger ? danger : border, card.danger ? .3f : 1);
-        }
-        for (const auto& line : lines)
-            if (visible(line))
-                fill(line, hairline);
         for (int i : order)
             if (visible(fields[i].rect))
                 draw_row(i);
@@ -1550,13 +1453,13 @@ struct Launcher
             for (int i : chips)
                 bound += fields[i].value != "none";
             text(label.Get(), L"Learned controls",
-                 {pad + 4, bindings_top + 6, panel_width, bindings_top + 30}, soft_ink);
+                 {pad, bindings_top + 6, list_right(), bindings_top + 30}, soft_ink);
             text(body.Get(),
                  std::to_wstring(bound) + L" of " + std::to_wstring(chips.size()) +
                      (cfg.binding_command
                           ? L" bound  \u00B7  click to bind, right-click to clear"
                           : std::wstring(L" bound  \u00B7  configure in ") + cfg.binding_hint),
-                 {pad + 4, bindings_top + 6, panel_width - pad - 4, bindings_top + 30}, faint, 1,
+                 {pad + 140, bindings_top + 6, list_right() - 18, bindings_top + 30}, faint, 1,
                  DWRITE_TEXT_ALIGNMENT_TRAILING);
             for (int i : chips)
                 if (visible(fields[i].rect))
@@ -1566,18 +1469,10 @@ struct Launcher
             draw_clear();
         if (headers.empty())
         {
-            icon(L"\xE721", {0, 120, panel_width, 160}, 26, faint);
-            text(label.Get(), L"No settings match your search", {0, 170, panel_width, 194}, muted,
-                 1, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(label.Get(), L"No settings match your search", {pad, 20, list_right(), 44}, muted);
         }
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
-        auto fade = linear({0, 0}, {0, 18},
-                           {{0, D2D1::ColorF(background, 1)}, {1, D2D1::ColorF(background, 0)}});
-        rt->FillRectangle({0, 0, panel_width, 18}, fade.Get());
-        auto fade_bottom =
-            linear({0, panel_height - 18}, {0, panel_height},
-                   {{0, D2D1::ColorF(background, 0)}, {1, D2D1::ColorF(background, 1)}});
-        rt->FillRectangle({0, panel_height - 18, panel_width, panel_height}, fade_bottom.Get());
+        rt->PopLayer();
         if (max_scroll() > 0)
         {
             const auto thumb = scrollbar_thumb();
@@ -1728,46 +1623,47 @@ struct Launcher
         auto& f = fields[index];
         const auto& r = f.rect;
         const float alpha = dimmed(f) || !editable(f) ? .42f : 1;
+        const float d = always_described(f) ? 1.f : f.hover;
         if (f.hover > .01f)
-            fill_round(inset(r, 5, 5), 10, surface_hover, f.hover);
+        {
+            auto shade = linear({r.left, 0}, {r.right, 0}, {{0, D2D1::ColorF(0xFFFFFF, .10f * f.hover)}, {1, D2D1::ColorF(0xFFFFFF, .035f * f.hover)}});
+            fill_round(inset(r, 0, 2), 13, shade.Get());
+        }
         if (f.caution)
         {
-            fill_round(inset(r, 5, 5), 10, warn, .12f);
-            stroke_round(inset(r, 5, 5), 10, warn, .9f, 1.5f);
-            icon(L"\xE7BA", {r.left + 18, r.top, r.left + 52, r.bottom}, 24, warn);
+            fill_round(inset(r, 0, 2), 13, warn, .09f);
+            icon(L"\xE7BA", {r.left + 16, r.top, r.left + 50, r.bottom}, 22, warn);
         }
         if (focus_visible && focus == index && GetFocus() == panel)
-            stroke_round(inset(r, 5, 5), 10, accent, .7f, 1.5f);
+            stroke_round(inset(r, 0, 2), 13, accent, .6f, 1.5f);
         const auto control = control_rect(f);
+        const float cy = (r.top + r.bottom) / 2;
         if (f.disclosure)
         {
-            const float cy = (r.top + r.bottom) / 2;
-            icon(f.expanded ? L"\xE70D" : L"\xE76C", {r.left + 15, cy - 12, r.left + 35, cy + 12}, 12, accent);
-            const float start = r.left + 46;
-            const float end = start + measure(label.Get(), f.label);
-            text(label.Get(), f.label, {start, cy - 12, end + 4, cy + 12}, f.expanded ? accent : ink, alpha);
-            text(body.Get(), f.summary, {end + 18, cy - 12, r.right - 130, cy + 12}, muted, alpha);
-            text(button_text.Get(), f.expanded ? L"Hide" : L"Show", {r.right - 110, cy - 12, r.right - 22, cy + 12},
-                 accent, alpha, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            const float top = cy - 11 - 10 * d;
+            text(label.Get(), f.label, {text_left(f), top, r.right - 50, top + 22}, f.expanded ? accent : ink, alpha);
+            if (d > .01f)
+                text(body.Get(), f.summary, {text_left(f), top + 22, r.right - 50, top + 42}, muted, alpha * d);
+            icon(f.expanded ? L"\xE70D" : L"\xE76C", {r.right - 38, cy - 12, r.right - 18, cy + 12}, 11, f.expanded || f.hover > .5f ? accent : faint, alpha);
             return;
         }
         const float tx = text_left(f);
         const float right = text_right(f);
         const float content = 22 + f.summary_height;
-        const float top = (f.kind == Kind::text && !inline_text(f)) || f.stacked ? r.top + 12 : (r.top + r.bottom - content) / 2;
+        const float open_top = (f.kind == Kind::text && !inline_text(f)) || f.stacked ? r.top + 12 : cy - content / 2;
+        const float top = open_top + (cy - 11 - open_top) * (1 - d);
         const float lw =
             std::min(measure(label.Get(), f.label), right - tx - (f.restart || f.next_start ? 18 : 0));
         text(label.Get(), f.label, {tx, top, tx + lw + 2, top + 21}, f.caution ? warn : ink, alpha);
-        if (f.restart || f.next_start)
-            icon(L"\xE72C", {tx + lw + 6, top + 1, tx + lw + 20, top + 21}, 10,
-                 f.hover > .5f ? warn : faint, alpha);
-        text(body_wrap.Get(), cfg.summary(f), {tx, top + 22, right, top + content + 2}, f.caution ? ink : muted, alpha);
+        if ((f.restart || f.next_start) && f.hover > .01f)
+            icon(L"\xE72C", {tx + lw + 6, top + 1, tx + lw + 20, top + 21}, 10, warn, alpha * f.hover);
+        if (d > .01f)
+            text(body_wrap.Get(), cfg.summary(f), {tx, top + 22, right, top + content + 2}, f.caution ? soft_ink : muted, alpha * d);
         switch (f.kind)
         {
         case Kind::action:
-            fill_round(control, 8, field_fill);
-            stroke_round(control, 8, f.hover > .5f ? accent : border);
-            text(button_text.Get(), f.opens_window ? L"Open" : process && active_action == f.key ? L"Cancel" : L"Prepare", inset(control, 12, 5), accent, alpha, DWRITE_TEXT_ALIGNMENT_CENTER);
+            fill_round(control, 17, f.hover > .5f ? accent : selected_fill);
+            text(button_text.Get(), f.opens_window ? L"Open" : process && active_action == f.key ? L"Cancel" : L"Prepare", inset(control, 12, 5), f.hover > .5f ? on_accent : accent, alpha, DWRITE_TEXT_ALIGNMENT_CENTER);
             break;
         case Kind::toggle:
             draw_toggle(f, control, alpha);
@@ -1775,11 +1671,10 @@ struct Launcher
         case Kind::choice:
             if (f.dropdown)
             {
-                fill_round(control, 8, field_fill, alpha);
-                stroke_round(control, 8, f.hover > .5f ? accent : border, alpha);
                 text(segment_text.Get(), cfg.segment_label(f, f.value),
-                     {control.left + 12, control.top, control.right - 28, control.bottom}, ink, alpha);
-                icon(L"\xE70D", {control.right - 26, control.top, control.right - 6, control.bottom}, 10, accent, alpha);
+                     {control.left, control.top, control.right - 22, control.bottom}, f.hover > .5f ? ink : soft_ink, alpha,
+                     DWRITE_TEXT_ALIGNMENT_TRAILING);
+                icon(L"\xE70D", {control.right - 14, control.top, control.right, control.bottom}, 10, f.hover > .5f ? accent : faint, alpha);
             }
             else
                 draw_segments(f, index, control, alpha);
@@ -1793,7 +1688,7 @@ struct Launcher
             fill_round(control, 8, field_fill);
             stroke_round(control, 8,
                          focused         ? accent
-                         : f.hover > .5f ? 0x2C3850
+                         : f.hover > .5f ? border_hover
                                          : border,
                          focused ? .7f : 1);
             break;
@@ -1814,7 +1709,7 @@ struct Launcher
         }
         const float x = r.left + 12 + t * 20, cy = (r.top + r.bottom) / 2;
         circle(x, cy + .5f, 9.5f, 0x000000, .25f * alpha);
-        circle(x, cy, 9, t > .5f ? 0xFFFFFF : 0xAEB7C6, alpha);
+        circle(x, cy, 9, t > .5f ? 0xFFFFFF : 0x9098A0, alpha);
     }
 
     void draw_segments(const Field& f, int index, D2D1_RECT_F r, float alpha)
@@ -1907,9 +1802,8 @@ struct Launcher
     {
         const auto& r = clear_row;
         const float cy = (r.top + r.bottom) / 2;
-        text(label.Get(), L"Prepare a clean package", {r.left + 18, cy - 20, r.right - 190, cy + 1},
-             ink);
-        text(body.Get(), cfg.cleanup_summary, {r.left + 18, cy + 2, r.right - 190, cy + 20}, muted);
+        text(label.Get(), L"Prepare a clean package", {r.left + 18, cy - 22, r.right - 190, cy}, ink);
+        text(body.Get(), cfg.cleanup_summary, {r.left + 18, cy + 2, r.right - 190, cy + 22}, muted);
         const auto button = clear_button();
         const bool busy = process != nullptr;
         fill_round(button, 9, danger, clear_hover && !busy ? .16f : .06f);
@@ -2110,6 +2004,8 @@ struct Launcher
         {
             hover = hit;
             hover_part = part;
+            if (hit >= 0)
+                focus_visible = false;
             clear_hover = clear;
             scrollbar_hover = bar;
             animate();
@@ -2320,15 +2216,13 @@ struct Launcher
         const float x = mx / scale, y = my / scale;
         int hit = -1;
         for (int s = 0; s < nav_count; ++s)
-            if (inside({nav_text_x[s] - 8, 50, nav_text_x[s] + nav_text_w[s] + 8, header_height}, x, y))
+            if (inside({nav_text_x[s] - 12, 82, nav_text_x[s] + nav_text_w[s] + 12, header_height}, x, y))
                 hit = s;
         if (inside(browse_rect, x, y))
             hit = hit_browse;
-        else if (inside(copy_rect, x, y) && !(log_lines.empty() && log_partial.empty()))
-            hit = hit_copy;
-        else if ((!comparisons.empty() || !active_action.empty()) && inside(comparisons_rect, x, y))
+        else if (has_comparisons() && inside(comparisons_rect, x, y))
             hit = hit_comparisons;
-        else if (inside(log_toggle_rect, x, y) || inside(activity_card, x, y))
+        else if (inside(log_toggle_rect, x, y))
             hit = hit_log_toggle;
         else if (inside(launch_rect, x, y))
             hit = hit_launch;
@@ -2365,7 +2259,7 @@ struct Launcher
             repaint();
             return;
         }
-        if (main_hover >= 0 && main_hover < nav_count && section_top[main_hover] >= 0)
+        if (main_hover >= 0 && main_hover < nav_count)
         {
             if (activity_open || comparison_open)
             {
@@ -2373,12 +2267,10 @@ struct Launcher
                 comparison_open = false;
                 update_edit_controls();
             }
-            scroll_to(section_top[main_hover] - 6);
+            open_section(main_hover);
         }
         else if (main_hover == hit_browse && !process)
             browse();
-        else if (main_hover == hit_copy)
-            copy_log();
         else if (main_hover == hit_launch && !process)
             launch();
         else if (main_hover == hit_credit)
@@ -2390,7 +2282,7 @@ struct Launcher
 
     bool clickable_main() const
     {
-        return (main_hover >= 0 && main_hover < nav_count) || main_hover == hit_copy ||
+        return (main_hover >= 0 && main_hover < nav_count) ||
                main_hover == hit_credit || main_hover == hit_comparisons ||
                main_hover == hit_log_toggle ||
                (!process && (main_hover == hit_browse || main_hover == hit_launch));
@@ -3231,8 +3123,8 @@ int run(const Config& config)
             throw std::runtime_error("Cannot open launcher");
         BOOL dark = TRUE;
         DwmSetWindowAttribute(ui.window, 20, &dark, sizeof(dark));
-        COLORREF caption = RGB(8, 11, 17), caption_text = RGB(138, 149, 168),
-                 frame = RGB(28, 35, 50);
+        COLORREF caption = RGB(5, 5, 6), caption_text = RGB(155, 162, 170),
+                 frame = RGB(36, 39, 43);
         DWORD corners = 2;
         DwmSetWindowAttribute(ui.window, 33, &corners, sizeof(corners));
         DwmSetWindowAttribute(ui.window, 34, &frame, sizeof(frame));
