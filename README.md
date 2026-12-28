@@ -55,14 +55,14 @@ On Linux, close the game window to return to the launcher. Closing the launcher 
 
 ## Before & After
 
-[Drag the comparison sliders on the project page](https://panoskarabelas.com/ports/sega-gt-online/). The showroom and race pairs show the native renderer with graphics upgrades off and on. The enhanced views use the HD texture pack and [Aether GI](docs/lighting.md) on Direct3D 12.
+[Drag the comparison sliders on the project page](https://panoskarabelas.com/ports/sega-gt-online/). The Supra and Skyline pairs show the native PC renderer with graphics upgrades off and on. The Ford GT pair shows how depth of field works in Photo Mode.
 
-### Ford Mustang GT — Showroom Reflections
-*Follow the showroom lights across the hood and front fender. The enhanced view combines clearcoat paint, cubemap highlights and Aether GI with ray-traced reflections.*
+### Toyota Supra 2.5 GT Twin Turbo — Pit Straight
+*Look at the shadows under the grandstand roof, the reflections in the Supra's rear window and the texture of the asphalt.*
 
 | Upgrades off (`Ctrl+G`) | Upgrades on (`Ctrl+G`) |
 | :---: | :---: |
-| ![Red Ford Mustang GT in the showroom with upgrades off](docs/media/compare-showroom-off.png) | ![Red Ford Mustang GT with the room reflected in its clearcoat](docs/media/compare-showroom-on.png) |
+| ![Toyota Supra on the pit straight with graphics upgrades off](docs/media/compare-supra-off.png) | ![Toyota Supra on the pit straight with graphics upgrades on](docs/media/compare-supra-on.png) |
 
 ### Ford GT — Depth of Field at Blue Steel Speedway
 *The same frozen frame in Photo Mode, with Aether GI enabled in both shots. At f/4, the GT's racing stripes stay sharp as the trackside signs fall out of focus.*
