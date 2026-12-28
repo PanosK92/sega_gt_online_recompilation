@@ -218,7 +218,7 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             {
                 float3 n_to_hit = hit_pos - tap.position;
                 float  n_len    = length(n_to_hit);
-                float3 n_dir    = (center_dist < rt_gi_max_trace_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
+                float3 n_dir    = (center_dist < rt_gi_max_hit_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
                 if (dot(n_dir, tap.normal) <= 0.02f)
                     continue;
 
@@ -415,6 +415,12 @@ void main(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         {
             float2 j2     = (rt_gi_r2(probe_tile.x * 37u + probe_tile.y * 17u + frameFlags.x) - 0.5f) * 0.5f;
             float3 jitter = basis_t * j2.x + basis_b * j2.y;
+            if (radiance_cache_receiver_rides(rt_gi_unpack_pixel(probe.screen_packed), probe.position))
+            {
+                radiance_cache_ride(true);
+                radiance_cache_update_bounced(probe.position, probe.normal, jitter, gs_exact_irrad.rgb, gs_exact_irrad.a);
+                radiance_cache_ride(false);
+            }
             radiance_cache_update_bounced(probe.position, probe.normal, jitter, gs_exact_irrad.rgb, gs_exact_irrad.a);
         }
     }

@@ -52,7 +52,7 @@ cbuffer RtgiConstants : register(b0, space0)
     float2 sizes;           // x = fullW, y = fullH
     uint radiance_cache_reset_frame;
     uint ray_reconstruction; // 1 = skip the denoisers and use uncorrelated noise
-    float4 invSizes;        // x = 1/fullW, y = 1/fullH, zw reserved
+    float4 invSizes;        // x = 1/fullW, y = 1/fullH, z = camera travel
     float4 mirrorRect;      // normalized UV rect (x0, y0, x1, y1) of rear-view mirror
     float4 sunDirStrength;  // xyz = world dir TOWARD sun, w = sunStrength (0..1)
     float4 sunColorShadow;  // xyz = linear sun radiance, w = directShare
@@ -65,6 +65,7 @@ cbuffer RtgiConstants : register(b0, space0)
     RtHeadlight headlights[6];
     // Current eye-relative world position to previous clip coordinates.
     float4 previousClipX, previousClipY, previousClipW;
+    float4 previousProjection;
 };
 
 float3 rtgiSafeNormalize(float3 v, float3 fallback)

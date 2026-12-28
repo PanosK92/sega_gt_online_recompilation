@@ -54,7 +54,6 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // Keep the DXR primitive index aligned with the hit attributes.
         // Three identical indices make invalid or degenerate faces unhittable.
         if (!(length2 > 1e-12f)) ids = mesh.first_vertex;
-        if (length2 < 1e-8f) n *= 128.0f;
         faces[index] = ids;
         RtTriangleAttr attr = {n, mesh.albedo, mesh.packedMaterial};
         attributes[index] = attr;

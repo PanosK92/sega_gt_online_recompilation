@@ -42,6 +42,24 @@ uint radiance_cache_payload(uint base)
     return 2u * radiance_cache_capacity + 2u * base;
 }
 
+// Cells are fixed in the world. A cabin at speed crosses one every few frames and would keep
+// reading cells some other surface filled, so light on surfaces that travel with the camera is
+// kept in a second set of cells addressed relative to it. The tag bit keeps the two sets apart.
+static float3 radiance_cache_origin = 0.0f;
+static uint   radiance_cache_space  = 0u;
+
+void radiance_cache_ride(bool rides)
+{
+    radiance_cache_origin = rides ? get_camera_position() : float3(0.0f, 0.0f, 0.0f);
+    radiance_cache_space  = rides ? (1u << 7u) : 0u;
+}
+
+// A short ray from such a surface that stays near the camera has hit the same cabin.
+bool radiance_cache_hit_rides(bool receiver_rides, float3 position, float hit_distance)
+{
+    return receiver_rides && hit_distance < 2.0f && length(position - get_camera_position()) < 2.2f;
+}
+
 struct RadianceCacheKey
 {
     uint slot;
@@ -82,9 +100,9 @@ RadianceCacheKey radiance_cache_key_face(float3 position, float3 normal, float3 
     // offset along surface normal and by an irrational cell phase so architectural floors/walls at round world
     // coordinates (e.g. exact 0.25m multiples) never straddle a cell boundary and flicker between adjacent cells
     jitter        -= normal * dot(jitter, normal);
-    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float3 biased  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
     int3 cell      = int3(floor(biased));
-    uint tag       = level | (face << 4u);
+    uint tag       = level | (face << 4u) | radiance_cache_space;
 
     return radiance_cache_cell_key(cell, tag);
 }
@@ -195,13 +213,13 @@ float3 radiance_cache_lookup_bounced_smooth(float3 position, float3 normal, out 
     uint   ax_u = (axis == 0u) ? 1u : 0u;
     uint   ax_v = (axis == 2u) ? 1u : 2u;
 
-    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f);
+    float3 biased  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f);
     float2 f_uv    = float2(biased[ax_u], biased[ax_v]) - 0.5f;
     int2   base_uv = int2(floor(f_uv));
     float2 frac_uv = saturate(f_uv - float2(base_uv));
     frac_uv        = frac_uv * frac_uv * (3.0f - 2.0f * frac_uv);
     int    base_n  = int(floor(biased[axis]));
-    uint   tag     = level | (face << 4u);
+    uint   tag     = level | (face << 4u) | radiance_cache_space;
 
     float3 bounced_sum = 0.0f;
     float  conf_sum    = 0.0f;
@@ -296,12 +314,12 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
     uint   ax_v = (axis == 2u) ? 1u : 2u;
 
     jitter       -= normal * dot(jitter, normal);
-    float3 biased = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float3 biased = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
     float2 f_uv   = float2(biased[ax_u], biased[ax_v]) - 0.5f;
     int2   base_uv = int2(floor(f_uv));
     float2 frac_uv = saturate(f_uv - float2(base_uv));
     int    base_n  = int(floor(biased[axis]));
-    uint   tag     = level | (face << 4u);
+    uint   tag     = level | (face << 4u) | radiance_cache_space;
 
     float3 bounced_sum = 0.0f;
     float3 direct_sum  = 0.0f;
@@ -387,12 +405,12 @@ float3 radiance_cache_lookup_smooth(float3 position, float3 normal, float3 jitte
     uint   ax_v = (axis == 2u) ? 1u : 2u;
 
     jitter        -= normal * dot(jitter, normal);
-    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float3 biased  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
     float2 coord   = float2(biased[ax_u], biased[ax_v]);
     int2   base_uv = int2(floor(coord));
     float2 f       = (coord - float2(base_uv)) - 0.5f;
     int    base_n  = int(floor(biased[axis]));
-    uint   tag     = level | (face << 4u);
+    uint   tag     = level | (face << 4u) | radiance_cache_space;
 
     float3 wu = float3(0.5f * (0.5f - f.x) * (0.5f - f.x), 0.75f - f.x * f.x, 0.5f * (0.5f + f.x) * (0.5f + f.x));
     float3 wv = float3(0.5f * (0.5f - f.y) * (0.5f - f.y), 0.75f - f.y * f.y, 0.5f * (0.5f + f.y) * (0.5f + f.y));
@@ -481,6 +499,7 @@ void radiance_cache_write_direct(uint base, float3 direct, float count, float3 n
                 direct     *= dl > limit ? limit / dl : 1.0f;
             }
             float weight = max(rcp(count + 1.0f), float(elapsed) / float(radiance_cache_lit_age));
+            weight       = max(weight, radiance_cache_space != 0u ? 0.125f : 0.0f);
             direct       = lerp(lit, direct, weight);
         }
     }
@@ -556,13 +575,15 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
             radiance *= limit / l;
     }
 
-    float min_weight = bounce_only ? 1.0f / 128.0f : 1.0f / 256.0f;
+    // A cabin drives through changing light, its cells may not remember more than half a second of it.
+    float min_weight = radiance_cache_space != 0u ? 1.0f / 24.0f : (bounce_only ? 1.0f / 128.0f : 1.0f / 256.0f);
     count            = min(count + 1.0f, radiance_cache_window);
     float weight     = count >= radiance_cache_window ? min_weight : max(1.0f / count, min_weight);
     // A wall seen only by occasional secondary rays can otherwise retain a
     // passing light for minutes. Age the history in frames as well as samples.
     // Filtered screen probes are less noisy than individual bounce rays.
-    weight = max(weight, saturate(float(age) / (bounce_only ? 32.0f : 96.0f)));
+    // One bounce ray may not replace a tenth of a populated cell, or neighbouring cells drift apart.
+    weight = max(weight, bounce_only ? saturate(float(age) / 32.0f) : min(float(age) / 96.0f, 0.08f));
     value            = min(lerp(value, radiance, weight), FLT_MAX_16U);
     open             = saturate(lerp(open, sky_openness, weight));
 

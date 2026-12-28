@@ -12,23 +12,27 @@ The original graphics toggle bypasses the enhancements.
 
 ## Diffuse transport
 
-The [Aether GI implementation in Spartan Engine](https://github.com/PanosK92/SpartanEngine/blob/5b29cfcec8f749d52a02d301b43ceffa4ca12b0e/docs/rendering.md#how-aether-works)
-at revision `5b29cfcec8f749d52a02d301b43ceffa4ca12b0e` is the source for the shaders in
+The [Aether GI implementation in Spartan Engine](https://github.com/PanosK92/SpartanEngine/blob/4926142479744a0c7494cc1524d29467b5a4ae44/docs/rendering.md#how-aether-works)
+at revision `4926142479744a0c7494cc1524d29467b5a4ae44` is the source for the shaders in
 [`src/render/shaders/spartan`](../src/render/shaders/spartan/).
 Its [license](../src/render/shaders/spartan/license.md) is also bundled as
 `licenses/spartan/rtgi.md`.
 
 - `rtgi.cpp` places probes on 16-pixel tiles with 8-pixel subdivisions at
-  discontinuities. Each workgroup has a fixed budget for adaptive probes.
+  discontinuities. Each subtile tests up to five positions. The per-group
+  quota adjusts to the previous frame's demand within a fixed atlas.
   Each updated probe samples 64 directions across eight temporal strata.
   Directions with partial emitter coverage in history use four rays instead
   of one. Stationary probes can reuse the unblurred radiance and coverage
-  atlases. Adaptive probes search a 5×5 region of the previous grid.
+  atlases once settled. Each direction stores its sample count and a
+  fast luminance average so coherent light changes shorten history.
+  Adaptive probes search a 5×5 region of the previous grid.
 - A rotating subset of probes traces an extra diffuse bounce. One in eight
   seeds low-confidence cells and one in 32 refreshes populated cells. A hit
   can reuse light gathered at earlier hits, so the number of bounces depends
   on scene coverage and time. Emissive hits have a separate brightness limit.
 - Filtered probes and reflections both update the world-space radiance cache.
+  Surfaces moving with the camera also use camera-relative cache cells.
   Each 8×8 reflection tile rotates through one sample per frame. Visible hits
   with sufficient history refresh direct light. Other hits can trace a diffuse
   ray to gather indirect light from surfaces outside the view. Direct and

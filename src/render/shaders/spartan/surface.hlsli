@@ -5,6 +5,7 @@ struct RaySurface
     bool hit;
     bool front_face;
     float hit_distance;
+    float triangle_area;
     float3 position;
     float3 normal;
     float3 albedo;
@@ -26,7 +27,9 @@ RaySurface ray_surface_trace(RayDesc ray)
     hit.hit = true;
     hit.hit_distance = query.CommittedRayT();
     hit.position = ray.Origin + ray.Direction * hit.hit_distance;
-    hit.normal = rtgiSafeNormalize(attr.normal, -ray.Direction);
+    // The unnormalized triangle cross product has twice the area.
+    hit.triangle_area = 0.5f * length(attr.normal);
+    hit.normal = normalize(attr.normal);
     hit.front_face = dot(hit.normal, ray.Direction) <= 0.0f;
     if (!hit.front_face) hit.normal = -hit.normal;
     float4 packed = rtgiUnpackRgba8(attr.packedAlbedo);

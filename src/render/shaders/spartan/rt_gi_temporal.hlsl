@@ -271,10 +271,18 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         // even when it disagrees with the static world reprojection.
         float support          = saturate(hist_wsum);
         float stability        = rt_gi_surface_stability(vel_px, depth, object_prev_z) * support;
-        float dynamic_response = dyn_blend * (1.0f - 0.90f * stability);
+        // Hands and wheels exceed the stable range, but matching depth and normal
+        // at the end of their own motion vector still identifies the same surface.
+        float tracked          = object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U ? 0.92f * smoothstep(0.35f, 0.85f, support) : 0.0f;
+        float dynamic_response = dyn_blend * (1.0f - max(0.99f * stability, tracked));
         float is_static_px = (1.0f - motion_t * (1.0f - 0.8f * support)) * (1.0f - dynamic_response);
         float react_lo     = lerp(0.14f, 0.55f, is_static_px);
         float react_hi     = lerp(0.40f, 1.05f, is_static_px);
+        // The probes behind a surface that rides with the camera are already averaged, so a smaller step in
+        // them is a real change, a car entering a tunnel for example.
+        float rides        = dyn_blend * stability;
+        react_lo           = lerp(react_lo, 0.08f, rides);
+        react_hi           = lerp(react_hi, 0.35f, rides);
         float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
 
         // prefilter fresh disocclusions, moving objects, fast-scrolling surfaces, and active shadow transitions
@@ -286,9 +294,12 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
         float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dynamic_response, shadow_react * (1.0f - 0.80f * is_static_px)));
 
-        float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 15.0f, support), motion_t);
-        float static_alpha   = lerp(0.018f, lerp(0.28f, 0.085f, support), motion_t);
-        float responsive     = max(dynamic_response, shadow_react * lerp(1.0f, 0.15f, is_static_px));
+        // Light on a surface does not change because the camera moves. When reprojection finds the same
+        // surface its history is as good as a parked one, so only poor matches shorten it.
+        float matched        = smoothstep(0.15f, 0.65f, support);
+        float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 48.0f, matched), motion_t);
+        float static_alpha   = lerp(0.018f, lerp(0.28f, 0.026f, matched), motion_t);
+        float responsive     = max(dynamic_response, shadow_react * lerp(1.0f, lerp(0.15f, 0.7f, rides), is_static_px));
         float max_age        = lerp(static_max_age, 2.5f, responsive);
         history_len          = min(prev_age + 1.0f, max_age);
         float alpha          = max(rcp(history_len), lerp(static_alpha, 0.65f, responsive));

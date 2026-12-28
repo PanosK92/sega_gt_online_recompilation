@@ -113,6 +113,25 @@ float3 rt_gi_motion(uint2 pixel, float2 camera_velocity)
     return float3(motion.xy * float2(2.0f, -2.0f), abs(motion.z) / max(camForward.w, 1e-5f));
 }
 
+// Compare eye-relative positions using the object's unjittered UV motion.
+bool radiance_cache_receiver_rides(uint2 pixel, float3 position)
+{
+    float travel = invSizes.z;
+    if (frameFlags.y == 0u || travel < 0.004f)
+        return false;
+
+    float4 motion = motion_at(pixel);
+    float z = abs(motion.z) / max(camForward.w, 1e-5f);
+    if (motion.w == 0.0f || z <= 0.0f || z >= FLT_MAX_16U)
+        return false;
+
+    float2 uv = (float2(pixel) + 0.5f) * invSizes.xy - motion.xy;
+    float2 ndc = uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f) + jitter_delta;
+    float2 xy = (ndc - previousProjection.zw) * z / max(previousProjection.xy, 1e-4f);
+    float3 previous = oldCamRight.xyz * xy.x + oldCamUp.xyz * xy.y + oldCamForward.xyz * z;
+    return length((position - get_camera_position()) - previous) < travel * 0.35f;
+}
+
 float rt_trace_occluder(float3 origin, float3 direction, float t_min, float t_max)
 {
     RayDesc ray = {origin, t_min, direction, t_max};

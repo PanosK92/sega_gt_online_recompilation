@@ -145,6 +145,38 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
+    // A sub-tile holds one adaptive probe, so where a thin ledge crosses from one row of sub-tiles to the
+    // next another surface can take it. The same ledge has a probe one or two sub-tiles along, and
+    // that one is far closer to the truth than whatever lies in front of or behind the ledge.
+    if (weight_sum < 0.10f)
+    {
+        float widen = 1.0f - smoothstep(0.02f, 0.10f, weight_sum);
+        [loop]
+        for (int i = 0; i < 16; ++i)
+        {
+            int2 offset = int2(i & 3, i >> 2) - 1;
+            if (all(offset >= 0) && all(offset <= 1))
+                continue;
+            int2 sc = base_sub + offset;
+            if (any(sc < 0) || sc.x >= int(sub_w) || sc.y >= int(sub_h))
+                continue;
+            uint slot = rt_gi_adaptive_grid[1u + uint(sc.y) * sub_w + uint(sc.x)];
+            if (slot == 0u || slot > max_adaptive)
+                continue;
+
+            uint p_idx  = uniform_count + (slot - 1u);
+            RtGiProbe p = rt_gi_probes[p_idx];
+            float2 dt   = float2(sc) - sub_coord;
+            float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 0.6f) * widen;
+            if (w > 1e-4f)
+            {
+                float4 irr     = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, sample_n);
+                irrad_sum     += irr * w;
+                weight_sum    += w;
+            }
+        }
+    }
+
     // 3. widen to 3x3 uniform neighborhood only when the tight 2x2 + adaptive gather missed (thin bevels / silhouettes)
     if (weight_sum < 0.02f)
     {
@@ -189,6 +221,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
 
     if (confidence < 1.0f)
     {
+        radiance_cache_ride(radiance_cache_receiver_rides(thread_id.xy, pos));
         float  cache_conf;
         float  cache_open;
         float3 cache_direct;
@@ -245,7 +278,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         sky_visibility = lerp(fallback_open, sky_visibility, confidence);
     }
 
-    // 4. probe-invariant short-range stratified RT contact visibility (1.6m radius):
+    // 4. probe-invariant short-range stratified RT contact visibility (0.6m radius):
     //    independent of the probe grid so moving cars/cameras never trigger tile-boundary popping
     //    CORTAO is composited separately, so fade back to the probe result by 30 m.
     if (cam_dist < 30.0f)
@@ -260,7 +293,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
         float  origin_bias  = max(0.012f, cam_dist * 0.003f);
         float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
 
-        static const float k_contact_radius = 1.6f;
+        static const float k_contact_radius = 0.6f;
         const uint ray_count = cam_dist < 18.0f ? 2u : 1u;
         const uint frame_bit = frameFlags.x & 1u;
         const uint frame_off = frameFlags.x & 3u;
@@ -288,7 +321,7 @@ void main(uint3 thread_id : SV_DispatchThreadID)
             }
         }
 
-        float vis_factor  = max(1.0f - (occ_sum * rcp((float)ray_count)) * 0.72f, 0.20f);
+        float vis_factor  = max(1.0f - (occ_sum * rcp((float)ray_count)) * 0.60f, 0.20f);
         float dist_fade   = 1.0f - smoothstep(20.0f, 30.0f, cam_dist);
         float contact     = lerp(1.0f, vis_factor, dist_fade);
         irradiance       *= contact;

@@ -17,6 +17,12 @@ static const uint  rt_gi_oct_res        = 8u;
 static const uint  rt_gi_irrad_inner    = 6u;
 static const uint  rt_gi_probe_invalid  = 0xFFFFFFFFu;
 static const float rt_gi_max_trace_dist = 80.0f;
+// Hit distances saturate here. Parallax is negligible beyond it, and averaging a
+// longer miss with a nearby wall would describe neither.
+static const float rt_gi_max_hit_dist   = 80.0f;
+// Samples a parked probe averages per direction, and how many it needs before it may skip frames.
+static const float rt_gi_max_samples     = 48.0f;
+static const float rt_gi_settled_samples = 10.0f;
 
 // 32 bytes, matches the probe buffer stride in rtgi.cpp.
 struct RtGiProbe

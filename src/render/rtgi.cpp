@@ -36,12 +36,6 @@ bool RtDynamicMesh::triangle_normal(const Position& p0, const Position& p1, cons
     attr.nz = e1x * e2y - e1y * e2x;
     const float length2 = attr.nx * attr.nx + attr.ny * attr.ny + attr.nz * attr.nz;
     if (!(length2 > 1e-12f)) return false;
-    if (length2 < 1e-8f)
-    {
-        attr.nx *= 128.f;
-        attr.ny *= 128.f;
-        attr.nz *= 128.f;
-    }
     return true;
 }
 
@@ -152,8 +146,8 @@ constexpr uint32_t kTotalHeapDescriptors = kDescriptorsPerFrame * kFrameRing;
 
 constexpr uint32_t adaptive_grid_words(uint32_t uniform_count)
 {
-    // Allocator, four 8x8 slots per tile for each of two frames, then their packed grid dimensions.
-    return 1u + 2u * (4u * uniform_count) + 2u;
+    // Allocator, four 8x8 slots per tile for each of two frames, then the quota and both grid dimensions.
+    return 1u + 2u * (4u * uniform_count) + 3u;
 }
 
 #ifdef _MSC_VER
@@ -191,7 +185,7 @@ struct alignas(256) RtgiConstantsGpu
     std::array<uint32_t, 4> frame_flags;
     std::array<RtgiLocalLight, 4> local_lights;
     std::array<RtgiHeadlight, 6> headlights;
-    std::array<float, 4> previous_clip_x, previous_clip_y, previous_clip_w;
+    std::array<float, 4> previous_clip_x, previous_clip_y, previous_clip_w, previous_projection;
 };
 #ifdef _MSC_VER
 #pragma warning(pop)
@@ -386,7 +380,7 @@ struct RtgiSystem::Impl
     uint32_t grid_w = 0, grid_h = 0, adaptive_capacity = 0;
     std::array<ComPtr<ID3D12Resource>, 2> probes, radiance, coverage, history;
     ComPtr<ID3D12Resource> adaptive_grid, filtered, irradiance, raw;
-    std::array<float, 4> previous_x{}, previous_y{}, previous_w{};
+    std::array<float, 4> previous_x{}, previous_y{}, previous_w{}, previous_projection{};
     std::array<float, 3> previous_eye{};
     SDL_GPUTexture* sdl_output = nullptr;
     SDL_GPUTexture* sdl_refl_output = nullptr;
@@ -915,7 +909,7 @@ struct RtgiSystem::Impl
             return texture(target, grid_w * 8u, atlas_h * 8u, format);
         };
         if (!atlas(radiance[0]) || !atlas(radiance[1]) || !atlas(filtered) || !atlas(irradiance) ||
-            !atlas(coverage[0], DXGI_FORMAT_R16G16_FLOAT) || !atlas(coverage[1], DXGI_FORMAT_R16G16_FLOAT) ||
+            !atlas(coverage[0], DXGI_FORMAT_R16G16B16A16_FLOAT) || !atlas(coverage[1], DXGI_FORMAT_R16G16B16A16_FLOAT) ||
             !texture(history[0], w, h) || !texture(history[1], w, h) || !texture(raw, w, h))
             return false;
 
@@ -995,7 +989,7 @@ struct RtgiSystem::Impl
         write_tex2d_srv(device5.Get(), input, cpu_at(base));
         write_tex2d_srv(device5.Get(), input2, cpu_at(base + 1));
         write_tex2d_uav(device5.Get(), output, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(base + 2));
-        write_tex2d_uav(device5.Get(), coverage_out, DXGI_FORMAT_R16G16_FLOAT, cpu_at(base + 3));
+        write_tex2d_uav(device5.Get(), coverage_out, DXGI_FORMAT_R16G16B16A16_FLOAT, cpu_at(base + 3));
         cmd->SetComputeRootDescriptorTable(2, gpu_at(base));
     }
 
@@ -1436,6 +1430,8 @@ struct RtgiSystem::Impl
                      row[2] * (eye[2] - previous_eye[2]);
             return row;
         };
+        cb.previous_projection = previous_projection;
+        cb.inv_sizes[2] = std::hypot(eye[0] - previous_eye[0], eye[1] - previous_eye[1], eye[2] - previous_eye[2]);
         cb.previous_clip_x = relative_clip_row(previous_x);
         cb.previous_clip_y = relative_clip_row(previous_y);
         cb.previous_clip_w = relative_clip_row(previous_w);
@@ -1480,6 +1476,7 @@ struct RtgiSystem::Impl
         previous_y = params.view_proj_row1;
         previous_w = params.view_proj_row3;
         previous_eye = eye;
+        previous_projection = params.projection;
         cache_reset_pending = false;
         history_valid = true;
         history_slot ^= 1u;
