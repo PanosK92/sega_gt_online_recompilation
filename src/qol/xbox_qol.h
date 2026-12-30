@@ -322,6 +322,7 @@ private:
     // Transient prompts & overlay cache.
     uint64_t unused_prompt_ms = 0;
     uint64_t retry_prompt_ms = 0;
+    uint64_t quick_garage_prompt_ms = 0;
     enum class ExitMenu { hidden, main, career };
     void update_exit(Cpu& c, ExitMenu menu);
     ExitMenu exit_menu = ExitMenu::hidden;

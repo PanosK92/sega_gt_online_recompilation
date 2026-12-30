@@ -199,7 +199,7 @@ const Presentation presentation[]{
     {"game", "race_extra_laps", mods_section, L"Extra race laps", "Add extra laps to offline circuit races (Quick Battle, Chronicle, Career)"},
     {"game", "career_grid_size", mods_section, L"Career grid size", "More cars increase CPU and GPU load and can lower FPS. Excludes Drag Racing, Circuit Battle and Winding Road."},
     {"game", "career_prize_multiplier", mods_section, L"Career prize multiplier", "Multiply Career Official and Event race cash prizes (1x-3x)"},
-    {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose opponent cars and cosmetics in Single Race"},
+    {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose all six cars in Single Race. At any maker screen, press Y (Triangle, Switch X or keyboard I) to load a Garage car."},
     {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cars under Opel and X. Likely placeholder prices are rebalanced to fit the Career economy. Six cars also join shuffled grids."},
     {"game", "christmas_mode", mods_section, L"Christmas mode", nullptr},
     {"game", "unlock_everything", cheats_section, L"Unlock everything", "Open all car catalogs, upgrade tiers, Chronicle cars and Career stages"},

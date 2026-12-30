@@ -198,6 +198,12 @@ Some disc prices look like placeholders. The Mustang GT Concept originally cost 
 
 Dealer resale and **Randomize car prices** use the active base prices. Turning either option off restores that group's disc prices before any seeded variation.
 
+### Quick Battle car selection
+
+Enable **Unreleased cars** or **Unlock everything** to find **Opel** (2 cars) and **X** (9 cars) after Vemac in both Quick Battle maker menus.
+
+With **Handpick opponents** enabled, open **Quick Battle → Single Race**. Car 1 is yours. At the maker screen for any of the six cars, press **Y** (PlayStation **Triangle**, Switch **X**, keyboard **I**) to load a saved Career and pick a Garage car. It keeps its tune.
+
 ### Unreleased cars in Career
 
 Enable **Unreleased cars** to add both Opels, the Impreza WR and all three BMWs to shuffled Career grids. Choose **Class-matched** or **Any car** under **Randomize career rivals**. **Any + S** also allows the Veyron and A.K.I.O. independently of the shop setting. The Brera, Celica Liftback and RD180 use placeholder bodies and stay out of the shuffle. Decade events use the corrected model years, and One Make races still mirror your car.

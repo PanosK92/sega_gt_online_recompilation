@@ -162,6 +162,7 @@ struct XboxInterpDrawOp
     SDL_GPUTexture* depth_target = nullptr;
     SDL_GPUTextureFormat color_format = SDL_GPU_TEXTUREFORMAT_INVALID;
     bool is_mirror = false;
+    bool is_ghost_target = false;
     bool capture_baseline = false;
     bool capture_pbr_spec = false;
     bool capture_velocity = false;

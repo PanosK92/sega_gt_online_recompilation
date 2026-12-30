@@ -405,6 +405,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     // after filter_scene() and must never receive 3D world interpolation, temporal Halton
     // jitter, scene MRT capture, or shadow-caster registration.
     const bool hud_overlay_pass = (draw_mode >= 0xe && draw_mode <= 0x12) || draw_mode == 0x15;
+    const bool ghost_pass = color_target == ghost_target;
+    const bool scene_geometry = fixed && !hud_overlay_pass && !ghost_pass;
     const bool showroom_scene = scene_id < 3u;
     const bool showroom_floor_mask_pass = fixed && depth_target && !mirror_active && !count_visibility &&
         (use_shadows || use_gtao || use_rtgi || use_ssr) && showroom_scene &&
@@ -1993,7 +1995,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         reported_mip_chain = true;
     }
     const bool filterable_scene_read = material.sampler_count == 1 || material.four_tap || material.edge_filter || material.glare_sum;
-    const bool filter_source_eligible = texture && filterable_scene_read && !fixed && !preview && !projected_texture &&
+    // 0x69e30 and 0x6a0b0 copy and blend the scene, including the mirror.
+    // Both reads need raw colour. Only the completed view goes through post-processing.
+    const bool ghost_composite = ghost_target && texture == ghost_target && !fixed && !ghost_pass;
+    const bool filter_source_eligible = !ghost_pass && !ghost_composite && texture && filterable_scene_read && !fixed && !preview && !projected_texture &&
         (sampled_target || (pitched && unit.texture));
     SDL_GPUTexture* const interp_raw_tex0 = texture;
     bool interp_tex0_filtered = false;
@@ -2183,7 +2188,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             }
             bool is_rendered_cube = false;
             bindings[i] = {material.planar_reflections ? upload_guest_texture(cpu, t) : preview_cube(cpu, t, car_cubes && !live_reflections, &refreshed_cube, &is_rendered_cube), sampler_for(t, anisotropic)};
-            if (!material.planar_reflections && i == first_reflection && (is_rendered_cube || (car_cubes && !is_course_scene(scene_id))) && !mirror_active && !preview)
+            if (!material.planar_reflections && i == first_reflection && (is_rendered_cube || (car_cubes && !is_course_scene(scene_id))) && !mirror_active && !preview && !ghost_pass)
             {
                 active_stage_env_cube = bindings[i].texture;
                 active_stage_env_cube_frame = guest_frame;
@@ -2337,6 +2342,15 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     }
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = mirror_active ? mirror_depth : depth_target;
+    if (ghost_pass && full_3d && use_mirror && !interp_recording_active() && depth_format == display_depth_format)
+    {
+        if (!ghost_depth_ready)
+        {
+            copy_ghost_depth(depth_target, surface_clip.w * scale, surface_clip.h * scale);
+            ghost_depth_ready = true;
+        }
+        depth.texture = ghost_depth.texture;
+    }
     depth.load_op = depth.stencil_load_op = SDL_GPU_LOADOP_LOAD;
     depth.store_op = depth.stencil_store_op = SDL_GPU_STOREOP_STORE;
     const size_t triangles = points ? input_count * 2 : primitive == 8 ? input_count / 4 * 2 : input_count - 2;
@@ -2421,10 +2435,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         !surface_clip.x && !surface_clip.y && color_format == rgba_target_format;
     const uint32_t ssr_scene = cpu.rd32(0x51fc60);
     const bool ssr_scene_ok = (course_renderer_entered && is_course_scene(ssr_scene) && !cpu.rd32(0x4e42f4)) || ssr_scene == 0;
-    const bool capture_baseline = use_ssr && (!use_pbr || check_geometry) && opaque_car_reflection &&
+    const bool capture_baseline = use_ssr && !ghost_pass && (!use_pbr || check_geometry) && opaque_car_reflection &&
         depth_target && draw_depth.enable_depth_write && !draw_raster.enable_depth_bias && surface_clip.w >= 640 &&
         ssr_scene_ok;
-    const bool aux_owned_by_scene =
+    const bool aux_owned_by_scene = ghost_pass || ghost_composite ||
         (pbr_spec_source && pbr_spec_source != color_target && pbr_spec_depth == depth_target &&
          scene_depths.find(pbr_spec_source) != scene_depths.end()) ||
         (ssr_surface_source && ssr_surface_source != color_target && ssr_surface_depth == depth_target &&
@@ -2746,7 +2760,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     // occluders (including alpha-tested foliage, trees, and fences that have blend enabled
     // alongside depth writes). Most race frames have no test and skip this second set of draws.
     const bool want_guest_depth = interp.draw_guest_depth;
-    const bool depth_occluder_3d = fixed && depth_target && !mirror_active && !hud_overlay_pass &&
+    const bool depth_occluder_3d = scene_geometry && depth_target && !mirror_active &&
         draw_depth.enable_depth_write && color_format == rgba_target_format;
     const bool skip_guest_gpu = record_interp && (!want_guest_depth || !depth_occluder_3d);
     auto* const secondary_target = record_interp ? nullptr : (capture_baseline ? race_baseline : attach_pbr_spec ? pbr_spec_target : nullptr);
@@ -3668,6 +3682,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         op.depth_target = depth_target;
         op.color_format = color_format;
         op.is_mirror = mirror_active;
+        op.is_ghost_target = ghost_pass;
         op.capture_baseline = capture_baseline;
         op.capture_pbr_spec = attach_pbr_spec;
         op.capture_velocity = capture_velocity;
@@ -3955,7 +3970,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             }
         }
     }
-    if (use_shadows && fixed && !hud_overlay_pass && depth_target && draw_depth.enable_depth_write && !mirror_active && !count_visibility &&
+    if (use_shadows && scene_geometry && depth_target && draw_depth.enable_depth_write && !mirror_active && !count_visibility &&
         !points && !projected_texture && !preview && !showroom_floor_pass && !translucent_particle && (!emissive_only_material || (use_pbr && baked_scenery)) &&
         ((!surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480) || active_split_vp != nullptr) &&
         (!blend.enable_blend || alpha_test))
@@ -4134,7 +4149,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     }
     bool rt_wanted = false, rt_reusable = false;
     uint32_t rt_albedo = 0, rt_material = 0;
-    if (use_rtgi && fixed && !hud_overlay_pass && depth_target && draw_depth.enable_depth_write && !mirror_active && !count_visibility &&
+    if (use_rtgi && scene_geometry && depth_target && draw_depth.enable_depth_write && !mirror_active && !count_visibility &&
         !points && !projected_texture && !preview && !translucent_particle && !showroom_floor_mask_pass &&
         !active_split_vp && current_camera.valid &&
         !surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480 &&
@@ -4489,7 +4504,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
                     cube.cube = true;
                     bool refreshed = false;
                     cube.texture = preview_cube(cpu, cube.unit, !live_reflections, &refreshed, &cube.rendered_cube);
-                    cube.stage_cube = i == first_reflection && cube.rendered_cube;
+                    cube.stage_cube = i == first_reflection && cube.rendered_cube && !ghost_pass;
                 }
         }
     }
@@ -4853,8 +4868,8 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         ++visibility_draws;
         return;
     }
-    const bool want_scene = (fixed && !hud_overlay_pass) || preview || points || projected_texture;
-    if (want_scene != cached_color_target_scene)
+    const bool want_scene = !ghost_pass && (scene_geometry || preview || points || projected_texture);
+    if (!ghost_composite && want_scene != cached_color_target_scene)
     {
         if (want_scene) scene_images.insert(color_target);
         else scene_images.erase(color_target);
@@ -4862,7 +4877,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     }
     if (!cached_color_target_depth_ready &&
         ((use_mirror && temporal_provider != "off") || use_motion_blur || use_dof || use_exposure || use_shafts || use_shadows || use_rtgi || use_gtao || use_ssr || use_pbr || use_modern_headlights() || check_geometry || showroom_ao_probe || garage_capture) &&
-        fixed && !hud_overlay_pass && depth_target && draw_depth.enable_depth_write && !mirror_active &&
+        scene_geometry && depth_target && draw_depth.enable_depth_write && !mirror_active &&
         !surface_clip.x && !surface_clip.y && surface_clip.w >= 640 && surface_clip.h >= 480)
     {
         auto image = scene_depths.find(color_target);
@@ -5141,6 +5156,53 @@ SDL_GPUSampler* XboxGraphics::point_sampler()
         if (!mirror_point) throw std::runtime_error(SDL_GetError());
     }
     return mirror_point;
+}
+
+// The Xbox ghost tests against the course and its own bodywork. Give it the
+// same initial Z without putting a solid car into AO, lighting or upscaling.
+void XboxGraphics::copy_ghost_depth(SDL_GPUTexture* source, unsigned width, unsigned height)
+{
+    end_mesh_pass();
+    if (!copy_depth_pipeline)
+    {
+        auto vs = load_shader(device, "fxaa", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+        auto fs = load_shader(device, "xbox_copy_depth", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+        SDL_GPUGraphicsPipelineCreateInfo pipeline{};
+        pipeline.vertex_shader = vs.get();
+        pipeline.fragment_shader = fs.get();
+        pipeline.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipeline.target_info.has_depth_stencil_target = true;
+        pipeline.target_info.depth_stencil_format = display_depth_format;
+        pipeline.depth_stencil_state.enable_depth_test = pipeline.depth_stencil_state.enable_depth_write = true;
+        pipeline.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+        copy_depth_pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipeline);
+        if (!copy_depth_pipeline) throw std::runtime_error(SDL_GetError());
+    }
+    if (!ghost_depth.texture || ghost_depth.width != width || ghost_depth.height != height)
+    {
+        if (ghost_depth.texture) SDL_ReleaseGPUTexture(device, ghost_depth.texture);
+        SDL_GPUTextureCreateInfo desc{};
+        desc.type = SDL_GPU_TEXTURETYPE_2D;
+        desc.format = display_depth_format;
+        desc.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        desc.width = width;
+        desc.height = height;
+        desc.layer_count_or_depth = desc.num_levels = 1;
+        ghost_depth = {SDL_CreateGPUTexture(device, &desc), desc.format, width, height, 1, true};
+        if (!ghost_depth.texture) throw std::runtime_error(SDL_GetError());
+    }
+    SDL_GPUDepthStencilTargetInfo dst{};
+    dst.texture = ghost_depth.texture;
+    dst.load_op = dst.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    dst.store_op = SDL_GPU_STOREOP_STORE;
+    dst.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    auto* pass = SDL_BeginGPURenderPass(draw_commands(), nullptr, 0, &dst);
+    if (!pass) throw std::runtime_error(SDL_GetError());
+    SDL_BindGPUGraphicsPipeline(pass, copy_depth_pipeline);
+    const SDL_GPUTextureSamplerBinding src{source, point_sampler()};
+    SDL_BindGPUFragmentSamplers(pass, 0, &src, 1);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
 }
 
 void XboxGraphics::begin_mirror(uint32_t mask)

@@ -373,7 +373,135 @@ constexpr uint32_t k_expanded_maker_count = 31u;
 constexpr uint32_t k_opel_badge_sprite_id = 0x3b7du;
 constexpr uint32_t k_opel_banner_sprite_id = 0x3ba7u;
 constexpr uint32_t k_opel_hero_sprite_id = 0x3bcau;
+constexpr uint16_t opel_models[]{91, 92};
+constexpr uint16_t unused_models[]{100, 110, 131, 137, 138, 139, 140, 172, 173};
+
+bool restored_maker(uint32_t maker)
+{
+    return maker == k_opel_slot || maker == k_unused_slot;
+}
+
+void restored_catalog(Cpu& c, uint32_t list, uint32_t maker, uint32_t showroom, std::ostream& log)
+{
+    const bool opel = maker == k_opel_slot;
+    const auto* models = opel ? opel_models : unused_models;
+    const auto count = opel ? std::size(opel_models) : std::size(unused_models);
+    if (opel)
+        c.wr16(list + 4, k_opel_badge_sprite_id);
+    for (unsigned i = 0; i < 351; ++i)
+    {
+        const uint16_t model = i < count ? models[i] : 0xffff;
+        c.wr16(list + 6 + 2 * i, model);
+        c.wr16(list + 0x2c4 + 2 * i, i < count ? 1 : 0);
+        if (!showroom) continue;
+        unsigned owned = 0;
+        if (i < count)
+            for (unsigned j = 0; j < c.rd16(0x4e4488); ++j)
+                owned += c.rd16(0x4e4712 + 0x2a0 * j) == model;
+        c.wr8(showroom + 0x328 + i, uint8_t(owned));
+    }
+    if (opel)
+        log << "Opened restored Opel dealership with Astra Coupe Turbo and Speedster.\n" << std::flush;
+    else
+        log << "Opened Unreleased & unfinished with 9 unused original models.\n" << std::flush;
+}
 } // namespace
+
+void XboxInput::quick_battle_makers(Cpu& c, std::ostream& log)
+{
+    if (c.rd32(0x5235bc) != 6) return;
+
+    // The factory and Chronicle tables end at maker 29 (Chronicle). Use the
+    // selector's own private list, never index those tables with Opel or X.
+    if (c.eip == 0x79ab0)
+    {
+        const uint32_t maker = c.rd32(c.r[4] + 4);
+        if (!restored_maker(maker)) return;
+        const uint32_t list = c.rd32(c.r[4] + 8);
+        c.wr32(list, 0);
+        c.wr16(list + 4, 0);
+        restored_catalog(c, list, maker, 0, log);
+        c.eip = c.pop32();
+        return;
+    }
+
+    if (c.eip == 0x8b840)
+    {
+        // The single-player controller consumes the full grid's result in step 2.
+        const auto ctrl = c.r[1];
+        if (c.rd32(c.r[4] + 4) || c.rd32(ctrl + 0x10) != 2) return;
+        const auto grid = c.rd32(ctrl + 0xc0);
+        if (grid && c.rd32(grid + 0xb8) == k_expanded_maker_count && c.rd32(grid + 0xcc) == 4 &&
+            restored_maker(c.rd32(grid + 0x38)))
+            c.wr32(grid + 0xd0, c.rd32(grid + 0x38));
+        return;
+    }
+
+    bool enabled;
+    {
+        std::lock_guard guard(lock);
+        enabled = unused_cars;
+    }
+    if (c.eip == 0x7bed0 || c.eip == 0x7d230)
+    {
+        const bool compact = c.eip == 0x7d230;
+        const auto grid = c.r[1];
+        const auto count = grid + (compact ? 0xc4 : 0xb8);
+        const auto cursor = grid + (compact ? 0x30 : 0x38);
+        const auto phase = c.rd32(grid + (compact ? 0xc8 : 0xcc));
+        if (compact && phase == 4 && c.rd32(count) == k_expanded_maker_count && restored_maker(c.rd32(cursor)))
+        {
+            // The compact grid confirms for five ticks before Watch, Handpick
+            // or a local player reads the chosen maker in phase 3.
+            c.wr32(grid + 0xcc, c.rd32(cursor));
+        }
+        if (phase > 2) return; // Finish a confirmation already in progress.
+        if (enabled && c.rd32(count) == 29)
+        {
+            c.wr32(count, k_expanded_maker_count);
+            if (!compact) car_shop_grid = grid;
+        }
+        else if (!enabled && (c.rd32(count) == k_expanded_maker_count || restored_maker(c.rd32(cursor))))
+        {
+            // Live disable can happen while hovering a new maker, or while
+            // Garage/Exit holds the previous cursor for the Up action.
+            c.wr32(count, 29);
+            for (auto pos : {cursor, cursor + 4})
+                if (restored_maker(c.rd32(pos))) c.wr32(pos, 28);
+            if (compact)
+            {
+                if (restored_maker(c.rd16(grid + 0x3c))) c.wr16(grid + 0x3c, 28);
+                if (c.rd32(grid + 0x38) > 12) c.wr32(grid + 0x38, 12);
+            }
+            else if (restored_maker(c.rd32(grid + 0xd4)))
+                c.wr32(grid + 0xd4, 28);
+        }
+    }
+    else if (c.eip == 0x8713b)
+    {
+        // 0x86e80 matches its third argument against the 29 retail makers.
+        // Restore the new makers' cursor and column when backing out of a car.
+        const auto grid = c.r[6];
+        if (int32_t(c.rd32(grid + 0x1c)) < 0 || c.rd32(grid + 0xc4) != 29) return;
+        if (enabled) c.wr32(grid + 0xc4, k_expanded_maker_count);
+        const auto maker = c.rd32(c.r[4] + 0x30);
+        if (restored_maker(maker))
+        {
+            c.wr32(grid + 0x30, enabled ? maker : 0);
+            c.wr32(grid + 0x34, enabled ? maker : 0);
+            c.wr32(grid + 0x38, enabled ? (maker - 4) / 2 : 0);
+        }
+    }
+    else if (c.eip == 0x8d280 && c.rd32(c.r[6] + 0x34) == UINT32_MAX)
+    {
+        // On return from a race 0x8d120 searches only the retail models.
+        const auto model = c.rd32(0x523338);
+        if (std::find(std::begin(opel_models), std::end(opel_models), model) != std::end(opel_models))
+            c.wr32(c.r[6] + 0x34, enabled ? k_opel_slot : 0);
+        else if (std::find(std::begin(unused_models), std::end(unused_models), model) != std::end(unused_models))
+            c.wr32(c.r[6] + 0x34, enabled ? k_unused_slot : 0);
+    }
+}
 
 // The translated shop owns loading, paint selection, price, payment and ownership.
 void XboxInput::car_shop(Cpu& c, std::ostream& log)
@@ -538,30 +666,23 @@ void XboxInput::car_shop(Cpu& c, std::ostream& log)
         }
         // 0x4ffe0 built a private showroom catalog. Replace it before 0x4bf80
         // loads the first car, leaving every retail manufacturer table intact.
-        constexpr uint16_t opel_models[]{91, 92};
-        constexpr uint16_t unused_models[]{100, 110, 131, 137, 138, 139, 140, 172, 173};
-        const bool is_opel = (active_custom == k_opel_slot);
-        const uint16_t* models = is_opel ? opel_models : unused_models;
-        const size_t model_count = is_opel ? std::size(opel_models) : std::size(unused_models);
         const auto shop = c.r[1], list = c.rd32(shop + 0x324);
-        if (is_opel)
-            c.wr16(list + 4u, uint16_t(k_opel_badge_sprite_id));
-        for (unsigned i = 0; i < 351; ++i)
-        {
-            const unsigned model = i < model_count ? models[i] : 0xffff;
-            c.wr16(list + 6 + 2 * i, uint16_t(model));
-            c.wr16(list + 0x2c4 + 2 * i, i < model_count ? 1 : 0);
-            unsigned count = 0;
-            if (i < model_count)
-                for (unsigned j = 0; j < c.rd16(0x4e4488); ++j)
-                    count += c.rd16(0x4e4712 + 0x2a0 * j) == model;
-            c.wr8(shop + 0x328 + i, uint8_t(count));
-        }
+        restored_catalog(c, list, active_custom, shop, log);
         custom_shop_slot = 0u;
-        if (is_opel)
-            log << "Opened restored Opel dealership with Astra Coupe Turbo and Speedster.\n" << std::flush;
-        else
-            log << "Opened Unreleased & unfinished with 9 unused original models.\n" << std::flush;
+    }
+}
+
+void XboxInput::compact_maker_sprite(Cpu& c)
+{
+    const auto sprite = c.rd32(c.r[4] + 4);
+    const auto texture = c.rd32(sprite);
+    for (auto [source, replacement] : compact_maker_sprites)
+    {
+        if (source && source == texture)
+        {
+            c.wr32(sprite, replacement);
+            return;
+        }
     }
 }
 
@@ -582,13 +703,21 @@ void XboxInput::car_shop_grid_draw(Cpu& c, XboxGraphics* graphics)
         }
         return;
     }
-    if (c.eip != 0x86e43u || !unused_grid_clamped)
-        return;
-    unused_grid_clamped = false;
-    const uint32_t grid = car_shop_grid;
-    if (!grid)
-        return;
-    c.wr32(grid + 0xb8u, k_expanded_maker_count);
+    const bool compact = c.eip == 0x87170;
+    const uint32_t grid = compact ? c.r[1] : car_shop_grid;
+    if (compact)
+    {
+        compact_maker_sprites = {};
+        if (c.rd32(0x5235bc) != 6 || c.rd32(grid + 0xc4) != k_expanded_maker_count ||
+            c.rd32(grid + 0x38) < 12)
+            return;
+    }
+    else
+    {
+        if (!unused_grid_clamped || !grid) return;
+        unused_grid_clamped = false;
+        c.wr32(grid + 0xb8u, k_expanded_maker_count);
+    }
     if (!graphics || !graphics->memory())
         return;
 
@@ -656,6 +785,40 @@ void XboxInput::car_shop_grid_draw(Cpu& c, XboxGraphics* graphics)
         resolve_loaded_sprite(c, k_opel_banner_sprite_id),
         resolve_loaded_sprite(c, k_opel_hero_sprite_id)
     };
+
+    if (compact)
+    {
+        // The compact grid holds 29 maker IDs followed by the count and phase.
+        // Once the last columns are visible, give its original draw routines
+        // a view without the first two offscreen columns. Keep cursor movement,
+        // button IDs 98/99, arrows and split-screen layout in the game.
+        const auto view = unused_sprite_pool + 0x800;
+        std::memcpy(c.host(view), c.host(grid), 0x118);
+        std::memcpy(c.host(view + 0x50), c.host(grid + 0x60), 25 * 4);
+        c.wr32(view + 0xc4, k_expanded_maker_count - 4);
+        c.wr32(view + 0x38, c.rd32(grid + 0x38) - 2);
+        for (auto offset : {0x30, 0x34})
+        {
+            const auto slot = c.rd32(grid + offset);
+            if (slot >= 4 && slot < k_expanded_maker_count)
+                c.wr32(view + offset, slot - 4);
+        }
+
+        // 0x7d9d0, 0x7dfa0 and 0x7e7c0 have fixed hero, banner and
+        // badge tables. Borrow the offscreen Ford and Dodge layout entries
+        // and redirect only this draw's sprites, leaving the tables untouched.
+        c.wr32(view + 0x50 + 25 * 4, 0);
+        c.wr32(view + 0x50 + 26 * 4, 2);
+        constexpr uint32_t ford[]{0x3b71, 0x3b9b, 0x3bbf};
+        constexpr uint32_t dodge[]{0x3b6e, 0x3b97, 0x3bbc};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            compact_maker_sprites[i] = {resolve_loaded_sprite(c, ford[i]), opel_sprites[i]};
+            compact_maker_sprites[i + 3] = {resolve_loaded_sprite(c, dodge[i]), cloned_sprites[i]};
+        }
+        c.r[1] = view;
+        return;
+    }
 
     const int32_t scroll_row = int32_t(c.rd32(grid + 0x40u));
     const int32_t selected = int32_t(c.rd32(grid + 0x38u));

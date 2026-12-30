@@ -824,6 +824,11 @@ class XboxGraphics
     uint64_t* bound_color_revision = nullptr;
     void cache_color_binding();
     std::set<SDL_GPUTexture*> scene_images;
+    SDL_GPUTexture* ghost_target = nullptr;
+    XboxReplayTarget ghost_depth{};
+    SDL_GPUGraphicsPipeline* copy_depth_pipeline = nullptr;
+    bool ghost_depth_ready = false;
+    void copy_ghost_depth(SDL_GPUTexture* source, unsigned width, unsigned height);
     SDL_GPUTexture* filtered_scene_source = nullptr;
     SDL_GPUTexture* filtered_scene_output = nullptr;
     uint64_t filtered_scene_revision = 0;
@@ -833,6 +838,12 @@ class XboxGraphics
     float filtered_scene_dof_near = 0.f, filtered_scene_dof_far = 0.f;
     float filtered_scene_dof_near_scale = 1.f, filtered_scene_dof_radius_scale = 1.f;
     static bool is_course_scene(uint32_t scene) { return scene >= 3u && scene <= 5u; }
+    static bool uses_time_attack_ghost(Cpu& cpu)
+    {
+        // 0x6e340 updates ghost opacity in Time Attack and its replay mode.
+        const auto mode = cpu.rd32(0x5235bc);
+        return (mode == 10 && !cpu.rd8(0x59cf81)) || (mode == 16 && (cpu.rd32(0x4e4300) & 0x2000));
+    }
     std::map<std::array<uint32_t, 3>, SDL_GPUTexture*> feedback_copies;
     struct SceneFilter
     {

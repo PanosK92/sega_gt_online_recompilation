@@ -8,11 +8,11 @@ validation are unchanged.
 ## Unlock everything
 
 - `0x79ab0` builds Quick Battle and Time Attack catalogs for 29 manufacturers.
-  List 30 is Chronicle. Setting each populated availability word at
+  The last list (index 29) is Chronicle. Setting each populated availability word at
   `0x416be4 + maker * 0x584` to 1 admits every entry exactly once. This
   exposes 164 factory cars and 11 Chronicle choices without changing the
-  manufacturer's win counters, Gathering flags or Chronicle results. The
-  existing Opel and X shops add 11 unreleased cars to Career.
+  manufacturer's win counters, Gathering flags or Chronicle results.
+  Opel and X add 11 unreleased cars to Career and Quick Battle.
 - `0x1151b0` checks the prize mask at `0x4e4464`. Enable the 19 gated parts
   while the game builds the offer list, then restore the original mask.
   At `0x116ba0`, allow any higher Weight Reduction stage in the new shop.
@@ -31,6 +31,24 @@ validation are unchanged.
   and clear the pending promotion on return from `0x128e40`. This lets them
   earn promotion later. While the cheat is active, skip the clearing of
   existing Champion placings at `0x13755e` on an earned promotion.
+
+## Quick Battle car selection
+
+- With Unreleased cars enabled, Opel (29) and X (30) follow Vemac (28).
+  The full grid at `0x7bed0` uses four columns. The compact grid at
+  `0x7d230` scrolls sideways with two rows per column. Both grids have room
+  for only 29 maker IDs. The extra selections use the cursor as the result
+  before the parent reads it. The compact draw at `0x87170` gets a private
+  copy with two offscreen columns removed so the original animation, badges
+  and arrows work without overwriting the count or phase.
+- `0x8adb0` requests a private catalog through `0x79ab0`. In Quick Battle
+  the two new makers use the same model lists as the Career shops. The
+  retail table and Chronicle's list 29 stay intact. On return from a race,
+  `0x8d280` recovers the maker for cars absent from the retail tables.
+- Handpick opponents uses Watch's compact layout. `0x7d624` replaces
+  Garage (98) with Exit (99). Y at `0x7d706` selects Garage and opens the
+  original save dialog at `0x8b4f4`. The selector maps rows to saved cars
+  at `+0x1ec`. Garage rivals skip Light Tuned as the player does at `0x88b68`.
 
 ## Unlimited money
 

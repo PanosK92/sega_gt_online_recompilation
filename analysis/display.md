@@ -26,3 +26,28 @@ set `SGT_FORCE_NO_GPU_UPLOAD_HEAP=1`, cap the frame rate at 60 and use
 the chase camera. Watch the bridge and ENKEI signs about 600 m into the
 lap. Reusing a previous draw's matrix let the sky cover the scenery for
 alternating frames.
+
+## Time Attack ghost
+
+The main view and mirror share a translucent car pass. At `0x6e340` the game
+updates it for mode 10 with `0x59cf81` clear, or mode 16 with bit `0x2000`
+set at `0x4e4300`. The opacity calculation at `0x69ca0` identifies the ghost
+by the value 1 at car offset `0x890`. The car slot can vary.
+
+`0x69e30` copies the view (a subrectangle for the mirror) into the image at
+`0x5e7f58` and draws the car there in passes `0x13` and `0x14`. The showroom
+also uses these pass numbers. Match the image's actual colour surface in
+course scenes. At `0x6a0b0` the game blends the result back through `0x180d40`.
+
+For [#54](https://github.com/PanosK92/sega_gt_online_recompilation/issues/54),
+keep both reads unfiltered and process the completed scene once. With
+graphics upgrades, seed a separate ghost depth buffer from the course so
+the car can pass behind scenery without blocking the road's lighting.
+Exclude it from shadow casters, ray tracing, headlight sources and scene
+material buffers. Interpolated frames need their own depth copy at the
+current render resolution before upscaling.
+
+To check, record a best lap, then let the ghost pass in chase view and
+overtake it in bumper view. Watch the road shadows, exposure and mirror
+with Aether GI enabled. A ghost ahead used to run the scene filter three
+times. A ghost in the mirror sent the filter to the temporary image.

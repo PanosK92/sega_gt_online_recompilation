@@ -1293,6 +1293,8 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
     }
     ++guest_frame;
     scene_depths.clear();
+    ghost_target = nullptr;
+    ghost_depth_ready = false;
     filtered_scene_source = nullptr;
     filtered_scene_output = nullptr;
     shadow_casters.clear();
@@ -1514,6 +1516,8 @@ XboxGraphics::~XboxGraphics()
     semaphore_releases.clear();
     if (mirror_color) SDL_ReleaseGPUTexture(device, mirror_color);
     if (mirror_depth) SDL_ReleaseGPUTexture(device, mirror_depth);
+    if (ghost_depth.texture) SDL_ReleaseGPUTexture(device, ghost_depth.texture);
+    if (copy_depth_pipeline) SDL_ReleaseGPUGraphicsPipeline(device, copy_depth_pipeline);
     if (hud_background) SDL_ReleaseGPUTexture(device, hud_background);
     if (hud_limit) SDL_ReleaseGPUGraphicsPipeline(device, hud_limit);
     if (mirror_resolve) SDL_ReleaseGPUGraphicsPipeline(device, mirror_resolve);
@@ -2764,7 +2768,19 @@ void XboxGraphics::bind_surface(Cpu& cpu, uint32_t value, bool depth, std::ostre
             << ", extent 0x" << cpu.rd32(header + 16);
         cpu.stop(cpu.eip, message.str().c_str());
     }
-    if (!depth) cache_color_binding();
+    if (!depth)
+    {
+        cache_color_binding();
+        // 0x69e30 copies the current view to this texture before drawing the ghost.
+        // Match the actual surface, since the showroom uses the same draw modes.
+        if (!ghost_target && is_course_scene(cpu.rd32(0x51fc60)) && uses_time_attack_ghost(cpu))
+        {
+            const auto image = cpu.rd32(0x5e7f58);
+            const auto header = image ? cpu.rd32(image + ((cpu.rd32(image + 12) & 1) ? 0x114 : 0x38)) : 0u;
+            if (header && cpu.rd32(header + 4) == value)
+                ghost_target = target;
+        }
+    }
 }
 
 SDL_FColor XboxGraphics::unpack_clear_color() const

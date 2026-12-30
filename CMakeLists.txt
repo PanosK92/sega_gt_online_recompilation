@@ -391,6 +391,7 @@ compile_shader(xbox_wheel_mask       frag "${SHADER_SRC_DIR}/xbox_wheel_mask.fra
 compile_shader(xbox_hud_limit        frag "${SHADER_SRC_DIR}/xbox_hud_limit.frag.hlsl"    PROFILE ps_6_0)
 compile_shader(xbox_copy             frag "${SHADER_SRC_DIR}/xbox_copy.frag.hlsl"         PROFILE ps_6_0)
 compile_shader(xbox_mirror_resolve   frag "${SHADER_SRC_DIR}/xbox_mirror_resolve.frag.hlsl" PROFILE ps_6_0 DEPENDS "${SHADER_SRC_DIR}/srgb.hlsli")
+compile_shader(xbox_copy_depth       frag "${SHADER_SRC_DIR}/xbox_copy_depth.frag.hlsl"     PROFILE ps_6_0)
 compile_shader(xbox_scene_depth      frag "${SHADER_SRC_DIR}/xbox_scene_depth.frag.hlsl"  PROFILE ps_6_0)
 compile_shader(xbox_camera_velocity  frag "${SHADER_SRC_DIR}/xbox_camera_velocity.frag.hlsl" PROFILE ps_6_0)
 compile_shader(xbox_visible_reflection frag "${SHADER_SRC_DIR}/xbox_visible_reflection.frag.hlsl" PROFILE ps_6_0)

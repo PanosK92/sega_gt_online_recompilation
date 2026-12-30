@@ -673,6 +673,10 @@ void XboxQol::refresh_overlay_locked(uint64_t now)
     {
         overlay.hint = "[" + btn_x + "] Quick retry";
     }
+    else if (quick_garage_prompt_ms && now - quick_garage_prompt_ms <= k_active_window_ms)
+    {
+        overlay.hint = "[" + btn_y + "] Garage";
+    }
 
     if (paint_studio && settings.custom_paint_studio && !in_showroom_controls && !in_sell)
     {
@@ -1481,7 +1485,7 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
         observe_custom_single_race(c, log);
         return;
     }
-    if (c.eip == 0x880b8 || c.eip == 0x895dd || c.eip == 0x8b5d1 ||
+    if (c.eip == 0x7d230 || c.eip == 0x7d706 || c.eip == 0x880b8 || c.eip == 0x895dd || c.eip == 0x8b5d1 ||
         c.eip == 0x8b631 || c.eip == 0x8b6c6 || c.eip == 0x8cd60 || c.eip == 0x8d120 ||
         c.eip == 0x8d4c5 || c.eip == 0x8d6eb || c.eip == 0x8e6fa)
     {

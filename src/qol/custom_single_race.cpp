@@ -1,5 +1,6 @@
 #include "qol/xbox_qol.h"
 #include "qol/paint_studio.h"
+#include <SDL3/SDL_timer.h>
 #include <cstring>
 #include <ostream>
 
@@ -99,6 +100,39 @@ void XboxQol::observe_custom_single_race(Cpu& c, std::ostream& log)
     if (!custom_single_race_active)
         return;
 
+    // The Watch layout replaces Garage (98) with Exit (99) at 0x7d624.
+    // Keep Exit and let Y confirm Garage through the original picker instead.
+    if (c.eip == 0x7d230 || c.eip == 0x7d706)
+    {
+        const uint32_t menu = c.eip == 0x7d230 ? c.r[1] : c.r[6];
+        if (!c.rd8(menu + 0x20) || c.rd32(0x52326c) != 0 || c.rd32(0x523270) != 1)
+            return;
+        if (c.eip == 0x7d230)
+        {
+            const uint32_t phase = c.rd32(menu + 0xc8);
+            // 0x86e80 restores the previous maker. Garage has no cursor here.
+            if (phase == 0 && c.rd32(menu + 0x30) == 98)
+            {
+                c.wr32(menu + 0x30, 0);
+                c.wr32(menu + 0x34, 0);
+            }
+            std::lock_guard guard(lock);
+            quick_garage_prompt_ms = phase == 2 ? SDL_GetTicks() : 0;
+            return;
+        }
+
+        // 0x176660 reads new presses on the mapped port. Override only the
+        // local confirm result, leaving the shared input report untouched.
+        const uint32_t port = c.rd32(0x5240e0);
+        if (port < 4 && !c.rd32(0x62ed70) && (c.rd32(0x62ed50 + port * 4) & 0x10))
+        {
+            c.wr32(menu + 0x30, 98);
+            c.wr32(menu + 0x44, 0);
+            c.r[0] = 1; // 0x7d70a confirms the maker, 0x8b4f4 opens the save picker.
+        }
+        return;
+    }
+
     // Right after 0x8adb0 constructs the bottom-half Car Select screen (0x8b5d1): remember Car 1's instance.
     if (c.eip == 0x8b5d1)
     {
@@ -115,6 +149,15 @@ void XboxQol::observe_custom_single_race(Cpu& c, std::ostream& log)
         {
             c.r[4] += 0xcu;
             c.eip = 0x881f7u;
+        }
+        else if (c.rd32(c.r[6] + 0x34) == 98)
+        {
+            // A Garage rival already has its own tune. As in 0x88b68 after
+            // player transmission selection, finish without offering Light Tuned.
+            c.r[4] += 0xcu;
+            c.wr32(c.r[6] + 0x4dc, 10);
+            c.r[5] = 0xffffffffu;
+            c.eip = 0x88943;
         }
         return;
     }

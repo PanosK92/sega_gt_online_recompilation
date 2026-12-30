@@ -2345,6 +2345,7 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
     bool aux_pbr_spec_cleared = false;
     bool aux_velocity_cleared = false;
     bool aux_ssr_cleared = false;
+    bool copied_ghost_depth = false;
     SDL_GPUTexture* active_filtered_source = nullptr;
     SDL_GPUViewport replay_viewport{};
     bool replay_has_viewport = false;
@@ -2532,14 +2533,18 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
             }
 
             SDL_GPUTexture* r_color = nullptr;
-            const bool draw_dlss_scaled = dlss_scene_active && !op.is_mirror && op.color_target == dlss_guest_color;
+            const bool draw_dlss_scaled = dlss_scene_active && !op.is_mirror &&
+                (op.color_target == dlss_guest_color || op.is_ghost_target);
             if (op.is_mirror)
             {
                 r_color = mirror_color;
             }
             else if (draw_dlss_scaled)
             {
-                r_color = interp.dlss_scene_color;
+                // The ghost is composited before upscaling, at the scene's render resolution.
+                r_color = op.is_ghost_target
+                    ? replay_target_for(op.color_target, false, op.color_format, dlss_rw, dlss_rh, 1)
+                    : interp.dlss_scene_color;
                 written_target_map.set(op.color_target, r_color);
             }
             else if (op.color_target == cached_op_color && op.color_format == cached_op_color_fmt && op.target_scale == cached_op_color_scale)
@@ -2586,6 +2591,15 @@ void XboxGraphics::replay_recording(XboxFrameRecording& rec, float t, std::ostre
             const SDL_Rect draw_scissor = draw_dlss_scaled ? scale_dlss_rect(op.scissor) : op.scissor;
             const unsigned rt_w = draw_dlss_scaled ? dlss_rw : unsigned(op.bounds.w);
             const unsigned rt_h = draw_dlss_scaled ? dlss_rh : unsigned(op.bounds.h);
+            if (op.is_ghost_target && op.is_3d && use_mirror && r_depth)
+            {
+                if (!copied_ghost_depth)
+                {
+                    copy_ghost_depth(r_depth, rt_w, rt_h);
+                    copied_ghost_depth = true;
+                }
+                r_depth = ghost_depth.texture;
+            }
             bool need_clear_baseline = false, need_clear_pbr_spec = false, need_clear_velocity = false, need_clear_ssr = false;
             SDL_GPUTexture* secondary_target = nullptr;
             SDL_GPUTexture* velocity_target = nullptr;

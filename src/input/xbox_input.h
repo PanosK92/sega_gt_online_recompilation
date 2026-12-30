@@ -39,6 +39,7 @@ class XboxInput
     uint32_t custom_return_slot = 0; // Restores maker grid cursor after exiting Opel (29) or X (30)
     uint32_t car_shop_grid = 0;
     uint32_t unused_sprite_pool = 0;
+    std::array<std::pair<uint32_t, uint32_t>, 6> compact_maker_sprites{};
     std::array<uint32_t, 3> unused_template_sprite{};
     std::array<uint32_t, 3> unused_template_header{};
     std::array<uint32_t, 3> unused_art_w{};
@@ -95,7 +96,9 @@ public:
     uint32_t unused_showroom = 0;
     uint32_t custom_brand_slot() const { return custom_shop_slot; }
     void car_shop(Cpu& cpu, std::ostream& log);
+    void quick_battle_makers(Cpu& cpu, std::ostream& log);
     void car_shop_grid_draw(Cpu& cpu, XboxGraphics* graphics);
+    void compact_maker_sprite(Cpu& cpu);
     void set_hood_camera(bool enabled)
     {
         std::lock_guard guard(lock);

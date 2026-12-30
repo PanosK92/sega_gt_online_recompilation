@@ -3399,7 +3399,12 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             c.rd32(0x5230d0) == 14 && c.rd32(c.r[1] + 0x498) == 2)
             graphics->draw_unused_catalog_name = true;
         if (input && (c.eip == 0x50650 || c.eip == 0x4bf80)) input->car_shop(c, log);
-        if (input && (c.eip == 0x85ef0 || c.eip == 0x86e43)) input->car_shop_grid_draw(c, graphics);
+        if (input && (c.eip == 0x79ab0 || c.eip == 0x7bed0 || c.eip == 0x7d230 ||
+                      c.eip == 0x8713b || c.eip == 0x8b840 || c.eip == 0x8d280))
+            input->quick_battle_makers(c, log);
+        if (input && (c.eip == 0x85ef0 || c.eip == 0x86e43 || c.eip == 0x87170)) input->car_shop_grid_draw(c, graphics);
+        if (input && (c.eip == 0x180d40 || c.eip == 0x181040) && c.rd32(c.r[4]) >= 0x7d9d0 && c.rd32(c.r[4]) < 0x7f3b0)
+            input->compact_maker_sprite(c);
         if (input && input->qol && c.eip == 0x69b64u)
         {
             const auto init_stock_car = [&](uint16_t model)
@@ -3445,7 +3450,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         if (input && input->qol &&
             (c.eip == 0x2ee50 || c.eip == 0x2ef40 || c.eip == 0x2fa90 || c.eip == 0x33710 || c.eip == 0x376c0 || c.eip == 0x416ba || c.eip == 0x4bab0 || c.eip == 0x4bb98 || c.eip == 0x4bbcd ||
              c.eip == 0x4bf80 || c.eip == 0x4c7c0 ||
-             c.eip == 0x4dd80 || c.eip == 0x50650 || c.eip == 0x71b40 || c.eip == 0x880b8 || c.eip == 0x895dd ||
+             c.eip == 0x4dd80 || c.eip == 0x50650 || c.eip == 0x71b40 || c.eip == 0x7d230 || c.eip == 0x7d706 ||
+             c.eip == 0x880b8 || c.eip == 0x895dd ||
              c.eip == 0x8b5d1 || c.eip == 0x8b631 ||
              c.eip == 0x8b6c6 || c.eip == 0x8cd60 || c.eip == 0x8d120 || c.eip == 0x8d4c5 ||
              c.eip == 0x8d6eb || c.eip == 0x8e6fa || c.eip == 0x91dc0 || c.eip == 0x97ca0 ||
@@ -3531,6 +3537,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         return cpu.pop32();
     });
     for (uint32_t pc : {0x9b0beu, 0x9b0deu}) fast_dispatch.add_tag(pc, 1);
+    for (uint32_t pc : {0x79ab0u, 0x7bed0u, 0x7d230u, 0x7d706u, 0x8713bu, 0x87170u, 0x8b840u, 0x8d280u})
+        fast_dispatch.add_tag(pc, 1);
     if (unlock_everything)
         for (uint32_t pc : {0x135d08u, 0x136680u, 0x13755eu, 0x137960u, 0x138990u}) fast_dispatch.add_tag(pc, 1);
     if (unlimited_money)

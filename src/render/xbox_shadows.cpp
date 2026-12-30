@@ -1867,10 +1867,13 @@ void XboxGraphics::sample_race_headlights(Cpu& cpu)
         return false;
     };
 
+    const bool time_attack = uses_time_attack_ghost(cpu);
     for (uint32_t slot = 0; slot < car_count; ++slot)
     {
         const uint32_t car_ptr = cpu.rd32(0x4e3f38u + slot * 4u);
-        if (!valid_race_ptr(car_ptr, 0x440u)) continue;
+        if (!valid_race_ptr(car_ptr, time_attack ? 0x894u : 0x440u)) continue;
+        // 0x69ca0 identifies the ghost by this flag, independent of its slot.
+        if (time_attack && cpu.rd32(car_ptr + 0x890) == 1) continue;
 
         std::array<float, 16> m{};
         bool finite_mat = true;
