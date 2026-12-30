@@ -81,6 +81,7 @@ struct Config
     const wchar_t* title = L"Native game";
     const wchar_t* wordmark = L"GAME";
     const wchar_t* subtitle = L"NATIVE";
+    unsigned close_launcher_code = 0; // Optional game exit status requesting a clean launcher shutdown.
     const wchar_t* disc_prompt = L"Choose your game disc image";
     const wchar_t* disc_filter = L"Disc images (*.iso)\0*.iso\0All files\0*.*\0";
     const wchar_t* binding_hint = L"Options";

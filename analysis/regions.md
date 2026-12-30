@@ -1,9 +1,11 @@
 # Sega GT Online disc support
 
-Select a European, US or Japanese Xbox ISO in the launcher. Any one disc works on its own.
+Select a European, US or Japanese Xbox ISO, compact XISO or extracted `default.xbe` in the launcher.
+For an extracted disc, keep the full directory tree next to `default.xbe`. The executable
+alone does not include the game assets. The same region and executable checks apply to all formats.
 US discs need v1.80 or later. Japanese discs need the newest release.
 If you have an older build, [update the game](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest) first.
-The runtime reads the image without modifying it. The launcher language, speedometer
+The runtime reads the selected game files in place without modifying them. The launcher language, speedometer
 units and save location remain the player's settings when changing discs.
 
 | Xbox release | default.xbe bytes | Verified reference SHA-256 |
@@ -47,7 +49,8 @@ restores that order and the European names. The launcher language still selects 
 
 From the source directory, run `python tools/smoke_test.py path/to/europe.iso path/to/usa.iso path/to/japan.iso`.
 This stages a standalone executable, checks Official Events results and boots
-each image through its first game frame. Any image can be tested alone.
+each disc through its first game frame. Each argument can also be the path to an
+extracted `default.xbe`. Any disc can be tested alone.
 
 Developers with the reference executables can run
 `python tools/region_data.py original/default.xbe --us path/to/us/default.xbe --jp path/to/jp/default.xbe`

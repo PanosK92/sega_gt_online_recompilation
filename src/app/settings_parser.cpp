@@ -30,6 +30,7 @@ constexpr BoolGameplayKey gameplay_bool_keys[]{
     {"shop_car_comparison", &GameplaySettings::shop_car_comparison},
     {"garage_sorting_favourites", &GameplaySettings::garage_sorting_favourites},
     {"quick_race_retry", &GameplaySettings::quick_race_retry},
+    {"show_exit_to_desktop", &GameplaySettings::show_exit_to_desktop},
     {"custom_single_race_opponents", &GameplaySettings::custom_single_race_opponents},
     {"unrestricted_upgrades", &GameplaySettings::unrestricted_upgrades},
     {"remove_speed_limit", &GameplaySettings::remove_speed_limit},

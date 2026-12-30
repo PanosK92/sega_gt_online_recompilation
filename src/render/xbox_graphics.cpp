@@ -1001,6 +1001,8 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
                 sgt::host::draw_shop_paint_overlay(f.renderer, qol_ov, ov_alpha);
             }
         }
+        if (f.graphics.qol && !f.graphics.is_photo_active())
+            f.graphics.qol->draw_exit();
         if (f.graphics.paint_studio)
         {
             f.graphics.paint_studio->draw_overlay(f.renderer, f.graphics.is_photo_active());

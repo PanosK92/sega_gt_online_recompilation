@@ -996,6 +996,12 @@ int run(const Config& config)
                 {
                     if (closing)
                         break;
+                    if (child.kind == ChildKind::game && code && unsigned(code) == config.close_launcher_code)
+                    {
+                        if (dirty) persist();
+                        if (!dirty) break;
+                        continue;
+                    }
                     dropdown = {};
                     status_text = msg;
                     status_color = code == 0 ? k_good : k_danger;
@@ -1267,7 +1273,7 @@ int run(const Config& config)
                     else if (pt_in(browse_btn, mx, my) && !child.active())
                     {
                         static const SDL_DialogFileFilter filters[] = {
-                            {"Xbox disc images", "iso;xiso"},
+                            {"Xbox disc images or extracted default.xbe", "iso;xiso;xbe"},
                             {"All files", "*"},
                         };
                         SDL_ShowOpenFileDialog(on_disc_picked, &dialog_state, window, filters, 2, nullptr, false);

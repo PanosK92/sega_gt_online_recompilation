@@ -239,6 +239,7 @@ void XboxQol::sample_host(const std::array<uint8_t, 18>& port0_report, bool wind
         settings.shop_comparison = host::renderer_qol(renderer, "shop_car_comparison");
         settings.goods_360 = host::renderer_goods_preview_360_rotation(renderer);
         settings.garage_sort = host::renderer_qol(renderer, "garage_sorting_favourites");
+        settings.show_exit_to_desktop = host::renderer_qol(renderer, "show_exit_to_desktop");
         settings.remember_menus = host::renderer_qol(renderer, "remember_menu_selections");
         settings.custom_single_race_opponents = host::renderer_qol(renderer, "custom_single_race_opponents");
         settings.enable_online_prize_cars = host::renderer_enable_online_prize_cars(renderer);
@@ -269,7 +270,7 @@ void XboxQol::sample_host(const std::array<uint8_t, 18>& port0_report, bool wind
     if (active_input || (paint_studio && paint_studio->is_open())) last_activity_ms = now;
 
     // 1. Car-scene Idle UI fade (Main Menu, Career Garage, My Garage, New Car Shop, Dealer Sell).
-    const bool idle_screen = !automated && settings.hide_idle_ui && focused &&
+    const bool idle_screen = !automated && !confirm_exit && settings.hide_idle_ui && focused &&
                              idle_eligible_ms && (now - idle_eligible_ms <= k_active_window_ms);
     if (!idle_screen)
     {
@@ -476,6 +477,98 @@ void XboxQol::mask_guest_input(unsigned port, std::array<uint8_t, 18>& report)
     }
 }
 
+bool XboxQol::confirming_exit() const
+{
+    std::lock_guard guard(lock);
+    return confirm_exit;
+}
+
+// Both menus leave Y free. Keep their original indexed choices and Paint Studio's X intact.
+void XboxQol::update_exit(Cpu& c, ExitMenu menu)
+{
+    std::lock_guard guard(lock);
+    const auto port = c.rd32(0x5240e0);
+    if (port >= 4 || c.rd32(0x62ed70) || (paint_studio && paint_studio->is_open()))
+        menu = ExitMenu::hidden;
+    if (menu != exit_menu)
+        confirm_exit = false;
+    exit_menu = menu;
+    if (menu == ExitMenu::hidden) return;
+
+    // 0x176660 reads the mapped player's new presses. Consume the confirm
+    // and back edges so 0x98cf0 and 0x98d50 cannot also change menus.
+    const uint32_t address = 0x62ed50 + 4 * port;
+    const auto pressed = c.rd32(address);
+    constexpr uint32_t y = 0x10, back = 0x802, accept = 0x401;
+    if (!settings.show_exit_to_desktop)
+    {
+        // Closing the prompt via the launcher must not also select a menu item.
+        if (confirm_exit) c.wr32(address, pressed & ~(accept | back));
+        confirm_exit = false;
+        exit_menu = ExitMenu::hidden;
+        return;
+    }
+    if (!confirm_exit && !(pressed & y)) return;
+
+    c.wr32(address, pressed & ~(accept | back));
+    if (pressed & back)
+        confirm_exit = false;
+    else if (pressed & y)
+        confirm_exit = !confirm_exit;
+    else if (pressed & accept)
+        exit_to_desktop = true;
+}
+
+void XboxQol::draw_exit() const
+{
+    ExitMenu menu;
+    bool confirming;
+    float alpha;
+    {
+        std::lock_guard guard(lock);
+        if (exit_menu == ExitMenu::hidden || overlay.ui_alpha <= 0.01f) return;
+        menu = exit_menu;
+        confirming = confirm_exit;
+        alpha = overlay.ui_alpha;
+    }
+
+    const auto button = [&](float x, float y, unsigned bit, const char16_t* key, const char16_t* text, float anchor)
+    {
+        if (host::active_prompt_style == host::PromptStyle::keyboard)
+        {
+            const SDL_FRect cap{x, y, 18.f, 18.f};
+            SDL_SetRenderDrawColor(renderer, 255, 190, 53, Uint8(alpha * 255));
+            host::render_ui_fill(renderer, &cap, anchor);
+            const float width = host::modern_text_width(renderer, key, 13.f);
+            host::modern_text(renderer, key, x + (18.f - width) / 2.f, y, 13.f, 0x14191f, alpha, anchor);
+        }
+        else
+        {
+            host::draw_controller_icon(renderer, {x - 1.f, y - 1.f, 20.f, 20.f}, bit, alpha, anchor);
+        }
+        host::modern_text(renderer, text, x + 25.f, y, 13.f, 0xffffff, alpha, anchor);
+    };
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    if (!confirming)
+    {
+        // The original Career EXIT row goes back to mode selection. Keep the
+        // desktop action separate, above the menu and opposite Paint Studio.
+        host::modern_panel(renderer, {12, 3, 156, 26}, false, alpha, 0);
+        button(18, 7, 16, u"I", u"EXIT TO DESKTOP", 0);
+        return;
+    }
+
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, Uint8(alpha * 145));
+    SDL_RenderFillRect(renderer, nullptr);
+    host::modern_panel(renderer, {176, 181, 288, 118}, false, alpha);
+    host::modern_text(renderer, u"Exit to desktop?", 194, 194, 19, 0xffffff, alpha);
+    const auto message = menu == ExitMenu::career ? u"Unsaved career progress will be lost." : u"The game and launcher will close.";
+    host::modern_text(renderer, message, 194, 225, 13, 0xdbe5ee, alpha);
+    button(194, 263, 1, u"J", u"Exit", 320);
+    button(320, 263, 2, u"K", u"Cancel", 320);
+}
+
 void XboxQol::set_action_prompt(const char* action_tag, bool active, uint64_t now_ms)
 {
     std::lock_guard guard(lock);
@@ -552,6 +645,7 @@ void XboxQol::refresh_overlay_locked(uint64_t now)
     const std::string btn_lbrb = prompt_label("LB/RB", "L1/R1", "Q/E");
     const std::string btn_ltrt = prompt_label("LT/RT", "L2/R2", "Z/C");
 
+    if (confirm_exit) return;
     if (in_showroom_controls && settings.showroom_inspect)
     {
         overlay.hint = "[" + btn_x + "] " + (turntable_paused ? "Resume" : "Pause") +
@@ -602,6 +696,12 @@ void XboxQol::refresh_overlay_locked(uint64_t now)
 void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom, uint32_t unused_showroom, std::ostream& log)
 {
     const uint64_t now = SDL_GetTicks();
+
+    if (c.eip == 0x71b40) // Main menu accepts input only in phase 5.
+    {
+        update_exit(c, c.rd32(c.r[1] + 0x10) == 5 ? ExitMenu::main : ExitMenu::hidden);
+        return;
+    }
 
     // 1. Goods 360-degree continuous preview rotation.
     if (c.eip == 0x97ca0)
@@ -1248,6 +1348,7 @@ void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom
         }
         const uint32_t hub = c.r[1];
         const bool hub_ready = (c.rd32(hub + 0x20u) == 17 && !c.rd8(hub + 0x12u));
+        update_exit(c, hub_ready ? ExitMenu::career : ExitMenu::hidden);
         if (hub_ready)
         {
             std::lock_guard guard(lock);

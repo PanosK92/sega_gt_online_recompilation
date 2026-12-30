@@ -1370,6 +1370,8 @@ void XboxGraphics::present_interp_display(bool blank, std::ostream& log)
                 sgt::host::draw_shop_paint_overlay(g.renderer, qol_ov, ov_alpha);
             }
         }
+        if (g.qol && !g.is_photo_active())
+            g.qol->draw_exit();
         if (g.paint_studio)
         {
             g.paint_studio->draw_overlay(g.renderer, g.is_photo_active());

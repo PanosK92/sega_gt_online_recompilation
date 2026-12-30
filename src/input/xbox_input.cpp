@@ -278,6 +278,7 @@ void XboxInput::player_feedback(Cpu& c)
 
 void XboxInput::sample()
 {
+    const bool exit_prompt = qol && qol->confirming_exit();
     std::unique_lock guard(lock);
     if (renderer)
     {
@@ -398,14 +399,21 @@ void XboxInput::sample()
         }
         if (i == 0 && photo_mode)
         {
-            photo_mode->sample_gamepad(report, focused);
+            photo_mode->sample_gamepad(report, focused && !exit_prompt);
             photo_mode->mask_guest_input(report);
         }
         if (i == 0 && paint_studio)
         {
             const bool photo_active = photo_mode && photo_mode->is_active();
-            paint_studio->sample_gamepad(report, focused, photo_active);
+            paint_studio->sample_gamepad(report, focused && !exit_prompt, photo_active);
             paint_studio->mask_guest_input(report, photo_active);
+        }
+        if (exit_prompt)
+        {
+            // Only Start, Back, A, B and Y belong to the desktop confirmation.
+            report[0] &= 0x30;
+            report[4] = 0;
+            std::fill(report.begin() + 6, report.end(), 0);
         }
         if (report != pad.report) { pad.report = report; ++pad.packet; }
     }

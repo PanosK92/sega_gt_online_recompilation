@@ -121,6 +121,9 @@ public:
 
     // Guest observer entry points (emulation thread).
     void observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom, uint32_t unused_showroom, std::ostream& log);
+    bool confirming_exit() const;
+    void draw_exit() const;
+    bool exit_to_desktop = false; // Set by the game thread, read by the host after it joins.
     void sync_speed_limit(Cpu& c);
     void on_new_career_initialized(Cpu& c, const std::function<void(uint16_t)>& init_stock_car, std::ostream& log);
 
@@ -203,6 +206,7 @@ private:
         bool goods_360 = false;
         bool garage_sort = false;
         bool remember_menus = false;
+        bool show_exit_to_desktop = true;
         bool custom_single_race_opponents = false;
         bool enable_online_prize_cars = true;
         bool enable_online_upgrade_parts = true;
@@ -312,6 +316,10 @@ private:
     // Transient prompts & overlay cache.
     uint64_t unused_prompt_ms = 0;
     uint64_t retry_prompt_ms = 0;
+    enum class ExitMenu { hidden, main, career };
+    void update_exit(Cpu& c, ExitMenu menu);
+    ExitMenu exit_menu = ExitMenu::hidden;
+    bool confirm_exit = false;
     XboxQolOverlay overlay;
 
     // Quick Battle Single Race custom opponents state (emulation thread).

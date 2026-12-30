@@ -2581,6 +2581,11 @@ struct Launcher
             CloseHandle(output);
             output = nullptr;
             KillTimer(window, 2);
+            if (code && code == cfg.close_launcher_code && !clearing && active_action.empty() && settings_window.empty())
+            {
+                DestroyWindow(window);
+                return;
+            }
             const bool was_action = !active_action.empty();
             const bool was_scan = active_action == "scan_textures";
             active_action.clear();

@@ -190,6 +190,7 @@ const Presentation presentation[]{
     {"game", "modern_controls", gameplay_section, L"Modern controls", "GT7 gamepad layout (RT gas, LT brake/reverse)"},
     {"game", "ps5_controller", gameplay_section, L"DualSense support", "Adaptive triggers, haptics and PS5 glass icons"},
     {"game", "save_backup_rotation", gameplay_section, L"Save backups", "Keep 3 rotating backups per save slot"},
+    {"game", "show_exit_to_desktop", mods_section, L"Exit to desktop", "Show a shortcut to close the game and launcher on the main menu and in the Sega GT 2002 garage"},
     {"game", "race_extra_laps", mods_section, L"Extra race laps", "Add extra laps to offline circuit races (Quick Battle, Chronicle, Career)"},
     {"game", "career_grid_size", mods_section, L"Career grid size", "More cars increase CPU and GPU load and can lower FPS. Excludes Drag Racing, Circuit Battle and Winding Road."},
     {"game", "career_prize_multiplier", mods_section, L"Career prize multiplier", "Multiply Career Official and Event race cash prizes (1x-3x)"},
@@ -1043,8 +1044,9 @@ Config configuration()
     config.title = L"Sega GT Online v" SGT_VERSION_WIDE;
     config.wordmark = L"SEGA GT";
     config.subtitle = L"ONLINE";
-    config.disc_prompt = L"Choose your European, US or Japanese Sega GT Online disc image";
-    config.disc_filter = L"Xbox disc images (*.iso)\0*.iso\0All files\0*.*\0";
+    config.close_launcher_code = exit_to_desktop_code;
+    config.disc_prompt = L"Choose your Sega GT Online disc image or extracted default.xbe";
+    config.disc_filter = L"Xbox disc images or extracted default.xbe\0*.iso;*.xiso;default.xbe\0All files\0*.*\0";
     config.binding_hint = wheel_setup_hint;
     config.cleanup_warning = L"Delete the entire cache, including saved games, replays, photos and settings? This cannot be undone.";
     config.cleanup_detail = L"The next launch restores support files and prepares assets from your disc.";
@@ -1098,9 +1100,9 @@ Config configuration()
         std::istringstream input(serialize(fields));
         auto config = parse_pc_settings(input, preferences());
         if (!std::filesystem::is_regular_file(config.iso))
-            throw std::runtime_error("Choose your European, US or Japanese Sega GT Online disc image first.");
+            throw std::runtime_error("Choose a Sega GT Online ISO, XISO or extracted default.xbe first.");
         auto exe = executable();
-        std::wstring command = quote(exe.wstring()) + L" --play";
+        std::wstring command = quote(exe.wstring()) + L" --play --launcher-child";
         for (const auto& f : fields)
             if (f.kind != Kind::action && !f.transient) command += L" --set " + quote(wide(f.section + "." + f.key + "=" + f.value));
         if (command.size() >= 32767)
@@ -1204,6 +1206,10 @@ int verify_launcher()
     if (music.category != sound_section || !music.opens_window || control_by_key("music_notice").category != sound_section ||
         ui.summary(music).empty() || ui.action_command("music_folder", view).find(L" --open-music-folder") == std::wstring::npos)
         throw std::runtime_error("The Sound section must explain and open the music folder");
+    const auto& exit_option = control_by_key("show_exit_to_desktop");
+    if (exit_option.kind != Kind::toggle || exit_option.initial != "true" || !exit_option.live ||
+        exit_option.category != mods_section || launch_settings({"game.show_exit_to_desktop=false"}).graphics.gameplay.show_exit_to_desktop)
+        throw std::runtime_error("Exit to desktop must be a live, default-on mod");
     const auto& christmas = control_by_key("christmas_mode");
     if (christmas.kind != Kind::toggle || christmas.initial != "false" || !christmas.restart ||
         christmas.live || christmas.category != mods_section || christmas.group != "restored_content")
@@ -1395,14 +1401,14 @@ int verify_launcher()
 #else
     parsed_args = split_command_line(command);
 #endif
-    if (parsed_args.size() != 2 + 2 * profile.size() || parsed_args[1] != L"--play")
+    if (parsed_args.size() != 3 + 2 * profile.size() || parsed_args[1] != L"--play" || parsed_args[2] != L"--launcher-child")
         throw std::runtime_error("Launcher failed to build the complete Play command");
     std::vector<std::string> overrides;
     for (size_t i = 0; i < profile.size(); ++i)
     {
         const auto& field = profile[i];
-        overrides.push_back(utf8(parsed_args[3 + 2 * i]));
-        if (parsed_args[2 + 2 * i] != L"--set" ||
+        overrides.push_back(utf8(parsed_args[4 + 2 * i]));
+        if (parsed_args[3 + 2 * i] != L"--set" ||
             overrides.back() != field.section + "." + field.key + "=" + field.value)
             throw std::runtime_error("Play command changed launcher field " + field.key);
     }

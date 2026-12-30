@@ -30,14 +30,22 @@ Maxing everything out on onboard graphics or an ancient PC will absolutely cause
 
 ## Quick Start
 
-**European, American (US) and Japanese Xbox ISOs are supported.** US discs need version 1.80 or later, and Japanese discs need the newest release. You only need one disc image. The launcher [detects the region automatically](analysis/regions.md).
+**European, American (US) and Japanese Xbox discs are supported.** US discs need version 1.80 or later, and Japanese discs need the newest release. You only need one copy of the game. The launcher [detects the region automatically](analysis/regions.md).
 
 1. **Download** the standalone executable from **[GitHub Releases](https://github.com/PanosK92/sega_gt_online_recompilation/releases/latest)**:
    - **Windows:** `sega_gt_online_windows.exe` — drop in any writable folder and run.
    - **Linux:** `sega_gt_online_linux` — `chmod +x sega_gt_online_linux` and run.
-2. **Select your legally owned Sega GT Online Xbox ISO** in the launcher and hit **Play**. Your ISO stays unchanged.
+2. **Select your Sega GT Online ISO, XISO or extracted `default.xbe`** in the launcher and hit **Play**. Use your own legally owned disc. For an extracted copy, keep all the game folders alongside `default.xbe`. The game reads them in place.
 3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
 4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** visual upgrades are off by default. Press **`Ctrl+G`** in game to flip them on or off live, or turn on **Graphics → Enhanced graphics** in the launcher to keep them on. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
+
+### Exit the game
+
+Choose **Exit to desktop** at the main menu or in the Sega GT 2002 career garage with **Y** on Xbox, **Triangle** on PlayStation or **I** on the keyboard. Confirm to close the game and launcher. Save your career first. The shortcut is on by default. You can hide it in **Mods → Exit to desktop**.
+
+The original **Exit** in Career still returns to the main menu. Closing just the game window returns to the launcher.
+
+On Linux, closing the launcher also closes the game or wheel calibration window it opened. If cache cleanup is in progress, the launcher waits for it to finish.
 
 ### Play your own music
 
@@ -48,8 +56,6 @@ The original Xbox game could play soundtracks ripped to the console's hard disk.
 3. Start the game, pause a race and press **Y** (Triangle, or `I` on a keyboard) for **Change BGM**. Pick your album under **Change Soundtrack**.
 
 The game reads the folder when it starts, up to 1,024 songs. Clearing the cache never touches it.
-
-On Linux, close the game window to return to the launcher. Closing the launcher also closes the game or wheel calibration window it opened. If cache cleanup is in progress, the launcher waits for it to finish.
 
 ---
 

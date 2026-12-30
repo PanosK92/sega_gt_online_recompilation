@@ -90,7 +90,7 @@ struct SdlLogBridge
     }
 };
 
-void run(const host::PcSettings& settings, std::ostream& log, bool verify_materials, bool verify_input, bool calibrate,
+bool run(const host::PcSettings& settings, std::ostream& log, bool verify_materials, bool verify_input, bool calibrate,
          const std::string& focus_control = {})
 {
     host::ensure_runtime_bundle();
@@ -128,12 +128,12 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
         host::GameInput input;
         const auto mode = SDL_getenv("SGT_VERIFY_WHEEL_SETUP");
         host::run_wheel_setup(r.get(), input, settings.graphics.wheel, focus_control, mode ? SDL_atoi(mode) : 0);
-        return;
+        return false;
     }
     if (verify_input)
     {
         verify_xbox_input(log);
-        return;
+        return false;
     }
     const auto& graphics = settings.graphics;
     host::apply_wheel_settings(graphics.wheel);
@@ -180,7 +180,7 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
     if (verify_materials)
     {
         host::verify_inferred_material_registry();
-        return;
+        return false;
     }
     std::array<SDL_JoystickID, 4> test_pads{};
     struct FeedbackProbe { bool rumble = false, pedals = false; } probe;
@@ -315,14 +315,16 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
                     host::toggle_window_fullscreen(window.get(), renderer.get());
                 continue;
             }
-            const bool photo_consumed = photo_mode.handle_event(event);
+            // In the exit dialog K cancels instead of opening Paint Studio.
+            const bool exit_prompt = xbox_qol.confirming_exit();
+            const bool photo_consumed = !exit_prompt && photo_mode.handle_event(event);
             if (photo_consumed && event.type != SDL_EVENT_KEY_UP &&
                 event.type != SDL_EVENT_GAMEPAD_BUTTON_UP &&
                 event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION)
             {
                 continue;
             }
-            const bool paint_consumed = paint_studio.handle_event(event, photo_mode.is_active());
+            const bool paint_consumed = !exit_prompt && paint_studio.handle_event(event, photo_mode.is_active());
             if (paint_consumed && event.type != SDL_EVENT_KEY_UP &&
                 event.type != SDL_EVENT_GAMEPAD_BUTTON_UP &&
                 event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION)
@@ -350,6 +352,7 @@ void run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
         }
     }
     game.get();
+    return xbox_qol.exit_to_desktop;
 }
 }
 
@@ -445,7 +448,8 @@ int main(int argc, char** argv)
         }
         std::vector<std::string> overrides;
         std::string focus_control;
-        for (int i = 2; i < argc; ++i)
+        const bool launcher_child = command == L"--play" && argc > 2 && arg_list[2] == L"--launcher-child";
+        for (int i = launcher_child ? 3 : 2; i < argc; ++i)
         {
             if (calibrate && arg_list[i] == L"--control" && i + 1 < argc)
             {
@@ -473,7 +477,8 @@ int main(int argc, char** argv)
             run_xbox(settings.iso, log, quit, XboxEntry::champion_final_check,
                      settings.graphics.aspect_ratio != host::AspectRatio::standard_4_3);
         }
-        else run(settings, log, verify_materials, verify_input, calibrate, focus_control);
+        else if (run(settings, log, verify_materials, verify_input, calibrate, focus_control) && launcher_child)
+            return host::exit_to_desktop_code;
         return 0;
     }
     catch (const host::RuntimeBundleError& error)
@@ -506,10 +511,10 @@ int main(int argc, char** argv)
         if (host::is_crash_dialog_enabled())
         {
 #ifdef _WIN32
-            MessageBoxW(nullptr, rl::wide(error.what()).c_str(), L"Sega GT Online \u2014 Unsupported Disc Image",
+            MessageBoxW(nullptr, rl::wide(error.what()).c_str(), L"Sega GT Online \u2014 Unsupported Game Files",
                         MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 #else
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sega GT Online - Unsupported Disc Image",
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sega GT Online - Unsupported Game Files",
                                      error.what(), nullptr);
 #endif
         }

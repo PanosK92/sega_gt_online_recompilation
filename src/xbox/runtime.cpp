@@ -3434,7 +3434,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         if (input && input->qol &&
             (c.eip == 0x2ee50 || c.eip == 0x2ef40 || c.eip == 0x2fa90 || c.eip == 0x33710 || c.eip == 0x376c0 || c.eip == 0x416ba || c.eip == 0x4bab0 || c.eip == 0x4bb98 || c.eip == 0x4bbcd ||
              c.eip == 0x4bf80 || c.eip == 0x4c7c0 ||
-             c.eip == 0x4dd80 || c.eip == 0x50650 || c.eip == 0x880b8 || c.eip == 0x895dd ||
+             c.eip == 0x4dd80 || c.eip == 0x50650 || c.eip == 0x71b40 || c.eip == 0x880b8 || c.eip == 0x895dd ||
              c.eip == 0x8b5d1 || c.eip == 0x8b631 ||
              c.eip == 0x8b6c6 || c.eip == 0x8cd60 || c.eip == 0x8d120 || c.eip == 0x8d4c5 ||
              c.eip == 0x8d6eb || c.eip == 0x8e6fa || c.eip == 0x91dc0 || c.eip == 0x97ca0 ||
@@ -3593,6 +3593,11 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         }
         if (!threads.schedule(c, dispatch_time, interrupted.has_value())) break;
         if (quit.load(std::memory_order_relaxed) || (verify_boot && completed_frame)) return;
+        if (input && input->qol && input->qol->exit_to_desktop)
+        {
+            log << "Exit game and launcher requested from the menu.\n";
+            return;
+        }
         if (c.eip == unwind_return)
         {
             unwind_frame(c, unwinds);

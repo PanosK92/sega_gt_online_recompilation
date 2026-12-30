@@ -62,6 +62,7 @@ struct GameplaySettings
     bool shop_car_comparison = true;
     bool garage_sorting_favourites = true;
     bool quick_race_retry = true;
+    bool show_exit_to_desktop = true;
     bool custom_single_race_opponents = false;
     bool unrestricted_upgrades = false;
     bool remove_speed_limit = false;

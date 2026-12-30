@@ -33,6 +33,7 @@ constexpr GameplayBoolProp gameplay_bool_props[]{
     {"sgt.shop_car_comparison", &GameplaySettings::shop_car_comparison},
     {"sgt.garage_sorting_favourites", &GameplaySettings::garage_sorting_favourites},
     {"sgt.quick_race_retry", &GameplaySettings::quick_race_retry},
+    {"sgt.show_exit_to_desktop", &GameplaySettings::show_exit_to_desktop},
     {"sgt.custom_single_race_opponents", &GameplaySettings::custom_single_race_opponents},
     {"sgt.unrestricted_upgrades", &GameplaySettings::unrestricted_upgrades},
     {"sgt.remove_speed_limit", &GameplaySettings::remove_speed_limit},

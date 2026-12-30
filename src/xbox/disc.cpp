@@ -1,5 +1,6 @@
 #include "xbox/runtime.h"
 #include "xbox/disc.h"
+#include "app/package_paths.h"
 #include <algorithm>
 #ifdef _WIN32
 #include <windows.h>
@@ -16,6 +17,21 @@
 
 namespace
 {
+bool same_name(std::string_view a, std::string_view b)
+{
+#ifdef _WIN32
+    return a.size() == b.size() && !_strnicmp(a.data(), b.data(), a.size());
+#else
+    return a.size() == b.size() && !strncasecmp(a.data(), b.data(), a.size());
+#endif
+}
+
+std::string disc_name(const std::filesystem::path& path)
+{
+    const auto name = path.filename().u8string();
+    return {name.begin(), name.end()};
+}
+
 uint32_t word(const uint8_t* data)
 {
     uint32_t value;
@@ -133,7 +149,18 @@ std::string sha256(const std::vector<uint8_t>& data)
 
 XboxDisc::XboxDisc(const std::filesystem::path& path) : input(path, std::ios::binary | std::ios::ate)
 {
-    if (!input || input.tellg() < 0) throw XboxDiscError("Cannot open the selected disc image");
+    if (!input || input.tellg() < 0) throw XboxDiscError("Cannot open the selected disc image or default.xbe");
+    if (same_name(disc_name(path), "default.xbe"))
+    {
+        if (sgt::host::is_redirected_entry(path))
+            throw XboxDiscError("Choose default.xbe directly in the extracted game folder.");
+        length = uint64_t(input.tellg());
+        if (length > UINT32_MAX) throw XboxDiscError("Invalid default.xbe size.");
+        extracted_paths = {std::filesystem::absolute(path).parent_path(), path};
+        extracted_files.emplace(1, std::move(input));
+        root = {"", 0, 0, 16};
+        return;
+    }
     length = uint64_t(input.tellg());
     constexpr uint64_t descriptor_offset = 32ull * 2048;
     // Sector-zero XISO, full Redump Original Xbox (XGD1), and XGD2/XGD3 partition offsets.
@@ -161,12 +188,12 @@ XboxDisc::XboxDisc(const std::filesystem::path& path) : input(path, std::ios::bi
             if (!std::memcmp(magic.data(), "CISO", 4))
                 throw XboxDiscError("Compressed Xbox images (.cci/.cso) are not supported. Decompress to an .iso or .xiso.iso first.");
             if (!std::memcmp(magic.data(), "XBEH", 4))
-                throw XboxDiscError("Select the Xbox disc image (.iso), not an extracted default.xbe file.");
+                throw XboxDiscError("Select default.xbe in the root of the extracted Sega GT Online disc.");
             if (!std::memcmp(magic.data(), "PK\x03\x04", 4) || !std::memcmp(magic.data(), "7z\xBC\xAF", 4) ||
                 !std::memcmp(magic.data(), "Rar!", 4))
-                throw XboxDiscError("The selected file is a compressed archive. Extract the Xbox .iso first.");
+                throw XboxDiscError("The selected file is a compressed archive. Extract the disc image or the complete game folder first.");
         }
-        throw XboxDiscError("Unrecognized Xbox disc image (no Xbox game partition found). Select a standard Xbox .iso or .xiso.iso image.");
+        throw XboxDiscError("Unrecognized Xbox disc image (no Xbox game partition found). Select an Xbox ISO, XISO or extracted default.xbe.");
     }
     std::memcpy(&timestamp, descriptor.data() + 28, sizeof(timestamp));
     root = {"", word(descriptor.data() + 20), word(descriptor.data() + 24), 16};
@@ -174,20 +201,61 @@ XboxDisc::XboxDisc(const std::filesystem::path& path) : input(path, std::ios::bi
 
 void XboxDisc::read(const DiscEntry& file, uint32_t offset, void* out, uint32_t bytes)
 {
+    if (uint64_t(offset) + bytes > file.size)
+        throw std::runtime_error("Xbox disc entry out of bounds");
+    if (!extracted_paths.empty())
+    {
+        auto& stream = extracted_files.try_emplace(file.sector, extracted_paths.at(file.sector), std::ios::binary).first->second;
+        if (!stream.seekg(offset).read(static_cast<char*>(out), bytes))
+            throw XboxDiscError("Cannot read extracted game file " + file.name + ". Check the disc extraction.");
+        return;
+    }
     const uint64_t base = partition_offset + uint64_t(file.sector) * 2048;
-    if (uint64_t(offset) + bytes > file.size || base + file.size > length)
+    if (base + file.size > length)
         throw std::runtime_error("Xbox disc entry out of bounds");
     if (bytes) read_at(input, base + offset, out, bytes);
+}
+
+std::vector<DiscEntry> XboxDisc::list_extracted(const DiscEntry& directory)
+{
+    // Index actual entries once. Never append guest-provided path components to a host path.
+    std::vector<DiscEntry> entries;
+    try
+    {
+        // Always verify the exact file selected, including on case-sensitive filesystems.
+        if (directory.sector == 0)
+            entries.push_back({disc_name(extracted_paths[1]), 1, uint32_t(length), 0x80});
+        for (const auto& item : std::filesystem::directory_iterator(extracted_paths.at(directory.sector)))
+        {
+            const auto name = disc_name(item.path());
+            if (directory.sector == 0 && same_name(name, "default.xbe")) continue;
+            if (sgt::host::is_redirected_entry(item.path())) continue;
+            const bool dir = item.is_directory();
+            if (!dir && !item.is_regular_file()) continue;
+            const auto size = dir ? 0 : item.file_size();
+            if (size > UINT32_MAX || name.size() > 255) continue;
+            entries.push_back({name, uint32_t(extracted_paths.size()), uint32_t(size), uint8_t(dir ? 16 : 0x80)});
+            extracted_paths.push_back(item.path());
+        }
+    }
+    catch (const std::filesystem::filesystem_error&)
+    {
+        throw XboxDiscError("Cannot read the extracted game folder. Check its contents and permissions.");
+    }
+    std::sort(entries.begin(), entries.end(), [](const DiscEntry& a, const DiscEntry& b) { return a.name < b.name; });
+    return entries;
 }
 
 std::vector<DiscEntry> XboxDisc::list(const DiscEntry& directory)
 {
     if (!directory.directory() || directory.size > 16 * 1024 * 1024)
         throw std::runtime_error("Invalid Xbox disc directory");
-    if (!directory.size) return {};
+    if (!directory.size && extracted_paths.empty()) return {};
     const uint64_t key = (uint64_t(directory.sector) << 32) | directory.size;
     if (const auto cached = directory_cache.find(key); cached != directory_cache.end())
         return cached->second;
+    if (!extracted_paths.empty())
+        return directory_cache.emplace(key, list_extracted(directory)).first->second;
     std::vector<uint8_t> data(directory.size);
     read(directory, 0, data.data(), directory.size);
     std::vector<uint32_t> pending{0};
@@ -230,11 +298,7 @@ std::optional<DiscEntry> XboxDisc::find(std::string_view path, DiscEntry directo
             if (!directory.directory()) return {};
             auto entries = list(directory);
             auto entry = std::find_if(entries.begin(), entries.end(), [&](const DiscEntry& item) {
-#ifdef _WIN32
-                return item.name.size() == part.size() && !_strnicmp(item.name.c_str(), part.data(), part.size());
-#else
-                return item.name.size() == part.size() && !strncasecmp(item.name.c_str(), part.data(), part.size());
-#endif
+                return same_name(item.name, part);
             });
             if (entry == entries.end()) return {};
             directory = *entry;
@@ -285,6 +349,15 @@ XboxExecutable XboxDisc::executable()
     });
     if (verified == releases.end())
         throw XboxDiscError("Unsupported default.xbe (SHA-256: " + raw_hash + "). Select the European, US or Japanese Sega GT Online disc.");
+    if (!extracted_paths.empty())
+    {
+        for (const char* asset : {"afs/common.afs", "afs/game01.afs", "adx/race08.adx", "aix/open.aix", "movie/gt_op.sfd"})
+        {
+            const auto file = find(asset, root);
+            if (!file || file->directory() || !file->size)
+                throw XboxDiscError(std::string("Missing ") + asset + ". Extract the entire disc and keep its folders beside default.xbe.");
+        }
+    }
     // Keep guest certificate flags identical across unmodified Redump and patched XISOs.
     std::memcpy(xbe.data() + 0x0220, &verified->allowed_media, sizeof(verified->allowed_media));
     std::memcpy(xbe.data() + 0x0224, &verified->game_region, sizeof(verified->game_region));
