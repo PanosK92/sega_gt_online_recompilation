@@ -39,12 +39,14 @@ constexpr BoolGameplayKey gameplay_bool_keys[]{
     {"all_cars_buyable", &GameplaySettings::all_cars_buyable},
     {"randomize_car_prices", &GameplaySettings::randomize_car_prices},
     {"remember_menu_selections", &GameplaySettings::remember_menu_selections},
-    {"ps5_controller_prompts", &GameplaySettings::ps5_controller_prompts},
+    {"automatic_controller_prompts", &GameplaySettings::automatic_controller_prompts},
     {"showroom_inspection_controls", &GameplaySettings::showroom_inspection_controls},
     {"grounded_road_markings", &GameplaySettings::grounded_road_markings},
     {"save_backup_rotation", &GameplaySettings::save_backup_rotation},
     {"enable_unused_cars", &GameplaySettings::enable_unused_cars},
     {"christmas_mode", &GameplaySettings::christmas_mode},
+    {"unlock_everything", &GameplaySettings::unlock_everything},
+    {"unlimited_money", &GameplaySettings::unlimited_money},
     {"enable_online_prize_cars", &GameplaySettings::enable_online_prize_cars},
     {"enable_online_upgrade_parts", &GameplaySettings::enable_online_upgrade_parts},
     {"hide_car_scene_ui_on_idle", &GameplaySettings::hide_car_scene_ui_on_idle},
@@ -249,6 +251,9 @@ bool parse_game_only_setting(ParseState& s, std::string key, const std::string& 
         s.result.online_name = raw_value;
         return true;
     }
+    if (key == "unlocked_season")
+        return parse_choice_setting(s, key, value, {"current", "first", "champion"}, game.unlocked_season,
+                                    "unlocked_season must be current, first or champion");
     if (key == "randomize_prize_cars")
         return parse_choice_setting(s, key, value, {"off", "shuffle", "any"}, game.randomize_prize_cars, "randomize_prize_cars must be off, shuffle or any");
     if (key == "randomize_official_events")
@@ -396,8 +401,8 @@ bool parse_game_only_setting(ParseState& s, std::string key, const std::string& 
     // Legacy key aliases.
     if (key == "garage_idle_hide_ui")
         key = "hide_car_scene_ui_on_idle";
-    else if (key == "automatic_controller_prompts")
-        key = "ps5_controller_prompts";
+    else if (key == "ps5_controller_prompts")
+        key = "automatic_controller_prompts";
 
     for (const auto& entry : gameplay_bool_keys)
     {
@@ -566,7 +571,7 @@ void finalize_settings(ParseState& s, bool migrate)
         gfx.aspect_ratio = s.legacy_ultrawide ? AspectRatio::ultrawide_21_9
                          : s.legacy_widescreen ? AspectRatio::wide_16_9 : AspectRatio::standard_4_3;
     if (s.ps5_controller >= 0)
-        game.ps5_haptics = game.ps5_controller_prompts = (s.ps5_controller == 1);
+        game.ps5_haptics = (s.ps5_controller == 1);
 
     // Merged controls drive their grouped passes unless a legacy file sets a sub-key explicitly.
     gfx.fxaa = false;
@@ -662,8 +667,8 @@ void migrate_settings_file(const std::filesystem::path& path, const PcSettings& 
     values["game.aspect_ratio"] = std::to_string(static_cast<int>(result.graphics.aspect_ratio));
     values["game.skip_intro"] = result.skip_intro ? "true" : "false";
     values["game.developer_cheats"] = result.developer_cheats ? "true" : "false";
-    values["game.ps5_controller"] =
-        (result.graphics.gameplay.ps5_controller_prompts && result.graphics.gameplay.ps5_haptics) ? "true" : "false";
+    values["game.ps5_controller"] = result.graphics.gameplay.ps5_haptics ? "true" : "false";
+    values["game.automatic_controller_prompts"] = result.graphics.gameplay.automatic_controller_prompts ? "true" : "false";
 
     std::istringstream defaults(settings_defaults);
     std::string updated;

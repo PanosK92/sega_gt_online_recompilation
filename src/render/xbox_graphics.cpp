@@ -782,9 +782,7 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
             f.mirror = sgt::host::renderer_graphics_upgrades(f.renderer);
             f.graphics.high_quality_fonts = SDL_GetBooleanProperty(SDL_GetRendererProperties(f.renderer), "sgt.high_quality_fonts", true);
             f.anisotropic_filtering = sgt::host::renderer_anisotropic_filtering(f.renderer);
-            f.graphics.playstation_prompts = sgt::host::active_prompt_style == sgt::host::PromptStyle::playstation &&
-                                             sgt::host::renderer_qol(f.renderer, "modern_controls") &&
-                                             sgt::host::renderer_qol(f.renderer, "ps5_controller_prompts");
+            f.graphics.automatic_controller_prompts = sgt::host::renderer_qol(f.renderer, "automatic_controller_prompts");
             f.road_paint = sgt::host::renderer_qol(f.renderer, "grounded_road_markings");
             f.pbr = sgt::host::renderer_pbr(f.renderer);
             f.graphics.use_ibl = sgt::host::renderer_ibl(f.renderer);
@@ -838,7 +836,13 @@ void XboxGraphics::present(Cpu& cpu, uint32_t address, std::ostream& log)
         if (f.graphics.prompt_asset_id)
         {
             if (verify_gameplay_camera)
-                f.log << "Original Xbox sprite " << f.graphics.prompt_asset_id << " bound the native PlayStation button texture.\n" << std::flush;
+            {
+                const auto style = f.graphics.sprite_prompt_style;
+                const char* name = style == sgt::host::PromptStyle::playstation ? "PlayStation"
+                                 : style == sgt::host::PromptStyle::nintendo ? "Switch" : "Xbox";
+                f.log << "Original Xbox sprite " << f.graphics.prompt_asset_id << " bound the native "
+                      << name << " button texture.\n" << std::flush;
+            }
             f.graphics.prompt_asset_id = 0;
         }
         const auto limit = f.previous_limit;

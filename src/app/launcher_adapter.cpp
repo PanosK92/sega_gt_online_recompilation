@@ -1,5 +1,7 @@
 #include "app/package_paths.h"
 #include "app/launcher_adapter.h"
+#include "app/launcher_gamepad.h"
+#include "app/frontend_shortcuts.h"
 #include "app_version.h"
 #include "audio/music_folder.h"
 #include "render/frame_generation.h"
@@ -105,6 +107,7 @@ enum Section
     camera_section,
     gameplay_section,
     mods_section,
+    cheats_section,
     interface_section,
     sound_section,
     online_section,
@@ -113,19 +116,20 @@ enum Section
     section_count
 };
 
-const wchar_t* section_names[section_count]{L"Display", L"Graphics", L"Camera",   L"Gameplay", L"Mods",
+const wchar_t* section_names[section_count]{L"Display", L"Graphics", L"Camera",   L"Gameplay", L"Mods", L"Cheats",
                                             L"Interface", L"Sound", L"Online", L"Wheel", L"Maintenance"};
 const wchar_t* section_notes[section_count]{L"Display mode, frame rate and upscaling",
                                             L"Visual upgrades are in development. Press Ctrl+G to compare in game.",
                                             L"Field of view, chase camera and driving views",
                                             L"Driving, rivals and quality of life",
                                             L"Optional rule changes that alter original Xbox gameplay",
+                                            L"Unlocks, Career money and race shortcuts",
                                             L"Language, fonts and menus",
                                             L"Play your own music in the game",
                                             L"LAN and multiplayer",
                                             L"Steering wheel, pedals and shifter",
                                             L"Package cleanup"};
-const wchar_t* section_icons[section_count]{L"\xE7F4", L"\xE790", L"\xE722", L"\xE7FC", L"\xEA86",
+const wchar_t* section_icons[section_count]{L"\xE7F4", L"\xE790", L"\xE722", L"\xE7FC", L"\xEA86", L"\xE785",
                                             L"\xE771", L"\xE8D6", L"\xE774", L"\xE804", L"\xE90F"};
 
 const wchar_t* wheel_setup_hint = L"Wheel > Calibrate controls";
@@ -188,7 +192,8 @@ const Presentation presentation[]{
     {"game", "enable_online_upgrade_parts", gameplay_section, L"Online upgrade parts", "Rebalance 7 Xbox Live parts into Career Races with clearer names and descriptions"},
     {"game", "quick_race_retry", gameplay_section, L"Quick retry", "Retry offline races from results"},
     {"game", "modern_controls", gameplay_section, L"Modern controls", "GT7 gamepad layout (RT gas, LT brake/reverse)"},
-    {"game", "ps5_controller", gameplay_section, L"DualSense support", "Adaptive triggers, haptics and PS5 glass icons"},
+    {"game", "automatic_controller_prompts", gameplay_section, L"Automatic button prompts", "Match buttons to the active Xbox, PlayStation or Switch controller"},
+    {"game", "ps5_controller", gameplay_section, L"DualSense haptics", "Adaptive triggers and enhanced rumble"},
     {"game", "save_backup_rotation", gameplay_section, L"Save backups", "Keep 3 rotating backups per save slot"},
     {"game", "show_exit_to_desktop", mods_section, L"Exit to desktop", "Show a shortcut to close the game and launcher on the main menu and in the Sega GT 2002 garage"},
     {"game", "race_extra_laps", mods_section, L"Extra race laps", "Add extra laps to offline circuit races (Quick Battle, Chronicle, Career)"},
@@ -197,11 +202,14 @@ const Presentation presentation[]{
     {"game", "custom_single_race_opponents", mods_section, L"Handpick opponents", "Choose opponent cars and cosmetics in Single Race"},
     {"game", "enable_unused_cars", mods_section, L"Unreleased cars", "Unlock 11 cars under Opel and X. Likely placeholder prices are rebalanced to fit the Career economy. Six cars also join shuffled grids."},
     {"game", "christmas_mode", mods_section, L"Christmas mode", nullptr},
-    {"game", "unrestricted_upgrades", mods_section, L"Unrestricted upgrades", "Remove per-car Parts Shop locks (Weight Reduction, Bolt-on Turbo, Bugatti Veyron)"},
-    {"game", "remove_speed_limit", mods_section, L"Remove speed limit", "Remove the original 268 MPH (432 km/h) hard-coded top speed cap"},
-    {"game", "disable_parts_degradation", mods_section, L"No parts & tire wear", "Disable parts/tire wear and in-race failures to keep peak 100% performance"},
+    {"game", "unlock_everything", cheats_section, L"Unlock everything", "Open all car catalogs, upgrade tiers, Chronicle cars and Career stages"},
+    {"game", "unlimited_money", cheats_section, L"Unlimited money", "Keep Career funds at $9,999,999. Saving keeps the balance."},
+    {"game", "unlocked_season", cheats_section, L"Career season", "Choose the season for Official and Event races"},
+    {"game", "unrestricted_upgrades", cheats_section, L"Unrestricted upgrades", "Remove per-car Parts Shop locks (Weight Reduction, Bolt-on Turbo, Bugatti Veyron)"},
+    {"game", "remove_speed_limit", cheats_section, L"Remove speed limit", "Remove the original 268 MPH (432 km/h) hard-coded top speed cap"},
+    {"game", "disable_parts_degradation", cheats_section, L"No parts & tire wear", "Disable parts/tire wear and in-race failures to keep peak 100% performance"},
     {"game", "custom_paint_studio", mods_section, L"Custom paint studio", "Repaint owned cars in the Garage with custom colors and PBR finishes ($1,500 per respray)"},
-    {"game", "all_cars_buyable", mods_section, L"All cars buyable", "Make prize-only, stage-locked, Chronicle and Live cars buyable in their retail showrooms"},
+    {"game", "all_cars_buyable", cheats_section, L"All cars buyable", "Make prize-only, stage-locked, Chronicle and Live cars buyable in their retail showrooms"},
     {"game", "randomize_car_prices", mods_section, L"Randomize car prices", "Vary showroom and sell prices realistically (-35% to +40%) using the seed"},
     {"game", "randomize_prize_cars", mods_section, L"Randomize prize cars", "Shuffle the 31 Career prize cars across Official & Event races, or pick any retail car"},
     {"game", "randomize_official_events", mods_section, L"Randomize official events", "Randomize Career Official & circuit Event Race tracks (and optionally lap counts)"},
@@ -209,7 +217,7 @@ const Presentation presentation[]{
     {"game", "random_starter_car", mods_section, L"Random starter car", "Start a new Career already owning a random car (Starter tier <= $20k or Any car)"},
     {"game", "starting_cash", mods_section, L"Starting cash", "Whole dollars for a new Career ($0–$9,999,999). Original amount $13,000."},
     {"game", "randomizer_seed", mods_section, L"Randomizer seed", "Shared seed for price, prize, rival and starter car randomizers (blank = default)"},
-    {"game", "developer_cheats", mods_section, L"Race cheats", "F9 to finish, F10 to win after GO"},
+    {"game", "developer_cheats", cheats_section, L"Race cheats", "F9 to finish, F10 to win after GO"},
     {"game", "language", interface_section, L"Language", "Menu and audio language"},
     {"game", "high_quality_fonts", interface_section, L"HD fonts", "4x crisp UI text"},
     {"game", "speedometer_mph", interface_section, L"MPH speedometer", "Display speed in MPH instead of km/h"},
@@ -345,6 +353,11 @@ void present(Field& f, int index)
         f.depends_on = "force_feedback";
     if (f.key == "ai_difficulty")
         f.choices = {"auto", "1", "2", "3", "4", "5"};
+    if (f.key == "unlocked_season")
+    {
+        f.depends_on = "unlock_everything";
+        f.choices = {"current", "first", "champion"};
+    }
     if (f.key == "randomize_prize_cars")
         f.choices = {"off", "shuffle", "any"};
     if (f.key == "randomize_official_events")
@@ -968,16 +981,14 @@ void organize_settings(std::vector<Field>& fields)
           {"mirror_resolution_multiplier", "anisotropic_filtering", "volumetric_lighting", "gran_turismo_7_tonemapping", "bloom", "depth_of_field", "fidelityfx_cas"});
     group(camera_section, "camera_tuning", L"Camera tuning", L"Speed FOV, chase position, stiffness and cornering",
           {"camera_speed_fov", "camera_chase_distance", "camera_chase_height", "camera_chase_stiffness", "camera_look_to_apex"});
-    group(gameplay_section, "preferences", L"Driving preferences", L"Quick retry, DualSense and save backups",
-          {"quick_race_retry", "ps5_controller", "save_backup_rotation"});
+    group(gameplay_section, "preferences", L"Driving preferences", L"Quick retry, button prompts, DualSense and save backups",
+          {"quick_race_retry", "automatic_controller_prompts", "ps5_controller", "save_backup_rotation"});
     group(mods_section, "race_rules", L"Race rules", L"Laps, grid size, winnings and opponent selection",
           {"race_extra_laps", "career_grid_size", "career_prize_multiplier", "custom_single_race_opponents"});
     group(mods_section, "restored_content", L"Cars and parts", L"Xbox Live rewards, unreleased cars, Christmas mode and custom paint",
           {"enable_online_prize_cars", "enable_online_upgrade_parts", "enable_unused_cars", "christmas_mode", "custom_paint_studio"});
     group(mods_section, "career_randomizer", L"Career randomizer", L"Prices, prizes, events, rivals, starting cash and seed",
           {"randomize_car_prices", "randomize_prize_cars", "randomize_official_events", "randomize_career_rivals", "random_starter_car", "starting_cash", "randomizer_seed"});
-    group(mods_section, "cheats", L"Unlocks and cheats", L"Shop access, upgrades, speed limits, wear and race shortcuts",
-          {"all_cars_buyable", "unrestricted_upgrades", "remove_speed_limit", "disable_parts_degradation", "developer_cheats"});
     group(interface_section, "menus", L"Menus and showroom", L"Idle UI, garage sorting, inspection and previews",
           {"hide_car_scene_ui_on_idle", "garage_sorting_favourites", "showroom_inspection_controls", "goods_preview_360_rotation"});
     group(online_section, "network", L"Network settings", L"System Link multiplayer",
@@ -1035,6 +1046,26 @@ void organize_settings(std::vector<Field>& fields)
     folder.help = "Open the music folder next to the game and add MP3, FLAC, OGG, WAV or WMA songs. Folders become albums. The game reads new songs when it starts.";
     folder.live = folder.transient = true;
     fields.push_back(std::move(folder));
+
+    auto shortcut = [&](const char* key, const wchar_t* label, const wchar_t* button, const wchar_t* summary, const char* help)
+    {
+        Field f;
+        f.kind = Kind::action;
+        f.section = "launcher";
+        f.category = interface_section;
+        f.key = key;
+        f.label = label;
+        f.summary = summary;
+        f.help = help;
+        f.opens_window = f.transient = true;
+        f.action_label = button;
+        f.rank = rank++;
+        fields.push_back(std::move(f));
+    };
+    shortcut("add_to_steam", L"Add to Steam", L"Add", L"Exit Steam first. Adds the game to your last Steam account.",
+             "Start Sega GT Online from your Steam library with your saved settings. Your game stays in this folder.");
+    shortcut("direct_play", L"Create Play executable", L"Create", L"Start the game directly from LaunchBox or another frontend.",
+             "Create a small executable next to the game. Select it in your frontend to skip the launcher. Keep both files together.");
     refresh_settings(fields, nullptr);
 }
 
@@ -1078,14 +1109,17 @@ Config configuration()
         organize_settings(fields);
         return fields;
     };
-    config.action_command = [](const std::string& key, const std::vector<Field>&) {
-        if (key == "music_folder") return quote(executable().wstring()) + L" --open-music-folder";
+    const auto game = quote(wide(executable().u8string()));
+    config.action_command = [game](const std::string& key, const std::vector<Field>&) {
+        if (key == "music_folder") return game + L" --open-music-folder";
+        if (key == "add_to_steam") return game + L" --add-to-steam --show-result";
+        if (key == "direct_play") return game + L" --create-play-shortcut --show-result";
         if (key != "calibrate") throw std::runtime_error("Unknown launcher action " + key);
-        return quote(executable().wstring()) + L" --wheel-setup";
+        return game + L" --wheel-setup";
     };
-    config.binding_command = [](const Field& field, const std::vector<Field>&) {
+    config.binding_command = [game](const Field& field, const std::vector<Field>&) {
         if (field.section != "wheel") throw std::runtime_error("Unknown binding section");
-        return quote(executable().wstring()) + L" --wheel-setup --control " + quote(wide(field.key));
+        return game + L" --wheel-setup --control " + quote(wide(field.key));
     };
     config.binding_text = binding_text;
     config.save = [](const std::vector<Field>& fields)
@@ -1095,14 +1129,13 @@ Config configuration()
     config.segment_label = segment_label;
     config.summary = summary_of;
     config.slider_text = slider_text;
-    config.launch_command = [](const std::vector<Field>& fields)
+    config.launch_command = [game](const std::vector<Field>& fields)
     {
         std::istringstream input(serialize(fields));
         auto config = parse_pc_settings(input, preferences());
         if (!std::filesystem::is_regular_file(config.iso))
             throw std::runtime_error("Choose a Sega GT Online ISO, XISO or extracted default.xbe first.");
-        auto exe = executable();
-        std::wstring command = quote(exe.wstring()) + L" --play --launcher-child";
+        std::wstring command = game + L" --play --launcher-child";
         for (const auto& f : fields)
             if (f.kind != Kind::action && !f.transient) command += L" --set " + quote(wide(f.section + "." + f.key + "=" + f.value));
         if (command.size() >= 32767)
@@ -1160,7 +1193,10 @@ void save_wheel_settings(const WheelSettings& wheel)
 
 int run_launcher()
 {
-    return recompilation_launcher::run(configuration());
+    LauncherGamepads pads;
+    auto ui = configuration();
+    ui.gamepad = [&](bool active) { return pads.poll(active); };
+    return recompilation_launcher::run(ui);
 }
 
 int verify_launcher()
@@ -1168,6 +1204,7 @@ int verify_launcher()
     const auto ui = configuration();
     auto view = ui.restore();
     recompilation_launcher::validate(ui, view);
+    LauncherGamepads{}.verify();
     auto control_by_key = [&](const char* key) -> Field&
     {
         for (auto& f : view)
@@ -1210,6 +1247,17 @@ int verify_launcher()
     if (exit_option.kind != Kind::toggle || exit_option.initial != "true" || !exit_option.live ||
         exit_option.category != mods_section || launch_settings({"game.show_exit_to_desktop=false"}).graphics.gameplay.show_exit_to_desktop)
         throw std::runtime_error("Exit to desktop must be a live, default-on mod");
+    for (const auto* key : {"unlock_everything", "unlimited_money", "all_cars_buyable", "unrestricted_upgrades",
+                            "remove_speed_limit", "disable_parts_degradation", "developer_cheats"})
+    {
+        const auto& cheat = control_by_key(key);
+        if (cheat.category != cheats_section || cheat.kind != Kind::toggle || cheat.initial != "false" ||
+            !cheat.group.empty() || !visible_setting(view, cheat, false))
+            throw std::runtime_error(std::string("Missing opt-in Cheats toggle for ") + key);
+    }
+    const auto& season = control_by_key("unlocked_season");
+    if (season.category != cheats_section || season.initial != "current" || season.depends_on != "unlock_everything")
+        throw std::runtime_error("Career season must follow Unlock everything");
     const auto& christmas = control_by_key("christmas_mode");
     if (christmas.kind != Kind::toggle || christmas.initial != "false" || !christmas.restart ||
         christmas.live || christmas.category != mods_section || christmas.group != "restored_content")
@@ -1314,6 +1362,14 @@ int verify_launcher()
             std::filesystem::remove_all(directory, error);
         }
     } cleanup{test_directory};
+    for (const auto* key : {"add_to_steam", "direct_play"})
+    {
+        const auto& action = control_by_key(key);
+        if (action.kind != Kind::action || !action.transient || !action.opens_window ||
+            ui.action_command(key, view).find(L" --show-result") == std::wstring::npos)
+            throw std::runtime_error("Invalid frontend action");
+    }
+    verify_frontend_shortcuts(test_directory);
 
     auto defaults = schema();
     organize_settings(defaults);
@@ -1367,7 +1423,7 @@ int verify_launcher()
     auto profile = schema();
     for (auto& field : profile)
     {
-        if (field.kind == Kind::disc) field.value = utf8(test_disc.wstring());
+        if (field.kind == Kind::disc) field.value = test_disc.u8string();
         else if (field.kind == Kind::toggle) field.value = field.initial == "true" ? "false" : "true";
         else if (field.key == "frame_generation") field.value = "2"; // Higher values depend on the upscaler and GPU.
         else if (field.kind == Kind::choice)
@@ -1416,6 +1472,9 @@ int verify_launcher()
     if (parsed.graphics.gameplay.ai_difficulty != 4) throw std::runtime_error("Launcher lost the selected AI difficulty");
     if (parsed.console_language != 7) throw std::runtime_error("Launcher lost the selected game language");
     if (!parsed.graphics.gameplay.speedometer_mph) throw std::runtime_error("Launcher lost the MPH speedometer setting");
+    if (!parsed.graphics.gameplay.unlock_everything || !parsed.graphics.gameplay.unlimited_money ||
+        parsed.graphics.gameplay.unlocked_season != "champion")
+        throw std::runtime_error("Launcher lost the Career cheats");
     if (!parsed.graphics.gameplay.christmas_mode) throw std::runtime_error("Launcher lost Christmas mode");
     if (parsed.graphics.gameplay.race_extra_laps != 20) throw std::runtime_error("Launcher lost the extra race laps setting");
     if (parsed.graphics.gameplay.camera_fov != 85 || parsed.graphics.gameplay.camera_speed_fov != 15 ||
@@ -1573,6 +1632,9 @@ int verify_launcher()
                                                {"game.race_extra_laps=3.5"},
                                                {"game.race_extra_laps=2laps"},
                                                {"game.race_extra_laps=2", "game.race_extra_laps=3"},
+                                               {"game.unlocked_season=invalid"},
+                                               {"game.unlock_everything=maybe"},
+                                               {"game.unlimited_money=1"},
                                                {"game.randomize_prize_cars=invalid"},
                                                {"game.randomize_official_events=invalid"},
                                                {"game.randomize_career_rivals=invalid"},

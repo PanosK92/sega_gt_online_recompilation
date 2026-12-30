@@ -317,8 +317,10 @@ void XboxQol::observe_online_upgrade_parts(Cpu& c, std::ostream& log)
         if (!enabled)
             return;
 
-        uint32_t earned_mask = 0;
-        for (uint32_t i = 0; i < 19u; ++i)
+        // 0x115222 and 0x115302 test bits 0..19 while building the offers.
+        // The existing return hooks restore the player's own unlocks.
+        uint32_t earned_mask = unlock_everything ? 0xfffffu : 0u;
+        for (uint32_t i = 0; !unlock_everything && i < 19u; ++i)
         {
             const uint8_t first_place = c.rd8(0x004e4333u + i);
             if (first_place >= 1u && first_place <= 3u && k_rebalanced_first_season_parts[i] >= 0)
@@ -344,6 +346,19 @@ void XboxQol::observe_online_upgrade_parts(Cpu& c, std::ostream& log)
     // 3. Return from 0x1151b0 (0x116ba0 / 0x117e66): restore original save bitmask cleanly.
     if (c.eip == 0x116ba0 || c.eip == 0x117e66)
     {
+        // The new shop (ESI=0) applies a separate sequential purchase
+        // check at 0x11550f for Weight Reduction (EDI=2). Its installer
+        // at 0x4b579 applies all stages up to the one purchased.
+        if (unlock_everything && c.eip == 0x116ba0 && c.r[6] == 0 && c.r[7] == 2)
+        {
+            const auto slot = c.rd16(0x4e448a);
+            if (slot < c.rd16(0x4e4488) && slot < 351)
+            {
+                const uint32_t stage = c.rd8(0x4e448c + slot * 0x2a0 + 0x235);
+                for (uint32_t i = stage; i < 4; ++i)
+                    c.wr32(c.r[0] + 4 * i, 0);
+            }
+        }
         if (online_parts_mask_overridden)
         {
             c.wr32(0x004e4464u, online_parts_saved_mask);

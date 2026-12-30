@@ -235,7 +235,7 @@ std::wstring quote(const std::wstring& value)
 
 void validate(const Config& config, const std::vector<Field>& fields)
 {
-    if (config.sections.size() < 2 || config.sections.size() > 10 || !config.restore ||
+    if (config.sections.size() < 2 || config.sections.size() > 16 || !config.restore ||
         !config.save || !config.launch_command || !config.segment_label || !config.summary ||
         !config.slider_text)
         throw std::runtime_error("Incomplete launcher configuration");
@@ -804,8 +804,13 @@ int run(const Config& config)
             throw std::runtime_error(SDL_GetError());
         struct QuitSdl
         {
-            ~QuitSdl() { SDL_Quit(); }
-        } quit_sdl;
+            const Config& config;
+            ~QuitSdl()
+            {
+                if (config.gamepad) config.gamepad(false);
+                SDL_Quit();
+            }
+        } quit_sdl{config};
 
         int win_w = 1200, win_h = 760;
         const std::string title = utf8(config.title ? config.title : L"Launcher");
@@ -831,7 +836,8 @@ int run(const Config& config)
         float max_scroll = 0.f;
         std::string search_query;
         int focused_field = -2; // -1 = search box, >=0 = text field index, -2 = none
-        int hovered_field = -1;
+        int hovered_field = -1, pad_focus = -1;
+        bool focus_first = false;
         int dragging_slider = -1;
         SDL_FRect dragging_slider_rect{};
         Dropdown dropdown;
@@ -939,11 +945,8 @@ int run(const Config& config)
             return SDL_FRect{card.x + card.w - width - 14.f, card.y + 10.f, width, 30.f};
         };
 
-        auto update_slider_from_mouse = [&](int idx, const SDL_FRect& bar, float mx)
+        auto set_slider = [&](Field& f, float val)
         {
-            auto& f = fields[idx];
-            float t = std::clamp((mx - bar.x) / std::max(1.f, bar.w), 0.f, 1.f);
-            float val = f.minimum + t * (f.maximum - f.minimum);
             val = std::round((val - f.minimum) / f.step) * f.step + f.minimum;
             val = std::clamp(val, f.minimum, f.maximum);
             char buf[64];
@@ -955,6 +958,103 @@ int run(const Config& config)
             {
                 f.value = buf;
                 mark_dirty();
+            }
+        };
+
+        auto update_slider_from_mouse = [&](int idx, const SDL_FRect& bar, float mx)
+        {
+            auto& f = fields[idx];
+            const float t = std::clamp((mx - bar.x) / std::max(1.f, bar.w), 0.f, 1.f);
+            set_slider(f, f.minimum + t * (f.maximum - f.minimum));
+        };
+
+        auto browse = [&]()
+        {
+            static const SDL_DialogFileFilter filters[] = {
+                {"Xbox disc images or extracted default.xbe", "iso;xiso;xbe"},
+                {"All files", "*"},
+            };
+            SDL_ShowOpenFileDialog(on_disc_picked, &dialog_state, window, filters, 2, nullptr, false);
+        };
+
+        auto launch = [&]()
+        {
+            try
+            {
+                persist();
+                const auto cmd = config.launch_command(fields);
+                const auto args = split_quoted_command(cmd);
+                activity_lines.clear();
+                activity_lines.push_back("Launching game...");
+                if (config.gamepad) config.gamepad(false);
+                child.start(args, ChildKind::game);
+                status_text = "Game running";
+                status_color = k_accent;
+            }
+            catch (const std::exception& e)
+            {
+                status_text = e.what();
+                status_color = k_danger;
+            }
+        };
+
+        auto activate = [&](Field& f)
+        {
+            if (f.kind == Kind::toggle)
+            {
+                f.value = (f.value == "true") ? "false" : "true";
+                if (f.value == "true" && !f.exclusive_with.empty())
+                {
+                    auto matches_key = [](const std::string& list, const std::string& key)
+                    {
+                        size_t pos = 0;
+                        while (pos < list.size())
+                        {
+                            const size_t comma = list.find(',', pos);
+                            const size_t len = (comma == std::string::npos) ? (list.size() - pos) : (comma - pos);
+                            if (len == key.size() && list.compare(pos, len, key) == 0)
+                                return true;
+                            if (comma == std::string::npos)
+                                break;
+                            pos = comma + 1;
+                        }
+                        return false;
+                    };
+                    for (auto& other : fields)
+                    {
+                        if (&other != &f && other.section == f.section &&
+                            matches_key(f.exclusive_with, other.key) &&
+                            other.kind == Kind::toggle && other.value == "true")
+                        {
+                            other.value = "false";
+                        }
+                    }
+                }
+                if (config.refresh) config.refresh(fields, &f);
+                mark_dirty();
+            }
+            else if (f.disclosure)
+            {
+                f.expanded = !f.expanded;
+            }
+            else if ((f.kind == Kind::action && config.action_command) ||
+                     (f.kind == Kind::binding && config.binding_command))
+            {
+                try
+                {
+                    persist();
+                    const bool binding = f.kind == Kind::binding;
+                    const auto cmd = binding ? config.binding_command(f, fields) : config.action_command(f.key, fields);
+                    if (config.gamepad) config.gamepad(false);
+                    child.start(split_quoted_command(cmd), ChildKind::settings);
+                    status_text = binding ? "Calibrating control..." : "Running tool...";
+                    status_color = k_accent;
+                }
+                catch (const std::exception& e)
+                {
+                    status_text = e.what();
+                    status_color = k_danger;
+                }
             }
         };
 
@@ -1003,6 +1103,7 @@ int run(const Config& config)
                         continue;
                     }
                     dropdown = {};
+                    pad_focus = -1;
                     status_text = msg;
                     status_color = code == 0 ? k_good : k_danger;
                     // Reload settings in case calibration changed wheel bindings.
@@ -1153,15 +1254,20 @@ int run(const Config& config)
 
             // Nav tab rects (full width on tier 2 of header)
             std::vector<SDL_FRect> nav_rects(nav_count);
+            int nav_size = 14;
+            for (;;)
             {
                 float nx = 22.f;
                 for (int s = 0; s < nav_count; ++s)
                 {
                     const std::string name = utf8(config.sections[s].name);
-                    const float tw = text.measure(name, 14, s == active_section) + 22.f;
+                    const float tw = text.measure(name, nav_size, true) + (nav_size == 14 ? 22.f : 10.f);
                     nav_rects[s] = {nx, 50.f, tw, 34.f};
                     nx += tw + 6.f;
                 }
+                if (nx - 6.f <= win_w - 22.f || nav_size == 10)
+                    break;
+                --nav_size;
             }
 
             // Events
@@ -1189,6 +1295,9 @@ int run(const Config& config)
                     }
                     continue;
                 }
+                if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_MOTION ||
+                    ev.type == SDL_EVENT_MOUSE_WHEEL || ev.type == SDL_EVENT_KEY_DOWN)
+                    pad_focus = -1;
                 if (dropdown.field_index >= 0)
                 {
                     // The menu owns input until dismissed, including clicks outside its bounds.
@@ -1272,30 +1381,11 @@ int run(const Config& config)
                     }
                     else if (pt_in(browse_btn, mx, my) && !child.active())
                     {
-                        static const SDL_DialogFileFilter filters[] = {
-                            {"Xbox disc images or extracted default.xbe", "iso;xiso;xbe"},
-                            {"All files", "*"},
-                        };
-                        SDL_ShowOpenFileDialog(on_disc_picked, &dialog_state, window, filters, 2, nullptr, false);
+                        browse();
                     }
                     else if (pt_in(play_btn, mx, my) && !child.active())
                     {
-                        try
-                        {
-                            persist();
-                            const auto cmd = config.launch_command(fields);
-                            const auto args = split_quoted_command(cmd);
-                            activity_lines.clear();
-                            activity_lines.push_back("Launching game...");
-                            child.start(args, ChildKind::game);
-                            status_text = "Game running";
-                            status_color = k_accent;
-                        }
-                        catch (const std::exception& e)
-                        {
-                            status_text = e.what();
-                            status_color = k_danger;
-                        }
+                        launch();
                     }
                     else if (pt_in(maint_btn, mx, my) && !child.active())
                     {
@@ -1347,40 +1437,7 @@ int run(const Config& config)
                                 auto& f = fields[hb.field_index];
                                 if (!field_enabled(f))
                                     break;
-                                if (f.kind == Kind::toggle)
-                                {
-                                    f.value = (f.value == "true") ? "false" : "true";
-                                    if (f.value == "true" && !f.exclusive_with.empty())
-                                    {
-                                        auto matches_key = [](const std::string& list, const std::string& key)
-                                        {
-                                            size_t pos = 0;
-                                            while (pos < list.size())
-                                            {
-                                                const size_t comma = list.find(',', pos);
-                                                const size_t len = (comma == std::string::npos) ? (list.size() - pos) : (comma - pos);
-                                                if (len == key.size() && list.compare(pos, len, key) == 0)
-                                                    return true;
-                                                if (comma == std::string::npos)
-                                                    break;
-                                                pos = comma + 1;
-                                            }
-                                            return false;
-                                        };
-                                        for (auto& other : fields)
-                                        {
-                                            if (&other != &f && other.section == f.section &&
-                                                matches_key(f.exclusive_with, other.key) &&
-                                                other.kind == Kind::toggle && other.value == "true")
-                                            {
-                                                other.value = "false";
-                                            }
-                                        }
-                                    }
-                                    if (config.refresh) config.refresh(fields, &f);
-                                    mark_dirty();
-                                }
-                                else if (f.kind == Kind::choice && f.dropdown)
+                                if (f.kind == Kind::choice && f.dropdown)
                                 {
                                     hovered_field = hb.field_index;
                                     dropdown.open(hb, f, header_h, float(win_h) - footer_h);
@@ -1400,42 +1457,8 @@ int run(const Config& config)
                                     focused_field = hb.field_index;
                                     SDL_StartTextInput(window);
                                 }
-                                else if (f.disclosure)
-                                {
-                                    f.expanded = !f.expanded;
-                                }
-                                else if (f.kind == Kind::action && config.action_command)
-                                {
-                                    try
-                                    {
-                                        persist();
-                                        const auto cmd = config.action_command(f.key, fields);
-                                        child.start(split_quoted_command(cmd), ChildKind::settings);
-                                        status_text = "Running tool...";
-                                        status_color = k_accent;
-                                    }
-                                    catch (const std::exception& e)
-                                    {
-                                        status_text = e.what();
-                                        status_color = k_danger;
-                                    }
-                                }
-                                else if (f.kind == Kind::binding && config.binding_command)
-                                {
-                                    try
-                                    {
-                                        persist();
-                                        const auto cmd = config.binding_command(f, fields);
-                                        child.start(split_quoted_command(cmd), ChildKind::settings);
-                                        status_text = "Calibrating control...";
-                                        status_color = k_accent;
-                                    }
-                                    catch (const std::exception& e)
-                                    {
-                                        status_text = e.what();
-                                        status_color = k_danger;
-                                    }
-                                }
+                                else
+                                    activate(f);
                                 break;
                             }
                         }
@@ -1501,6 +1524,74 @@ int run(const Config& config)
             if (closing && !child.active())
                 break;
 
+            const bool pad_active = !closing && !child.active() && SDL_GetKeyboardFocus() == window;
+            const auto pad_input = config.gamepad ? config.gamepad(pad_active) : PadInput{};
+            const auto key = pad_input.pressed;
+            if (key != PadButton::none || focus_first)
+            {
+                confirm_cleanup = false;
+                if (focused_field != -2)
+                {
+                    SDL_StopTextInput(window);
+                    focused_field = -2;
+                }
+                dropdown = {};
+                hovered_field = -1;
+                if (key == PadButton::previous || key == PadButton::next)
+                {
+                    const int step = key == PadButton::next ? 1 : -1;
+                    active_section = (active_section + step + nav_count) % nav_count;
+                    search_query.clear();
+                    scroll_y = 0;
+                    pad_focus = -1;
+                    focus_first = true;
+                    continue; // Recompute cards for the new section first.
+                }
+                if (key == PadButton::back)
+                    pad_focus = -1;
+                else if (key == PadButton::play || (key == PadButton::confirm && pad_focus < 0))
+                {
+                    const int disc = find_disc_index();
+                    if (disc < 0 || fields[disc].value.empty()) browse();
+                    else launch();
+                }
+                else if (focus_first || key == PadButton::up || key == PadButton::down)
+                {
+                    const int step = key == PadButton::up ? -1 : 1;
+                    int pos = int(std::find(visible.begin(), visible.end(), pad_focus) - visible.begin());
+                    if (pos == int(visible.size())) pos = step < 0 ? pos : -1;
+                    for (pos += step; pos >= 0 && pos < int(visible.size()); pos += step)
+                    {
+                        const auto& f = fields[visible[pos]];
+                        if (f.kind == Kind::notice || f.kind == Kind::text || !field_enabled(f)) continue;
+                        pad_focus = visible[pos];
+                        const auto& r = card_rects[pos];
+                        scroll_y += std::min(0.f, r.y - header_h - 8.f) +
+                                    std::max(0.f, r.y + r.h - header_h - content_h + 8.f);
+                        scroll_y = std::clamp(scroll_y, 0.f, max_scroll);
+                        break;
+                    }
+                }
+                else if (pad_focus >= 0 && field_enabled(fields[pad_focus]))
+                {
+                    auto& f = fields[pad_focus];
+                    const int step = key == PadButton::left ? -1 : key == PadButton::right ? 1 : 0;
+                    if (f.kind == Kind::choice)
+                    {
+                        const int pos = int(std::find(f.choices.begin(), f.choices.end(), f.value) - f.choices.begin());
+                        const int n = int(f.choices.size());
+                        choose(f, step ? std::clamp(pos + step, 0, n - 1) : (pos + 1) % n);
+                    }
+                    else if (step && f.kind == Kind::slider)
+                        set_slider(f, float(std::atof(f.value.c_str())) + step * f.step);
+                    else if (!step || (f.kind == Kind::toggle && (f.value == "true") != (step > 0)) ||
+                             (f.disclosure && f.expanded != (step > 0)))
+                        activate(f);
+                }
+                focus_first = false;
+            }
+            if (pad_focus >= 0) hovered_field = pad_focus;
+
             // Render frame
             fill_rect(renderer, {0, 0, float(win_w), float(win_h)}, k_bg);
 
@@ -1517,7 +1608,7 @@ int run(const Config& config)
                 fill_rect(renderer, nav_rects[s], active ? k_selected_fill : k_sidebar);
                 if (active)
                     fill_rect(renderer, {nav_rects[s].x, nav_rects[s].y + nav_rects[s].h - 2.f, nav_rects[s].w, 2.f}, k_accent);
-                text.draw_centered(utf8(config.sections[s].name), nav_rects[s], 14, active ? k_ink : k_muted, active);
+                text.draw_centered(utf8(config.sections[s].name), nav_rects[s], nav_size, active ? k_ink : k_muted, active);
             }
             fill_rect(renderer, search_box, k_field_fill);
             stroke_rect(renderer, search_box, focused_field == -1 ? k_accent : k_border);
@@ -1650,7 +1741,7 @@ int run(const Config& config)
                     stroke_rect(renderer, bb, k_border, alpha);
                     const std::string lbl = (f.kind == Kind::binding && config.binding_text)
                                                 ? utf8(config.binding_text(f))
-                                                : f.disclosure ? (f.expanded ? "Hide" : "Show") : "Open";
+                                                : f.disclosure ? (f.expanded ? "Hide" : "Show") : utf8(f.action_label);
                     text.draw_centered(lbl, bb, 12, k_ink, true, alpha);
                 }
             }
@@ -1734,7 +1825,9 @@ int run(const Config& config)
             const uint32_t play_bg = child.active() ? k_selected_fill : (disc_ok ? k_accent : k_track_off);
             const uint32_t play_fg = child.active() ? k_soft_ink : (disc_ok ? k_bg : k_muted);
             fill_rect(renderer, play_btn, play_bg);
-            text.draw_centered(child.active() ? "RUNNING..." : "LAUNCH GAME", play_btn, 15, play_fg, true);
+            const auto play_text = pad_input.confirm && pad_focus < 0 ?
+                utf8(std::wstring(1, pad_input.confirm)) + "   PLAY" : "LAUNCH GAME";
+            text.draw_centered(child.active() ? "RUNNING..." : play_text, play_btn, 15, play_fg, true);
 
             SDL_RenderPresent(renderer);
         }

@@ -9,5 +9,6 @@ struct RuntimeBundleError : std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
-void ensure_runtime_bundle();
+// The Windows launcher only needs SDL for controller input. Leave the full bundle marker to the game.
+void ensure_runtime_bundle(bool sdl_only = false);
 }

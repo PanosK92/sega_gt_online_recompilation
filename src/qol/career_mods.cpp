@@ -84,6 +84,96 @@ void deterministic_shuffle(Container& items, SplitMix64& rng)
 }
 } // namespace
 
+void XboxQol::unlock_car_catalog(Cpu& c)
+{
+    // 0x79ab0 builds Quick Battle, Time Attack and Chronicle lists from 29 retail
+    // makers and one Chronicle table. Bit 0 alone admits a car exactly once.
+    // Only the session's table changes, keeping wins and Chronicle records intact.
+    for (uint32_t maker = 0; maker < 30; ++maker)
+    {
+        const uint32_t flags = 0x416be4 + maker * 0x584;
+        for (uint32_t i = 0; i < 351 && c.rd16(flags + 2 * i); ++i)
+            c.wr16(flags + 2 * i, 1);
+    }
+
+    // Both the Goods category check (0x97be0) and its catalog (0x97ab0)
+    // read the same eight rotations. Remove the license and event locks,
+    // keeping each item's price, rotation and owned check.
+    for (uint32_t rotation = 0; rotation < 8; ++rotation)
+    {
+        const uint32_t goods = c.rd32(0x425514 + 4 * rotation);
+        for (uint32_t i = 0; i < 8 && c.rd32(goods + i * 12) != UINT32_MAX; ++i)
+            c.wr32(goods + i * 12 + 8, 0);
+    }
+}
+
+void XboxQol::observe_career_cheats(Cpu& c)
+{
+    // Only refill at the original Career menus. The game owns the purchases,
+    // inventory, and normal save/load process, including save validation.
+    if (unlimited_money)
+    {
+        switch (c.eip)
+        {
+        case 0x69b64:  // New Career.
+        case 0xc40f0:  // Career hub, also after loading a save.
+        case 0xc0fc0:  // My Garage.
+        case 0x50650:  // Car Shop.
+        case 0x4c7c0:  // Dealer.
+        case 0x97ca0:  // Goods.
+        case 0x118bb0: // Parts categories.
+        case 0x116680: // Parts offers.
+            c.wr32(sgt::career_layout::money, career_cash_cap);
+            break;
+        }
+    }
+    if (!unlock_everything) return;
+
+    // 0x138990 selects the Official map by active license (5 = S, 6 = Champion).
+    // Borrow a license only in the race menus. The earned level at 0x4e4331
+    // belongs to the player and is also what the original replay path restores.
+    switch (c.eip)
+    {
+    case 0x138990: // Official map constructor.
+    case 0x137960: // Event Race menu.
+    {
+        const uint8_t earned = c.rd8(0x4e4331);
+        const bool champion = unlocked_season == "champion" || (unlocked_season == "current" && earned == 6);
+        c.wr8(sgt::career_layout::license, champion ? 6 : 5);
+        season_override = true;
+        break;
+    }
+    case 0x128e40: // Original Official result writer.
+        previous_final_place = c.rd8(0x4e4345);
+        break;
+    case 0x135d08: // Return from 0x128e40.
+        // Only an improved first place can trigger the First-to-Champion
+        // transition. Keep it earnable after winning on a borrowed S license.
+        if (c.rd8(0x59cefe) && c.rd8(0x4e4331) != 5)
+        {
+            c.wr8(0x59cefe, 0);
+            if (c.rd8(0x4e4331) < 5)
+                c.wr8(0x4e4345, previous_final_place);
+        }
+        break;
+    case 0x13755e: // Preserve any Champion placings earned before the real transition.
+        c.r[2] = 0;
+        c.eip = 0x137585;
+        break;
+    case 0x136680: // Champion finale normally requires 18 first places.
+        c.wr8(c.r[1] + 0x55, 1);
+        break;
+    case 0xc40f0: // Restore on returning to the garage or leaving Career.
+    case 0x71b40:
+        if (season_override)
+        {
+            c.wr8(sgt::career_layout::license, c.rd8(0x4e4331));
+            season_override = false;
+        }
+        break;
+    }
+}
+
 void XboxQol::ensure_randomizer_catalog(Cpu& c)
 {
     if (randomizer_catalog_built)
@@ -785,7 +875,7 @@ void XboxQol::on_new_career_initialized(Cpu& c, const std::function<void(uint16_
     }
 
     // Apply custom starting cash (career money at 0x4e4328 is stored in 1/100 credit units).
-    if (starting_cash != 13000)
+    if (!unlimited_money && starting_cash != 13000)
     {
         const uint32_t units = uint32_t(starting_cash) * 100u;
         c.wr32(0x4e4328u, units);

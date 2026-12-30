@@ -57,6 +57,9 @@ struct GameplaySettings
     bool hide_car_scene_ui_on_idle = true;
     bool enable_unused_cars = false;
     bool christmas_mode = false;
+    bool unlock_everything = false;
+    bool unlimited_money = false;
+    std::string unlocked_season = "current";
     bool enable_online_prize_cars = true;
     bool enable_online_upgrade_parts = true;
     bool shop_car_comparison = true;
@@ -79,7 +82,7 @@ struct GameplaySettings
     std::string career_prize_multiplier = "1x"; // 1x (original), 1.5x, 2x, 2.5x or 3x Career cash prizes.
     std::string randomizer_seed;
     bool remember_menu_selections = true;
-    bool ps5_controller_prompts = true;
+    bool automatic_controller_prompts = true;
     bool showroom_inspection_controls = true;
     bool grounded_road_markings = true;
     bool save_backup_rotation = true;

@@ -499,7 +499,10 @@ void XboxGraphics::refresh_sprite_offsets(Cpu& cpu)
         const auto header = cpu.rd32(sprite + ((cpu.rd32(sprite + 12) & 3) == 1 ? 0x114 : 0x38));
         if (header) offsets.emplace(cpu.rd32(header + 4), id);
     };
-    if (playstation_prompts)
+    // Snapshot once per frame. The input thread can change styles while the
+    // renderer is creating a texture, so both the cache key and draw use this copy.
+    sprite_prompt_style = sgt::host::active_prompt_style.load();
+    if (automatic_controller_prompts && sprite_prompt_style != sgt::host::PromptStyle::keyboard)
         for (unsigned id = 14532; id <= 14605; ++id)
             if (sgt::host::controller_art_bit(id)) record(prompt_offsets, id);
     if (greek_language)
@@ -537,14 +540,20 @@ SDL_GPUTexture* XboxGraphics::prompt_texture(unsigned id)
     const unsigned bit = sgt::host::controller_art_bit(id);
     const bool inset = id <= 14537;
     const bool wide = id == 14600 || id == 14601;
-    auto& cached = prompt_images[bit * 4 + unsigned(inset) * 2 + unsigned(wide)];
+    auto& cached = prompt_images[{sprite_prompt_style, bit, inset, wide}];
     if (!cached.owner)
     {
-        struct Request { SDL_Renderer* renderer; PromptImage& image; unsigned bit; bool inset; bool wide; };
-        Request request{renderer, cached, bit, inset, wide};
+        struct Request
+        {
+            SDL_Renderer* renderer;
+            PromptImage& image;
+            sgt::host::PromptStyle style;
+            unsigned bit;
+            bool inset, wide;
+        };
+        Request request{renderer, cached, sprite_prompt_style, bit, inset, wide};
         SDL_RunOnMainThread([](void* arg) {
             auto& r = *static_cast<Request*>(arg);
-            if (sgt::host::active_prompt_style != sgt::host::PromptStyle::playstation) return;
             const int width = r.wide ? 512 : 256;
             std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
                 SDL_CreateSurface(width, 256, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
@@ -557,7 +566,7 @@ SDL_GPUTexture* XboxGraphics::prompt_texture(unsigned id)
             const SDL_FRect box = r.inset ? SDL_FRect{40, 40, 176, 176}
                                 : r.wide  ? SDL_FRect{128, 0, 256, 256}
                                           : SDL_FRect{0, 0, 256, 256};
-            sgt::host::draw_controller_icon(canvas.get(), box, r.bit, 1, width * .5f);
+            sgt::host::draw_controller_icon(canvas.get(), box, r.bit, 1, width * .5f, r.style);
             SDL_RenderPresent(canvas.get());
             // Original Sega GT Online UI DDS sprites are stored bottom-up and drawn
             // with inverted V coordinates, so flip the rendered icon to match.
@@ -765,7 +774,7 @@ SDL_GPUTexture* XboxGraphics::upload_guest_texture(Cpu& cpu, const TextureUnit& 
             if (it->second.gpu) return it->second.gpu;
         }
     }
-    if (playstation_prompts && !prompt_offsets.empty() && width <= 128 && height <= 128)
+    if (!prompt_offsets.empty() && width <= 128 && height <= 128)
     {
         const auto it = prompt_offsets.find(unit.offset);
         if (it != prompt_offsets.end())

@@ -434,6 +434,14 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     reset_xbox_clock();
     std::multimap<int64_t, uint32_t> timers;
     XboxVirtualMemory virtual_memory;
+    const bool unlock_everything = input && input->qol && input->qol->unlock_everything;
+    const bool unlimited_money = input && input->qol && input->qol->unlimited_money;
+    if (unlock_everything)
+    {
+        XboxQol::unlock_car_catalog(c);
+        log << "Unlock everything enabled. Career season " << input->qol->unlocked_season << ".\n";
+    }
+    if (unlimited_money) log << "Unlimited money enabled for Career.\n";
     const bool christmas_mode = input && input->qol && input->qol->christmas_mode;
     if (christmas_mode) XboxQol::install_christmas_mode(c);
     // Keep the guest shop, tuned rankings (0x56c90) and decade eligibility
@@ -1726,7 +1734,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         if (purchase_entered && !bought_car && (c.eip == 0x50650 || c.eip == 0xc40f0) &&
             c.rd16(0x4e4488) == purchase_slot + 1 && (purchase_slot || !c.rd16(0x4e448a)) &&
             c.rd16(0x4e4712 + purchase_slot * 0x2a0) == purchase_model && c.rd8(0x4e4710 + purchase_slot * 0x2a0) == purchase_paint &&
-            c.rd32(0x4e4328) == starting_money - purchase_price)
+            c.rd32(0x4e4328) == (unlimited_money ? XboxQol::career_cash_cap : starting_money - purchase_price))
         {
             bought_car = true;
             log << "Career purchase added model " << purchase_model << ", balance " << starting_money
@@ -1781,7 +1789,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
             garage_balance = c.rd32(0x4e4328);
             garage_selected = c.rd16(0x4e448a);
             garage_count = c.rd16(0x4e4488);
-            if (garage_count != 1 || garage_selected || garage_balance != starting_money - purchase_price)
+            if (garage_count != 1 || garage_selected ||
+                garage_balance != (unlimited_money ? XboxQol::career_cash_cap : starting_money - purchase_price))
                 throw std::runtime_error("Unexpected inventory or balance after leaving the car shop");
             log << "My Garage opened with " << garage_count << " cars, slot " << garage_selected
                 << ", balance " << garage_balance << ".\n" << std::flush;
@@ -3162,6 +3171,8 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
                 }
             }
         }
+        if (unlock_everything || unlimited_money)
+            input->qol->observe_career_cheats(c);
         observe_title_dispatch();
         if (check_quick_course && c.eip == 0x120970 && input && input->retried_results)
         {
@@ -3520,6 +3531,10 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
         return cpu.pop32();
     });
     for (uint32_t pc : {0x9b0beu, 0x9b0deu}) fast_dispatch.add_tag(pc, 1);
+    if (unlock_everything)
+        for (uint32_t pc : {0x135d08u, 0x136680u, 0x13755eu, 0x137960u, 0x138990u}) fast_dispatch.add_tag(pc, 1);
+    if (unlimited_money)
+        for (uint32_t pc : {0x118bb0u, 0x116680u}) fast_dispatch.add_tag(pc, 1);
     if (christmas_mode)
         for (uint32_t pc : {0x84e80u, 0x87e8fu, 0x8af3cu, 0x8d280u, 0x8d28cu, 0x8db49u})
             fast_dispatch.add_tag(pc, 1);

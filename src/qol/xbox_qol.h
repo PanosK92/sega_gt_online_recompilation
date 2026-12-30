@@ -109,6 +109,12 @@ public:
     explicit XboxQol(SDL_Renderer* renderer = nullptr, bool automated = false);
     sgt::host::PaintStudio* paint_studio = nullptr;
     bool christmas_mode = false; // Set before the guest starts, fixed for this session.
+    bool unlock_everything = false;
+    bool unlimited_money = false;
+    std::string unlocked_season = "current";
+    static constexpr uint32_t career_cash_cap = 999'999'999; // 0x6ff40, hundredths of a credit.
+    static void unlock_car_catalog(Cpu& c);
+    void observe_career_cheats(Cpu& c);
     static void install_christmas_mode(Cpu& c);
     static void observe_christmas_mode(Cpu& c);
     static void observe_akio_artwork(Cpu& c); // Always on: A.K.I.O. also appears outside Christmas mode.
@@ -343,6 +349,9 @@ private:
     bool online_parts_mask_overridden = false;
     uint32_t online_parts_saved_mask = 0;
 
+    bool season_override = false;
+    uint8_t previous_final_place = 0;
+
     // Unrestricted Parts Shop upgrades mod state (emulation thread).
     bool unrestricted_upgrades_overridden = false;
     uint32_t unrestricted_upgrades_flags_addr = 0;
@@ -432,6 +441,5 @@ private:
     void observe_parts_shop_preview(Cpu& c);
     void observe_garage_tuning(Cpu& c);
     void apply_online_upgrade_parts_message_pointers(Cpu& c, bool enable);
-    std::string prompt_label(const char* xbox, const char* ps, const char* kb) const;
     void refresh_overlay_locked(uint64_t now_ms);
 };

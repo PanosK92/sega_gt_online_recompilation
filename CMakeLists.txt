@@ -52,6 +52,7 @@ add_executable(sega_gt_online
     # Application shell, launcher adapter, settings, paths, crash handling, auto-updater
     src/app/main.cpp
     src/app/launcher_adapter.cpp
+    src/app/frontend_shortcuts.cpp
     src/app/package_paths.cpp
     src/app/runtime_bundle.cpp
     src/app/crash_report.cpp
@@ -177,7 +178,7 @@ endif()
 
 if(MSVC)
     # Screens nest (career -> event -> race -> replay) with 100-400 KB frames; 1 MB default overflows.
-    target_link_options(sega_gt_online PRIVATE /STACK:16777216 /DELAYLOAD:SDL3.dll /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup)
+    target_link_options(sega_gt_online PRIVATE /STACK:16777216 /DELAYLOAD:SDL3.dll /DELAY:UNLOAD /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup)
     target_compile_options(sega_gt_online PRIVATE /W4 /utf-8 /MP4 /FS)
 else()
     target_link_options(sega_gt_online PRIVATE -Wl,-z,stack-size=16777216 -rdynamic -static-libstdc++ -static-libgcc)
@@ -505,6 +506,15 @@ if(WIN32)
     include(tools/fetch-streamline.cmake)
 
     enable_language(RC)
+
+    # Ship a single game binary. The player can extract a standalone --play helper on demand.
+    add_executable(direct_play WIN32 src/app/windows/direct_play.cpp src/app/windows/direct_play.rc)
+    target_include_directories(direct_play PRIVATE src/app/windows)
+    set_target_properties(direct_play PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/helpers")
+    add_dependencies(sega_gt_online direct_play)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/direct_play_embed.rc"
+        CONTENT "103 RCDATA \"$<TARGET_FILE:direct_play>\"\n")
+    target_sources(sega_gt_online PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/direct_play_embed.rc")
 
     add_custom_command(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime.bundle" "${CMAKE_CURRENT_BINARY_DIR}/runtime_bundle.rc"

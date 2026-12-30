@@ -235,8 +235,11 @@ struct Canvas
     ComPtr<ID2D1Bitmap> cover, hero;
 };
 
-constexpr int hit_browse = 10, hit_launch = 12, hit_credit = 13, hit_search = 14,
-              hit_comparisons = 15, hit_log_toggle = 16;
+constexpr int max_sections = 16;
+enum
+{
+    hit_browse = max_sections, hit_launch, hit_credit, hit_search, hit_comparisons, hit_log_toggle
+};
 D2D1_RECT_F disc_card{}, browse_rect{},
     log_toggle_rect{}, comparisons_rect{}, launch_rect{}, credit_rect{}, search_rect{};
 
@@ -307,9 +310,11 @@ struct Launcher
     int hover = -1, hover_part = -1, focus = -1, edit_focus = -1, dragging_slider = -1;
     bool clear_hover = false, scrollbar_hover = false, dragging_scrollbar = false;
     bool focus_visible = false, search_focus = false;
+    wchar_t pad_confirm = 0;
     float drag_offset = 0;
     int main_hover = -1;
     std::vector<float> nav_text_x, nav_text_w;
+    float nav_gap = 28;
     float nav_x = 0, nav_w = 0;
     int current_section = 0;
     bool searching = false;
@@ -389,11 +394,25 @@ struct Launcher
         launch_text = format(display, 17, DWRITE_FONT_WEIGHT_BOLD);
         mono = format(family({L"Cascadia Mono", L"Consolas"}), 11.5f, DWRITE_FONT_WEIGHT_NORMAL);
         segment_text = format(text, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        for (int s = 0; s < nav_count; ++s)
+        // Keep the original layout when possible. Fit longer navigation bars in
+        // logical pixels so the same labels remain reachable at every DPI.
+        const float available = minimum_width - 2 * pad;
+        const auto measure_tabs = [&]()
         {
-            nav_text_w[s] = measure(nav.Get(), cfg.sections[s].name);
-            nav_text_x[s] = s ? nav_text_x[s - 1] + nav_text_w[s - 1] + 28 : pad;
+            for (int s = 0; s < nav_count; ++s)
+                nav_text_w[s] = measure(nav.Get(), cfg.sections[s].name);
+            return std::accumulate(nav_text_w.begin(), nav_text_w.end(), 0.f);
+        };
+        float width = measure_tabs();
+        const float budget = available - 12 * (nav_count - 1);
+        if (width > budget)
+        {
+            nav = format(display, 14 * budget / width, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            width = measure_tabs();
         }
+        nav_gap = std::min(28.f, (available - width) / (nav_count - 1));
+        for (int s = 0; s < nav_count; ++s)
+            nav_text_x[s] = s ? nav_text_x[s - 1] + nav_text_w[s - 1] + nav_gap : pad;
         update_chrome_rects();
 
         edit_font = CreateFontW(-px(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -1201,7 +1220,16 @@ struct Launcher
             fill_round(r, 28, accent_gradient(r).Get());
             if (hot)
                 fill_round(r, 28, 0xFFFFFF, .18f);
-            text(launch_text.Get(), L"Play", r, on_accent, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
+            auto caption_rect = r;
+            if (pad_confirm && !activity_open && !comparison_open && !(focus_visible && focus >= 0 && GetFocus() == panel))
+            {
+                const float cx = (r.left + r.right - measure(launch_text.Get(), L"Play")) / 2 - 5;
+                circle(cx, (r.top + r.bottom) / 2, 11, on_accent);
+                text(launch_text.Get(), std::wstring(1, pad_confirm), {cx - 11, r.top, cx + 11, r.bottom},
+                     accent, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
+                caption_rect.left += 32;
+            }
+            text(launch_text.Get(), L"Play", caption_rect, on_accent, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
             return;
         }
         fill_round(r, 28, surface_hover);
@@ -1663,7 +1691,7 @@ struct Launcher
         {
         case Kind::action:
             fill_round(control, 17, f.hover > .5f ? accent : selected_fill);
-            text(button_text.Get(), f.opens_window ? L"Open" : process && active_action == f.key ? L"Cancel" : L"Prepare", inset(control, 12, 5), f.hover > .5f ? on_accent : accent, alpha, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(button_text.Get(), f.opens_window ? f.action_label : process && active_action == f.key ? L"Cancel" : L"Prepare", inset(control, 12, 5), f.hover > .5f ? on_accent : accent, alpha, DWRITE_TEXT_ALIGNMENT_CENTER);
             break;
         case Kind::toggle:
             draw_toggle(f, control, alpha);
@@ -2127,7 +2155,56 @@ struct Launcher
         animate();
     }
 
-    void panel_key(WPARAM key)
+    void poll_gamepad()
+    {
+        if (process || cleaned || !cfg.gamepad)
+            return;
+        GUITHREADINFO info{sizeof(info)};
+        const bool active = GetForegroundWindow() == window && IsWindowEnabled(window) && !IsIconic(window);
+        const auto input = cfg.gamepad(active);
+        if (input.confirm != pad_confirm)
+        {
+            pad_confirm = input.confirm;
+            InvalidateRect(window, nullptr, FALSE);
+        }
+        const auto key = input.pressed;
+        if (key == PadButton::none || !active || process || GetCapture() ||
+            !GetGUIThreadInfo(0, &info) || (info.flags & GUI_INMENUMODE))
+            return;
+        if (activity_open || comparison_open)
+        {
+            if (key == PadButton::back) panel_key(VK_ESCAPE);
+            return;
+        }
+        if (!focus_visible || GetFocus() != panel)
+            focus = -1;
+        hover = hover_part = -1;
+        SetFocus(panel);
+        if (key == PadButton::play || (key == PadButton::confirm && focus < 0))
+        {
+            if (disc_ok) launch();
+            else browse();
+        }
+        else if (key == PadButton::back)
+        {
+            focus = -1;
+            focus_visible = false;
+            animate();
+        }
+        else if (key == PadButton::previous || key == PadButton::next)
+        {
+            const int step = key == PadButton::next ? 1 : -1;
+            // The Maintenance page is reachable, but clearing player data still requires an explicit click.
+            open_section((current_section + step + nav_count) % nav_count);
+            panel_key(VK_DOWN, true);
+        }
+        else if (key == PadButton::up || key == PadButton::down)
+            panel_key(key == PadButton::up ? VK_UP : VK_DOWN, true);
+        else if (focus >= 0)
+            panel_key(key == PadButton::left ? VK_LEFT : key == PadButton::right ? VK_RIGHT : VK_RETURN, true);
+    }
+
+    void panel_key(WPARAM key, bool gamepad = false)
     {
         if (comparison_open)
         {
@@ -2159,7 +2236,8 @@ struct Launcher
         }
         std::vector<int> stops;
         for (int i : order)
-            if (fields[i].kind != Kind::notice)
+            if (fields[i].kind != Kind::notice && (!gamepad ||
+                (fields[i].kind != Kind::text && editable(fields[i]) && !dimmed(fields[i]))))
                 stops.push_back(i);
         if (stops.empty())
             return;
@@ -2201,7 +2279,7 @@ struct Launcher
                 run_action(f);
             else if (f.kind == Kind::toggle)
                 set_value(f, f.value == "true" ? "false" : "true");
-            else if (f.kind == Kind::choice && f.dropdown)
+            else if (f.kind == Kind::choice && f.dropdown && !gamepad)
                 open_dropdown(f);
             else if (f.kind == Kind::choice)
                 step_choice(f, 1, true);
@@ -2216,7 +2294,7 @@ struct Launcher
         const float x = mx / scale, y = my / scale;
         int hit = -1;
         for (int s = 0; s < nav_count; ++s)
-            if (inside({nav_text_x[s] - 12, 82, nav_text_x[s] + nav_text_w[s] + 12, header_height}, x, y))
+            if (inside({nav_text_x[s] - nav_gap / 2, 82, nav_text_x[s] + nav_text_w[s] + nav_gap / 2, header_height}, x, y))
                 hit = s;
         if (inside(browse_rect, x, y))
             hit = hit_browse;
@@ -2623,6 +2701,11 @@ struct Launcher
 
     void start_process(std::wstring command)
     {
+        if (cfg.gamepad)
+        {
+            cfg.gamepad(false);
+            pad_confirm = 0;
+        }
         const auto exe = executable();
         SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
         HANDLE writer = nullptr;
@@ -2883,6 +2966,8 @@ struct Launcher
                 update_output();
             else if (w == 3)
                 tick();
+            else if (w == 4)
+                poll_gamepad();
             return 0;
         case WM_MOUSEMOVE:
             main_mouse_move(GET_X_LPARAM(l), GET_Y_LPARAM(l));
@@ -3054,7 +3139,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l)
 
 void validate(const Config& config, const std::vector<Field>& fields)
 {
-    if (config.sections.size() < 2 || config.sections.size() > 10 || !config.restore ||
+    if (config.sections.size() < 2 || config.sections.size() > max_sections || !config.restore ||
         !config.save || !config.launch_command || !config.segment_label || !config.summary ||
         !config.slider_text)
         throw std::runtime_error("Incomplete launcher configuration");
@@ -3174,6 +3259,7 @@ int run(const Config& config)
         }
         ShowWindow(ui.window, SW_SHOW);
         UpdateWindow(ui.window);
+        if (config.gamepad) SetTimer(ui.window, 4, 16, nullptr);
         MSG message;
         while (GetMessageW(&message, nullptr, 0, 0) > 0)
         {

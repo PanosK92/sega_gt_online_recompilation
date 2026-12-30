@@ -13,24 +13,6 @@
 
 namespace sgt::host
 {
-inline std::string button_prompt(SDL_Renderer* renderer, unsigned bit)
-{
-    const auto style = (renderer_qol(renderer, "modern_controls") &&
-                        renderer_qol(renderer, "ps5_controller_prompts"))
-                           ? active_prompt_style
-                       : active_prompt_style == PromptStyle::keyboard ? PromptStyle::keyboard
-                                                                      : PromptStyle::xbox;
-    const unsigned bits[]{1, 2, 8, 16, 32, 4, 256, 512, 1024, 2048};
-    const char* keyboard[]{"J", "K", "U", "I", "Q", "E", "F", "G", "Enter", "Backspace"};
-    const char* xbox[]{"A", "B", "X", "Y", "LB", "RB", "LS", "RS", "Menu", "View"};
-    for (unsigned i = 0; i < 10; ++i)
-        if (bits[i] == bit)
-            return style == PromptStyle::playstation ? std::string(1, char(i + 17))
-                   : style == PromptStyle::xbox      ? xbox[i]
-                                                     : keyboard[i];
-    return style == PromptStyle::keyboard ? "Arrows" : "D-pad";
-}
-
 // Game bits from 0x1761c0. SDL uses positional face buttons on DualSense.
 inline std::uint32_t game_button(SDL_GamepadButton button)
 {
@@ -121,6 +103,7 @@ class GameInput
     WheelInput wheel_;
     unsigned wheel_bits_ = 0;
     std::array<SDL_Gamepad*, 4> pads_{};
+    SDL_Gamepad* prompt_pad_ = nullptr;
     std::array<std::uint32_t, 4> pad_bits_{};
     std::set<SDL_Keycode> keys_;
     std::uint32_t keyboard_ = 0;
@@ -165,6 +148,12 @@ class GameInput
         ps5_rumble_lease_[port] = 0;
     }
 
+    void select_prompts(SDL_Gamepad* pad)
+    {
+        prompt_pad_ = pad;
+        active_prompt_style = pad ? gamepad_prompt_style(pad) : PromptStyle::keyboard;
+    }
+
     void add(SDL_JoystickID id)
     {
         if (SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_WHEEL || raw_wheel_binding(id))
@@ -178,12 +167,9 @@ class GameInput
                 p = SDL_OpenGamepad(id);
                 if (p)
                 {
-                    const auto type = SDL_GetGamepadType(p);
-                    active_prompt_style = type == SDL_GAMEPAD_TYPE_PS3 ||
-                                                  type == SDL_GAMEPAD_TYPE_PS4 ||
-                                                  type == SDL_GAMEPAD_TYPE_PS5
-                                              ? PromptStyle::playstation
-                                              : PromptStyle::xbox;
+                    // Prefer the first port until another pad is actually used.
+                    if (!prompt_pad_)
+                        select_prompts(p);
                     std::printf(
                         "Controller connected: %s (Start and positional face buttons mapped).\n",
                         SDL_GetGamepadName(p));
@@ -363,23 +349,12 @@ public:
             return; // Do not send the shortcut's G press to gameplay as a stick click.
         }
         if (e.type == SDL_EVENT_KEY_DOWN && keyboard_button(e.key.key))
-            active_prompt_style = PromptStyle::keyboard;
-        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
-            (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
-             (e.gaxis.axis >= 4 ? e.gaxis.value > 3000 : std::abs(int(e.gaxis.value)) > 12000)))
+            select_prompts(nullptr);
+        if (e.type == SDL_EVENT_GAMEPAD_REMAPPED || e.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
         {
-            const auto id =
-                e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.which : e.gaxis.which;
-            for (auto* pad : pads_)
-                if (pad && SDL_GetGamepadID(pad) == id)
-                {
-                    const auto type = SDL_GetGamepadType(pad);
-                    active_prompt_style = type == SDL_GAMEPAD_TYPE_PS3 ||
-                                                  type == SDL_GAMEPAD_TYPE_PS4 ||
-                                                  type == SDL_GAMEPAD_TYPE_PS5
-                                              ? PromptStyle::playstation
-                                              : PromptStyle::xbox;
-                }
+            if (prompt_pad_ && SDL_GetGamepadID(prompt_pad_) == e.gdevice.which &&
+                active_prompt_style != PromptStyle::keyboard)
+                select_prompts(prompt_pad_);
         }
         std::array<std::uint32_t, 4> before{};
 
@@ -393,10 +368,21 @@ public:
             for (unsigned i = 0; i < 4; ++i)
                 if (pads_[i] && SDL_GetGamepadID(pads_[i]) == e.gdevice.which)
                 {
+                    const bool replace_prompts = pads_[i] == prompt_pad_;
                     stop_ps5(i);
                     SDL_RumbleGamepad(pads_[i], 0, 0, 0);
                     SDL_CloseGamepad(pads_[i]);
                     pads_[i] = nullptr;
+                    if (replace_prompts)
+                    {
+                        prompt_pad_ = nullptr;
+                        if (active_prompt_style != PromptStyle::keyboard)
+                        {
+                            const auto next = std::find_if(pads_.begin(), pads_.end(),
+                                [](SDL_Gamepad* pad) { return pad && SDL_GamepadConnected(pad); });
+                            select_prompts(next == pads_.end() ? nullptr : *next);
+                        }
+                    }
                     pad_bits_[i] = 0;
                     sticks[i] = {};
                     triggers[i] = {};
@@ -430,6 +416,8 @@ public:
                 if (pads_[i] && SDL_GetGamepadID(pads_[i]) == e.gbutton.which &&
                     !raw_wheel_binding(e.gbutton.which))
                 {
+                    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                        select_prompts(pads_[i]);
                     auto bit = game_button(SDL_GamepadButton(e.gbutton.button));
                     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                         pad_bits_[i] |= bit;
@@ -441,6 +429,9 @@ public:
                 if (pads_[i] && SDL_GetGamepadID(pads_[i]) == e.gaxis.which &&
                     !raw_wheel_binding(e.gaxis.which))
                 {
+                    if ((prompt_pad_ != pads_[i] || active_prompt_style == PromptStyle::keyboard) &&
+                        (e.gaxis.axis >= 4 ? e.gaxis.value > 3000 : std::abs(int(e.gaxis.value)) > 12000))
+                        select_prompts(pads_[i]);
                     if (e.gaxis.axis < 4)
                         sticks[i][e.gaxis.axis] = e.gaxis.value;
                     else if (e.gaxis.axis < 6)

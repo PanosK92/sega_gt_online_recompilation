@@ -422,7 +422,7 @@ bool inflate_zlib(const unsigned char* src, std::size_t src_size, unsigned char*
 } // namespace
 #endif
 
-void ensure_runtime_bundle()
+void ensure_runtime_bundle(bool sdl_only)
 {
 #ifdef _WIN32
     const auto module = GetModuleHandleW(nullptr);
@@ -489,12 +489,17 @@ void ensure_runtime_bundle()
                 throw RuntimeBundleError("Invalid runtime path traversal");
         if (compressed_size > size - offset || (raw_size == 0) != (compressed_size == 0))
             throw RuntimeBundleError("Invalid embedded file size for " + name);
+        if (sdl_only && name != "SDL3.dll")
+        {
+            offset += compressed_size;
+            continue;
+        }
         const auto destination = root / relative;
         std::error_code error;
         const auto actual = std::filesystem::file_size(destination, error);
-        if (installed != identity || error || actual != raw_size)
+        if (sdl_only || installed != identity || error || actual != raw_size)
         {
-            if (!announced)
+            if (!sdl_only && !announced)
             {
                 announced = true;
                 std::puts("Preparing bundled support files in cache...");
@@ -554,7 +559,7 @@ void ensure_runtime_bundle()
     }
     if (offset != size)
         throw RuntimeBundleError("Trailing runtime bundle data");
-    if (restored || installed != identity)
+    if (!sdl_only && (restored || installed != identity))
     {
         std::filesystem::create_directories(marker.parent_path());
         std::ofstream f(marker);

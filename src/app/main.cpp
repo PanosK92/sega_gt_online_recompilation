@@ -13,6 +13,7 @@
 #include "input/game_input.h"
 #include "render/inferred_materials.h"
 #include "app/launcher_adapter.h"
+#include "app/frontend_shortcuts.h"
 #include "app/package_paths.h"
 #include "app/runtime_bundle.h"
 #include "audio/music_folder.h"
@@ -237,6 +238,9 @@ bool run(const host::PcSettings& settings, std::ostream& log, bool verify_materi
                                SDL_getenv("SGT_QUIT_AFTER_MS");
     XboxQol xbox_qol(renderer.get(), automated_run);
     xbox_qol.christmas_mode = graphics.gameplay.christmas_mode;
+    xbox_qol.unlock_everything = graphics.gameplay.unlock_everything;
+    xbox_qol.unlimited_money = graphics.gameplay.unlimited_money;
+    xbox_qol.unlocked_season = graphics.gameplay.unlocked_season;
     host::PhotoMode photo_mode(renderer.get(), automated_run);
     host::PaintStudio paint_studio;
     paint_studio.attach_renderer(renderer.get());
@@ -396,6 +400,9 @@ int main(int argc, char** argv)
             host::set_crash_dialog_enabled(false);
             return host::verify_launcher();
         }
+        if ((command == L"--create-play-shortcut" || command == L"--add-to-steam") &&
+            (argc == 2 || (argc == 3 && arg_list[2] == L"--show-result")))
+            return host::create_frontend_shortcut(command == L"--add-to-steam", argc == 3);
         if (command == L"--open-music-folder" && argc == 2)
         {
             host::set_crash_dialog_enabled(false);

@@ -291,14 +291,17 @@ void verify_xbox_input(std::ostream& log)
         SDL_JoystickID id;
         ~DetachDs5() { SDL_DetachVirtualJoystick(id); }
     } detach_ds5{ds5_id};
-    char* ds5_map = SDL_GetGamepadMappingForID(ds5_id);
-    if (!ds5_map) throw std::runtime_error(SDL_GetError());
-    std::string ds5_cfg(ds5_map);
-    SDL_free(ds5_map);
-    if (const auto pos = ds5_cfg.find("type:"); pos != std::string::npos)
-        ds5_cfg.erase(pos, ds5_cfg.find(',', pos) - pos + 1);
-    ds5_cfg += ",type:ps5,";
-    if (!SDL_SetGamepadMapping(ds5_id, ds5_cfg.c_str())) throw std::runtime_error(SDL_GetError());
+    const auto set_gamepad_type = [](SDL_JoystickID id, const char* type) {
+        char* mapping = SDL_GetGamepadMappingForID(id);
+        if (!mapping) throw std::runtime_error(SDL_GetError());
+        std::string cfg(mapping);
+        SDL_free(mapping);
+        if (const auto pos = cfg.find("type:"); pos != std::string::npos)
+            cfg.erase(pos, cfg.find(',', pos) - pos + 1);
+        cfg += std::string(",type:") + type + ",";
+        if (!SDL_SetGamepadMapping(id, cfg.c_str())) throw std::runtime_error(SDL_GetError());
+    };
+    set_gamepad_type(ds5_id, "ps5");
     sgt::host::GameInput ds5_host(ds5_id);
     if (!ds5_host.gamepad(0) || SDL_GetGamepadType(ds5_host.gamepad(0)) != SDL_GAMEPAD_TYPE_PS5)
         throw std::runtime_error("Virtual DualSense failed to open as PS5 gamepad");
@@ -345,6 +348,48 @@ void verify_xbox_input(std::ostream& log)
                 }
             }
         } detach_orbit{cam_ids};
+
+        // Drive the real hotplug and input paths without depending on external hardware.
+        {
+            using namespace sgt::host;
+            std::array<uint32_t, 4> edges{};
+            const auto device = [&](SDL_EventType type, SDL_JoystickID id) {
+                SDL_Event event{};
+                event.type = type;
+                event.gdevice.which = id;
+                ds5_host.event(event, edges);
+            };
+            const auto press = [&](SDL_JoystickID id) {
+                SDL_Event event{};
+                event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                event.gbutton.which = id;
+                event.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+                ds5_host.event(event, edges);
+                event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+                ds5_host.event(event, edges);
+            };
+            set_gamepad_type(cam_ids[0], "switchpro");
+            device(SDL_EVENT_GAMEPAD_ADDED, cam_ids[0]);
+            if (active_prompt_style != PromptStyle::playstation)
+                throw std::runtime_error("Idle second controller replaced DualSense prompts");
+            press(cam_ids[0]);
+            const auto labels = controller_labels(active_prompt_style.load());
+            if (active_prompt_style != PromptStyle::nintendo || !(edges[1] & 1) ||
+                std::strcmp(labels.south, "B") || std::strcmp(labels.east, "A") ||
+                std::strcmp(labels.west, "Y") || std::strcmp(labels.north, "X"))
+                throw std::runtime_error("Switch prompts did not match positional face buttons");
+            set_gamepad_type(cam_ids[0], "xboxone");
+            device(SDL_EVENT_GAMEPAD_REMAPPED, cam_ids[0]);
+            if (active_prompt_style != PromptStyle::xbox)
+                throw std::runtime_error("Xbox remap did not update prompts");
+            device(SDL_EVENT_GAMEPAD_REMOVED, cam_ids[0]);
+            if (active_prompt_style != PromptStyle::playstation)
+                throw std::runtime_error("Removing the active gamepad did not restore DualSense prompts");
+            device(SDL_EVENT_GAMEPAD_REMOVED, ds5_id);
+            if (active_prompt_style != PromptStyle::keyboard)
+                throw std::runtime_error("Removing the last gamepad did not restore keyboard hints");
+            log << "Xbox, Switch, PlayStation and keyboard prompt changes verified.\n";
+        }
 
         sgt::host::GameInput cam_host(cam_ids);
         XboxInput cam_input(cam_host);

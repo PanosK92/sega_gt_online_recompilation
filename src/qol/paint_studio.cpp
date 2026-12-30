@@ -768,6 +768,7 @@ bool PaintStudio::handle_event(const SDL_Event& event, bool photo_mode_active)
         const uint64_t now = SDL_GetTicks();
         if (current_model_ < 175u && garage_eligible_ms_ != 0 && now >= garage_eligible_ms_ && (now - garage_eligible_ms_) <= k_garage_window_ms)
         {
+            active_prompt_style = PromptStyle::keyboard;
             open_locked();
             return true;
         }
@@ -787,6 +788,7 @@ bool PaintStudio::handle_event(const SDL_Event& event, bool photo_mode_active)
 
     if (event.type == SDL_EVENT_KEY_DOWN)
     {
+        active_prompt_style = PromptStyle::keyboard;
         const bool fine = (event.key.mod & SDL_KMOD_SHIFT) != 0;
         switch (event.key.key)
         {
@@ -983,15 +985,10 @@ std::string PaintStudio::garage_hint() const
     {
         return {};
     }
-    if (active_prompt_style == PromptStyle::keyboard)
-    {
+    const auto style = controller_prompt_style(renderer_);
+    if (style == PromptStyle::keyboard)
         return "[K] Paint Studio";
-    }
-    if (active_prompt_style == PromptStyle::playstation)
-    {
-        return "[Square] Paint Studio";
-    }
-    return "[X] Paint Studio";
+    return std::string("[") + controller_labels(style).west + "] Paint Studio";
 }
 
 void PaintStudio::draw_overlay(SDL_Renderer* renderer, bool photo_mode_active)
@@ -1173,38 +1170,32 @@ void PaintStudio::draw_overlay(SDL_Renderer* renderer, bool photo_mode_active)
 
         // 6. Action buttons (Apply Paint $1,500 / Restore Factory Free / Close).
         modern_panel(renderer, {k_panel_x + 10.0f, apply_y, k_panel_w - 20.0f, 23.0f}, can_afford, can_afford ? 0.94f : 0.72f, 0.0f);
-        const std::string apply_tag = active_prompt_style == PromptStyle::keyboard
-            ? "APPLY PAINT ($1,500)  [Enter]"
-            : (active_prompt_style == PromptStyle::playstation ? "APPLY PAINT ($1,500)  [Cross]" : "APPLY PAINT ($1,500)  [A]");
-        const std::u16string apply_u16 = to_u16(apply_tag);
+        const auto style = controller_prompt_style(renderer);
+        const auto labels = controller_labels(style);
+        const bool keyboard = style == PromptStyle::keyboard;
+        const auto apply_u16 = to_u16(std::string("APPLY PAINT ($1,500)  [") + (keyboard ? "Enter" : labels.south) + "]");
         const float apply_w = modern_text_width(renderer, apply_u16, 9.2f);
         modern_text(renderer, apply_u16, k_panel_x + (k_panel_w - apply_w) * 0.5f, apply_y + 5.0f, 9.2f, can_afford ? 0xffffff : 0xff9a8a, 0.98f, 0.0f);
 
         const float restore_w = (k_panel_w - 24.0f) * 0.64f;
         const float close_w = (k_panel_w - 24.0f) * 0.36f;
         modern_panel(renderer, {k_panel_x + 10.0f, restore_y, restore_w, 21.0f}, false, has_saved_paint ? 0.88f : 0.68f, 0.0f);
-        const std::string rest_tag = active_prompt_style == PromptStyle::keyboard
-            ? "FACTORY (FREE) [R]"
-            : (active_prompt_style == PromptStyle::playstation ? "FACTORY (FREE) [Tri]" : "FACTORY (FREE) [Y]");
-        const std::u16string rest_u16 = to_u16(rest_tag);
+        const auto rest_u16 = to_u16(std::string("FACTORY (FREE) [") + (keyboard ? "R" : labels.north) + "]");
         const float rt_w = modern_text_width(renderer, rest_u16, 8.2f);
         modern_text(renderer, rest_u16, k_panel_x + 10.0f + (restore_w - rt_w) * 0.5f, restore_y + 5.0f, 8.2f, has_saved_paint ? 0xd8e8fa : 0x8ea3ba, 0.95f, 0.0f);
 
         const float close_x = k_panel_x + 10.0f + restore_w + 4.0f;
         modern_panel(renderer, {close_x, restore_y, close_w, 21.0f}, false, 0.84f, 0.0f);
-        const std::string close_tag = active_prompt_style == PromptStyle::keyboard
-            ? "CLOSE [Esc]"
-            : (active_prompt_style == PromptStyle::playstation ? "CLOSE [Cir]" : "CLOSE [B]");
-        const std::u16string close_u16 = to_u16(close_tag);
+        const auto close_u16 = to_u16(std::string("CLOSE [") + (keyboard ? "Esc" : labels.east) + "]");
         const float ct_w = modern_text_width(renderer, close_u16, 8.2f);
         modern_text(renderer, close_u16, close_x + (close_w - ct_w) * 0.5f, restore_y + 5.0f, 8.2f, 0xd8e8fa, 0.95f, 0.0f);
 
         // 7. Bottom control hint bar.
-        const std::string hint = active_prompt_style == PromptStyle::keyboard
+        const std::string hint = keyboard
             ? "Click/Drag Sliders  Arrows Adjust  Shift Fine  Enter Apply ($1,500)  R Factory Free  Esc/K Close"
-            : (active_prompt_style == PromptStyle::playstation
-                ? "D-Pad/LS Adjust  L2 Fine  L1/R1 Finish  Cross Apply ($1,500)  Tri Factory Free  Cir/Sq Close"
-                : "D-Pad/LS Adjust  LT Fine  LB/RB Finish  A Apply ($1,500)  Y Factory Free  B/X Close");
+            : std::string("D-Pad/LS Adjust  ") + labels.left_trigger + " Fine  " + labels.left_shoulder +
+              "/" + labels.right_shoulder + " Finish  " + labels.south + " Apply ($1,500)  " +
+              labels.north + " Factory Free  " + labels.east + "/" + labels.west + " Close";
         const std::u16string hint_u16 = to_u16(hint);
         const float hint_w = modern_text_width(renderer, hint_u16, 8.6f) + 22.0f;
         const float bar_x = (640.0f - hint_w) * 0.5f;

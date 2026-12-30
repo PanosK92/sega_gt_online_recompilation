@@ -605,7 +605,7 @@ void modern_text(SDL_Renderer* r, const std::u16string& value, float x, float y,
             const auto prefix = value.substr(0, i);
             modern_text(r, prefix, x, y, size, color, alpha, anchor);
             x += modern_text_width(r, prefix, size);
-            draw_controller_icon(r, {x, y, size, size}, bit, alpha, anchor);
+            draw_controller_icon(r, {x, y, size, size}, bit, alpha, anchor, controller_prompt_style(r));
             modern_text(r, value.substr(i + 1), x + size * 1.2f, y, size, color, alpha, anchor);
             return;
         }

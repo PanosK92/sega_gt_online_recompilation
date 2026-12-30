@@ -15,6 +15,7 @@
 #include "cpu.h"
 #include "app/crash_report.h"
 #include "app/frame_stats.h"
+#include "render/controller_icons.h"
 #include "render/inferred_materials.h"
 #include "render/temporal_upscaler.h"
 #include "render/frame_generation.h"
@@ -41,6 +42,7 @@
 #include <set>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -1512,10 +1514,11 @@ class XboxGraphics
     std::vector<SDL_Rect> feedback_dirty_rects;
     uint64_t profile_feedback_copies = 0, profile_feedback_reuses = 0;
     std::map<std::string, uint64_t> profile_nontable_shaders;
-    bool playstation_prompts = false, prompt_reported = false;
+    bool automatic_controller_prompts = true, prompt_reported = false;
+    sgt::host::PromptStyle sprite_prompt_style = sgt::host::PromptStyle::keyboard;
     unsigned prompt_asset_id = 0;
     struct PromptImage { SDL_Texture* owner{}; SDL_GPUTexture* gpu{}; };
-    std::map<unsigned, PromptImage> prompt_images;
+    std::map<std::tuple<sgt::host::PromptStyle, unsigned, bool, bool>, PromptImage> prompt_images;
     std::map<uint32_t, unsigned> prompt_offsets;
     std::atomic<float> active_camera_aspect{4.f / 3.f};
     std::atomic<bool> active_speedometer_mph{false};

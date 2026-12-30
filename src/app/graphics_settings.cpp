@@ -42,7 +42,7 @@ constexpr GameplayBoolProp gameplay_bool_props[]{
     {"sgt.all_cars_buyable", &GameplaySettings::all_cars_buyable},
     {"sgt.randomize_car_prices", &GameplaySettings::randomize_car_prices},
     {"sgt.remember_menu_selections", &GameplaySettings::remember_menu_selections},
-    {"sgt.ps5_controller_prompts", &GameplaySettings::ps5_controller_prompts},
+    {"sgt.automatic_controller_prompts", &GameplaySettings::automatic_controller_prompts},
     {"sgt.showroom_inspection_controls", &GameplaySettings::showroom_inspection_controls},
     {"sgt.grounded_road_markings", &GameplaySettings::grounded_road_markings},
     {"sgt.save_backup_rotation", &GameplaySettings::save_backup_rotation},
@@ -124,9 +124,18 @@ std::string read_string(SDL_Renderer* renderer, const char* key, const char* fal
 
 bool apply_gameplay_bools(SDL_PropertiesID props, const GameplaySettings& game)
 {
+    // Unlock everything is fixed at launch. Preserve individual overrides in the player's settings.
+    const bool unlock = SDL_GetBooleanProperty(props, "sgt.unlock_everything", false);
     for (const auto& entry : gameplay_bool_props)
-        if (!SDL_SetBooleanProperty(props, entry.key, game.*entry.member))
+    {
+        const bool included = entry.member == &GameplaySettings::enable_unused_cars ||
+                              entry.member == &GameplaySettings::enable_online_prize_cars ||
+                              entry.member == &GameplaySettings::enable_online_upgrade_parts ||
+                              entry.member == &GameplaySettings::all_cars_buyable ||
+                              entry.member == &GameplaySettings::unrestricted_upgrades;
+        if (!SDL_SetBooleanProperty(props, entry.key, (unlock && included) || game.*entry.member))
             return false;
+    }
     return true;
 }
 
@@ -618,6 +627,7 @@ SDL_Renderer* GraphicsSettings::create_renderer(SDL_Window* window) const
         SDL_SetNumberProperty(rprops, "sgt.mirror_resolution_multiplier", mirror_resolution_multiplier) &&
         SDL_SetBooleanProperty(rprops, "sgt.hd", xbox_hd) &&
         apply_aspect_ratio(renderer, window, aspect_ratio, aspect_ratio == AspectRatio::ultrawide_21_9) &&
+        SDL_SetBooleanProperty(rprops, "sgt.unlock_everything", gameplay.unlock_everything) &&
         apply_gameplay_bools(rprops, gameplay) &&
         apply_camera_tuning(rprops, gameplay) &&
         SDL_SetNumberProperty(rprops, "sgt.ai_difficulty", gameplay.ai_difficulty) &&

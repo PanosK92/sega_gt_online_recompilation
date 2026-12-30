@@ -4,11 +4,35 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace sgt::host
 {
-void draw_controller_icon(SDL_Renderer* r, SDL_FRect rect, unsigned bit, float alpha, float anchor)
+ControllerLabels controller_labels(PromptStyle style)
+{
+    switch (style)
+    {
+    case PromptStyle::keyboard:
+        return {"J", "K", "U", "I", "Q", "E", "Z", "C", "F", "G", "Enter", "Backspace"};
+    case PromptStyle::nintendo:
+        return {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "+", "-"};
+    case PromptStyle::playstation:
+        return {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3", "R3", "Options", "Share"};
+    default:
+        return {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "Menu", "View"};
+    }
+}
+
+PromptStyle controller_prompt_style(SDL_Renderer* renderer)
+{
+    const auto style = active_prompt_style.load();
+    if (style == PromptStyle::keyboard || !renderer || renderer_qol(renderer, "automatic_controller_prompts"))
+        return style;
+    return PromptStyle::xbox;
+}
+
+void draw_controller_icon(SDL_Renderer* r, SDL_FRect rect, unsigned bit, float alpha, float anchor, PromptStyle style)
 {
     SDL_BlendMode previous = SDL_BLENDMODE_NONE;
     SDL_GetRenderDrawBlendMode(r, &previous);
@@ -27,7 +51,7 @@ void draw_controller_icon(SDL_Renderer* r, SDL_FRect rect, unsigned bit, float a
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     const float size = std::min(rect.w, rect.h);
     const float cx = rect.x + rect.w * .5f, cy = rect.y + rect.h * .5f;
-    const bool playstation = active_prompt_style == PromptStyle::playstation;
+    const bool playstation = style == PromptStyle::playstation;
     std::vector<SDL_Vertex> vertices;
     std::vector<int> triangles;
     const auto vertex = [&](float x, float y, SDL_FColor color)
@@ -177,34 +201,36 @@ void draw_controller_icon(SDL_Renderer* r, SDL_FRect rect, unsigned bit, float a
         }
     };
     if (!playstation)
-        circle(.44f, white);
-    if (active_prompt_style == PromptStyle::xbox)
     {
-        const char16_t* label = bit == 1      ? u"A"
-                                : bit == 2    ? u"B"
-                                : bit == 8    ? u"X"
-                                : bit == 16   ? u"Y"
-                                : bit == 32   ? u"LB"
-                                : bit == 4    ? u"RB"
-                                : bit == 256  ? u"LS"
-                                : bit == 512  ? u"RS"
-                                : bit == 4096 ? u"LT"
-                                : bit == 8192 ? u"RT"
-                                              : nullptr;
-        if (label)
-        {
-            flush();
-            const unsigned color = bit == 1    ? 0x69c54b
-                                   : bit == 2  ? 0xe95858
-                                   : bit == 8  ? 0x62b5ed
-                                   : bit == 16 ? 0xf2d458
-                                               : 0xeef2ff;
-            const float font_size =
-                size * (bit == 1 || bit == 2 || bit == 8 || bit == 16 ? .68f : .38f);
-            modern_text(r, label, cx - modern_text_width(r, label, font_size) * .5f,
-                        cy - font_size * .7f, font_size, color, alpha, anchor);
-            return;
-        }
+        // A dark cap keeps white Switch legends legible over bright menu artwork.
+        ellipse(0, 0, .44f, .44f, {.16f, .19f, .24f, 1}, {.025f, .03f, .05f, 1}, .01f);
+        circle(.44f, white);
+        flush();
+        const auto labels = controller_labels(style);
+        const char* text = bit == 1      ? labels.south
+                         : bit == 2      ? labels.east
+                         : bit == 8      ? labels.west
+                         : bit == 16     ? labels.north
+                         : bit == 32     ? labels.left_shoulder
+                         : bit == 4      ? labels.right_shoulder
+                         : bit == 256    ? labels.left_stick
+                         : bit == 512    ? labels.right_stick
+                         : bit == 1024   ? labels.start
+                         : bit == 2048   ? labels.back
+                         : bit == 4096   ? labels.left_trigger
+                                         : labels.right_trigger;
+        const unsigned color = style != PromptStyle::xbox ? 0xeef2ff
+                             : bit == 1                  ? 0x69c54b
+                             : bit == 2                  ? 0xe95858
+                             : bit == 8                  ? 0x62b5ed
+                             : bit == 16                 ? 0xf2d458
+                                                         : 0xeef2ff;
+        const std::string_view value(text);
+        const std::u16string label(value.begin(), value.end());
+        const float font_size = size * (label.size() == 1 ? .68f : label.size() == 2 ? .38f : .24f);
+        modern_text(r, label, cx - modern_text_width(r, label, font_size) * .5f,
+                    cy - font_size * .7f, font_size, color, alpha, anchor);
+        return;
     }
     if (bit == 1)
     {
@@ -321,13 +347,13 @@ unsigned controller_art_bit(unsigned id)
 bool replace_controller_art(SDL_Renderer* r, SDL_Texture* texture, const SDL_FRect* rect,
                             double angle, float anchor)
 {
-    if (!rect || angle != 0 || active_prompt_style != PromptStyle::playstation ||
-        !renderer_qol(r, "modern_controls") || !renderer_qol(r, "ps5_controller_prompts"))
+    const auto style = active_prompt_style.load();
+    if (!rect || angle != 0 || style == PromptStyle::keyboard)
         return false;
     const auto id =
         unsigned(SDL_GetNumberProperty(SDL_GetTextureProperties(texture), "sgt.ui_asset_id", 0));
     const auto bit = controller_art_bit(id);
-    if (!bit) return false;
+    if (!bit || !renderer_qol(r, "automatic_controller_prompts")) return false;
     float alpha = 1;
     SDL_GetTextureAlphaModFloat(texture, &alpha);
     auto bounds = *rect;
@@ -341,7 +367,7 @@ bool replace_controller_art(SDL_Renderer* r, SDL_Texture* texture, const SDL_FRe
         bounds.w *= 22.f / 32;
         bounds.h *= 22.f / 32;
     }
-    draw_controller_icon(r, bounds, bit, alpha, anchor);
+    draw_controller_icon(r, bounds, bit, alpha, anchor, style);
     return true;
 }
 } // namespace sgt::host

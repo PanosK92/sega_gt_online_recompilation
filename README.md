@@ -39,9 +39,27 @@ Maxing everything out on onboard graphics or an ancient PC will absolutely cause
 3. **Optional HD Texture Pack (1.25 GB):** download **[sega_gt_online_hd_textures.zip](https://www.dropbox.com/scl/fi/ftibrjxyeoxjjx9vdenf7/sega_gt_online_hd_textures.zip?rlkey=lp341sw8mdpdwcmwkfj6cd6i8&dl=1)** and extract `textures/` next to the binary — **Graphics → HD textures** unlocks automatically.
 4. **Live Comparison (`Ctrl+G`) & Auto-Updates:** visual upgrades are off by default. Press **`Ctrl+G`** in game to flip them on or off live, or turn on **Graphics → Enhanced graphics** in the launcher to keep them on. Both platforms self-update from GitHub Releases with SHA-256 verification and save crash dumps in `crashdumps/`.
 
+### Play from the couch
+
+Choose your disc in the launcher once. The launcher starts on **Play**. Press **A** on Xbox, **Cross** on PlayStation or **B** on Switch to start. Use the shoulder buttons to switch tabs, the D-pad or left stick to move and change settings, and Start to play from any tab.
+
+- **Steam Big Picture** — Exit Steam completely, choose **Interface → Add to Steam**, then reopen Steam. The launcher adds Sega GT Online to the last account you used and backs up an existing shortcuts file as `shortcuts.vdf.sgt.bak`.
+- **LaunchBox or Big Box** — Choose **Interface → Create Play executable**. Select the new `*_play.exe` file in your frontend (`*_play` on Linux). Keep it beside the original game and leave both names unchanged.
+- **Other frontends** — Point them at the original executable and set the launch argument to `--play`.
+
+All three start the game with your saved settings and return to the frontend when you quit. Open the original executable without arguments to change settings, choose another disc or check for updates.
+
+### Cheats
+
+All cheats are off by default. Turn them on in the **Cheats** tab before starting the game.
+
+- **Unlock everything** opens the car catalogs, Chronicle roster, upgrade tiers, garage goods and Career stages. Stock still rotates and parts must fit your car. Use **Career season** to choose Current, First or Champion. Your earned license stays intact. Winning the First season finale before earning S leaves your previous placing in place so you can still earn promotion later.
+- **Unlimited money** keeps Career funds at the game’s maximum of $9,999,999. Saving keeps that balance even after you turn the cheat off. Use another save slot to keep your original balance.
+- **All cars buyable**, **Unrestricted upgrades**, **Remove speed limit**, **No parts & tire wear** and **Race cheats** are also here. With Race cheats enabled, press `F9` to finish or `F10` to win after the start.
+
 ### Exit the game
 
-Choose **Exit to desktop** at the main menu or in the Sega GT 2002 career garage with **Y** on Xbox, **Triangle** on PlayStation or **I** on the keyboard. Confirm to close the game and launcher. Save your career first. The shortcut is on by default. You can hide it in **Mods → Exit to desktop**.
+Choose **Exit to desktop** at the main menu or in the Sega GT 2002 career garage with **Y** on Xbox, **Triangle** on PlayStation, **X** on Switch or **I** on the keyboard. Confirm to close the game and launcher. Save your career first. The shortcut is on by default. You can hide it in **Mods → Exit to desktop**.
 
 The original **Exit** in Career still returns to the main menu. Closing just the game window returns to the launcher.
 
@@ -53,7 +71,7 @@ The original Xbox game could play soundtracks ripped to the console's hard disk.
 
 1. In the launcher, open **Sound → Music folder**. This creates `music/` next to the executable.
 2. Drop in **MP3, FLAC, OGG (Vorbis), WAV or WMA** files. Each folder becomes an album, and loose songs go under **My Music**.
-3. Start the game, pause a race and press **Y** (Triangle, or `I` on a keyboard) for **Change BGM**. Pick your album under **Change Soundtrack**.
+3. Start the game, pause a race and press **Y** (Triangle on PlayStation, X on Switch or `I` on a keyboard) for **Change BGM**. Pick your album under **Change Soundtrack**.
 
 The game reads the folder when it starts, up to 1,024 songs. Clearing the cache never touches it.
 
@@ -164,9 +182,9 @@ Christmas mode is off by default. When enabled, it applies both liveries through
 | Feature | Details |
 | :--- | :--- |
 | **Parts Shop Live Dyno** | Real-time torque/HP curves vs. preview RPM, grip, braking, suspension stiffness/ride height, and GT/Works Spec trade-off stat card |
-| **Custom Paint & Finish Studio** *(Mod)* | Respray any Garage car (`K` / `X` / `Square`): live HSV color, 12 automotive swatches, 7 PBR finishes (Gloss, Pearlescent, Metallic, Satin, Matte, Chrome), `$1,500` respray & free factory restore |
+| **Custom Paint & Finish Studio** *(Mod)* | Respray any Garage car (`K` / `X` / `Square` / Switch `Y`): live HSV color, 12 automotive swatches, 7 PBR finishes (Gloss, Pearlescent, Metallic, Satin, Matte, Chrome), `$1,500` respray & free factory restore |
 | **Restored Xbox Live content** *(Default ON)* | All 9 discontinued Xbox Live prize cars and 7 online upgrade parts integrated across Career with retroactive unlocks (both toggleable) |
-| **Expanded Career mods** *(Default OFF)* | `8–16` car Career grids with spline-following starts, `1.5×–3×` Career prize multiplier, `+1` to `+20` extra laps, 6-car Quick Battle opponent picker, 11 cut disc cars (*Unreleased & Unfinished*), unrestricted upgrades, and race cheats |
+| **Expanded Career mods** *(Default OFF)* | `8–16` car Career grids with spline-following starts, `1.5×–3×` Career prize multiplier, `+1` to `+20` extra laps, 6-car Quick Battle opponent picker and 11 cut disc cars (*Unreleased & Unfinished*) |
 | **Seeded Career randomizer** *(Live)* | Shared-seed shuffles for Car Shop availability & prices (with Day-1 starter protection), prize cars, AI rivals, starter car, and custom starting cash for new careers (enter whole dollars from `$0` to `$9,999,999`, default `$13,000`) |
 | **Showroom, QoL & System Link** | Showroom inspect/zoom/hide-UI, 360° parts preview, garage sorting & favourites, live `km/h` ↔ `MPH`, 7 languages (+ Greek), save backups & Sega GT 2002 save import, and 6-PC UDP System Link (`port 37680`). PCs on the same local network find each other automatically. **Online → Network settings → System Link** can instead list the other PCs' IP addresses, or `off` to disable it. In the game, choose **Online Mode**, then press **X** on the Gamertag screen for System Link Play. One player picks **Create Match**; the others pick **Show Next** until it appears, then **Join Match** |
 
@@ -208,7 +226,8 @@ Sega picks rivals by a reference lap time stored for each car. Seven cut cars st
 | Feature | Details |
 | :--- | :--- |
 | **Modern & classic layouts** | GT7-style analog triggers/shifting or classic Xbox controls |
-| **PS5 DualSense** | Adaptive trigger resistance, tire grip-loss pulses, enhanced haptics, and PlayStation button prompts |
+| **Automatic button prompts** | In-game prompts follow the active Xbox, PlayStation or Switch controller and keyboard. Turn off **Gameplay → Driving preferences → Automatic button prompts** for the original Xbox artwork. |
+| **PS5 DualSense** | Adaptive trigger resistance, tire grip-loss pulses and enhanced haptics |
 | **Steering wheels & rigs** | Built-in calibration (`Wheel > Calibrate controls`) for wheel bases, USB pedals, clutch, handbrake, paddles, H-shifters, and force feedback |
 
 ### Original Xbox Bug Fixes

@@ -49,6 +49,7 @@ struct Field
     bool caution = false; // Draw the row as an amber warning panel.
     bool ignores_master = false; // Stays usable in the graphics_master section while that master is off.
     bool opens_window = false; // Action opens a separate settings window.
+    const wchar_t* action_label = L"Open";
     bool preparation = false; // Choice shown inside the preparation workspace only.
     bool unavailable = false; // Disabled on this platform (grayed out, non-interactive).
     float minimum = 0, maximum = 1, step = 0.01f;
@@ -74,8 +75,15 @@ struct Section
     const wchar_t* icon;
 };
 
-// The adapter owns settings and launch policy; the library owns the Windows UI.
-// The final section is reserved for maintenance and omitted from the navigation bar.
+enum class PadButton { none, confirm, back, play, previous, next, up, down, left, right };
+
+struct PadInput
+{
+    PadButton pressed = PadButton::none;
+    wchar_t confirm = 0; // The label on the south button, or zero when disconnected.
+};
+
+// The adapter owns settings and launch policy. The final section is reserved for maintenance.
 struct Config
 {
     const wchar_t* title = L"Native game";
@@ -93,6 +101,8 @@ struct Config
     unsigned hero_resource = 0; // RCDATA JPEG or PNG shown beside the settings. 0 uses the icon's cover art.
     D2D1_RECT_F cover_source{38, 0, 218, 256};
     std::vector<Section> sections;
+    // Optional. Passing false releases the devices and any cached libraries before a child starts.
+    std::function<PadInput(bool)> gamepad;
     std::function<std::vector<Field>()> restore;
     std::function<void(const std::vector<Field>&)> save;
     std::function<std::wstring(const std::vector<Field>&)> launch_command;

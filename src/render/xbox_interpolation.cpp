@@ -1194,9 +1194,7 @@ void XboxGraphics::present_interp_display(bool blank, std::ostream& log)
             g.use_mirror = sgt::host::renderer_graphics_upgrades(g.renderer);
             g.high_quality_fonts = SDL_GetBooleanProperty(SDL_GetRendererProperties(g.renderer), "sgt.high_quality_fonts", true);
             g.anisotropic_filtering = sgt::host::renderer_anisotropic_filtering(g.renderer);
-            g.playstation_prompts = sgt::host::active_prompt_style == sgt::host::PromptStyle::playstation &&
-                                    sgt::host::renderer_qol(g.renderer, "modern_controls") &&
-                                    sgt::host::renderer_qol(g.renderer, "ps5_controller_prompts");
+            g.automatic_controller_prompts = sgt::host::renderer_qol(g.renderer, "automatic_controller_prompts");
             g.use_road_paint = sgt::host::renderer_qol(g.renderer, "grounded_road_markings");
             g.use_pbr = sgt::host::renderer_pbr(g.renderer);
             g.use_ibl = sgt::host::renderer_ibl(g.renderer);

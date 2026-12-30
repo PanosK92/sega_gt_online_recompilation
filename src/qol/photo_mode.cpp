@@ -319,6 +319,7 @@ bool PhotoMode::handle_event(const SDL_Event& event)
             event.key.key == SDLK_P &&
             !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)))
         {
+            active_prompt_style = PromptStyle::keyboard;
             enter_requested_.store(true, std::memory_order_release);
             return true;
         }
@@ -1750,18 +1751,19 @@ void PhotoMode::draw_overlay(SDL_Renderer* renderer, bool capturing_clean_photo)
         // Shutter action button at bottom of sidebar.
         const float btn_y = rows_y0 + float(rows) * k_row_h + 4.0f;
         modern_panel(renderer, {k_panel_x + 10.0f, btn_y, k_panel_w - 20.0f, 24.0f}, true, 0.92f, 0.0f);
-        const std::u16string snap_lbl = active_prompt_style == PromptStyle::keyboard
-            ? u"TAKE PHOTO  [Space]"
-            : (active_prompt_style == PromptStyle::playstation ? u"TAKE PHOTO  [Cross]" : u"TAKE PHOTO  [A]");
+        const auto style = controller_prompt_style(renderer);
+        const auto labels = controller_labels(style);
+        const auto snap_lbl = style == PromptStyle::keyboard
+            ? u"TAKE PHOTO  [Space]" : to_u16(std::string("TAKE PHOTO  [") + labels.south + "]");
         const float snap_w = modern_text_width(renderer, snap_lbl, 10.0f);
         modern_text(renderer, snap_lbl, k_panel_x + (k_panel_w - snap_w) * 0.5f, btn_y + 5.5f, 10.0f, 0xffffff, 0.98f, 0.0f);
 
         // 5. Bottom controls bar.
-        const std::string hint = active_prompt_style == PromptStyle::keyboard
+        const std::string hint = style == PromptStyle::keyboard
             ? "WASD Move  Q/E Up/Dn  Drag Look  Wheel Zoom  Z/X Roll  C Orbit  F Focus  H Hide UI  P/Esc Exit"
-            : (active_prompt_style == PromptStyle::playstation
-                ? "LS Move  RS Look  L2/R2 Up/Dn  L1/R1 Tabs  D-Pad Adjust  Tri Orbit  Sq Focus  Cross Snap  Cir Exit"
-                : "LS Move  RS Look  LT/RT Up/Dn  LB/RB Tabs  D-Pad Adjust  Y Orbit  X Focus  A Snap  B Exit");
+            : std::string("LS Move  RS Look  ") + labels.left_trigger + "/" + labels.right_trigger +
+              " Up/Dn  " + labels.left_shoulder + "/" + labels.right_shoulder + " Tabs  D-Pad Adjust  " +
+              labels.north + " Orbit  " + labels.west + " Focus  " + labels.south + " Snap  " + labels.east + " Exit";
         const std::u16string hint_u16 = to_u16(hint);
         const float hint_w = modern_text_width(renderer, hint_u16, 8.8f) + 22.0f;
         const float bar_x = (640.0f - hint_w) * 0.5f;

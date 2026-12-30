@@ -188,11 +188,12 @@ XboxQol::XboxQol(SDL_Renderer* renderer, bool automated)
     : renderer(renderer), automated(automated)
 {
     model_makers.fill(0xff);
-    prefs.load();
-    last_activity_ms = SDL_GetTicks();
-    last_sample_ms = last_activity_ms;
+    // The headless Career verifier runs without SDL or a player profile.
     if (renderer)
     {
+        prefs.load();
+        last_activity_ms = SDL_GetTicks();
+        last_sample_ms = last_activity_ms;
         settings.custom_single_race_opponents = host::renderer_qol(renderer, "custom_single_race_opponents");
         settings.enable_online_prize_cars = host::renderer_enable_online_prize_cars(renderer);
         settings.enable_online_upgrade_parts = host::renderer_enable_online_upgrade_parts(renderer);
@@ -212,13 +213,6 @@ XboxQol::XboxQol(SDL_Renderer* renderer, bool automated)
         settings.career_prize_multiplier = host::renderer_career_prize_multiplier(renderer);
         settings.randomizer_seed = host::renderer_randomizer_seed(renderer);
     }
-}
-
-std::string XboxQol::prompt_label(const char* xbox, const char* ps, const char* kb) const
-{
-    if (host::active_prompt_style == host::PromptStyle::playstation) return ps;
-    if (host::active_prompt_style == host::PromptStyle::xbox) return xbox;
-    return kb;
 }
 
 void XboxQol::sample_host(const std::array<uint8_t, 18>& port0_report, bool window_focused)
@@ -534,7 +528,8 @@ void XboxQol::draw_exit() const
 
     const auto button = [&](float x, float y, unsigned bit, const char16_t* key, const char16_t* text, float anchor)
     {
-        if (host::active_prompt_style == host::PromptStyle::keyboard)
+        const auto style = host::controller_prompt_style(renderer);
+        if (style == host::PromptStyle::keyboard)
         {
             const SDL_FRect cap{x, y, 18.f, 18.f};
             SDL_SetRenderDrawColor(renderer, 255, 190, 53, Uint8(alpha * 255));
@@ -544,7 +539,7 @@ void XboxQol::draw_exit() const
         }
         else
         {
-            host::draw_controller_icon(renderer, {x - 1.f, y - 1.f, 20.f, 20.f}, bit, alpha, anchor);
+            host::draw_controller_icon(renderer, {x - 1.f, y - 1.f, 20.f, 20.f}, bit, alpha, anchor, style);
         }
         host::modern_text(renderer, text, x + 25.f, y, 13.f, 0xffffff, alpha, anchor);
     };
@@ -640,10 +635,11 @@ void XboxQol::refresh_overlay_locked(uint64_t now)
         return;
     }
 
-    const std::string btn_x = prompt_label("X", "Square", "U");
-    const std::string btn_y = prompt_label("Y", "Triangle", "I");
-    const std::string btn_lbrb = prompt_label("LB/RB", "L1/R1", "Q/E");
-    const std::string btn_ltrt = prompt_label("LT/RT", "L2/R2", "Z/C");
+    const auto labels = host::controller_labels(host::controller_prompt_style(renderer));
+    const std::string btn_x = labels.west;
+    const std::string btn_y = labels.north;
+    const std::string btn_lbrb = std::string(labels.left_shoulder) + "/" + labels.right_shoulder;
+    const std::string btn_ltrt = std::string(labels.left_trigger) + "/" + labels.right_trigger;
 
     if (confirm_exit) return;
     if (in_showroom_controls && settings.showroom_inspect)
@@ -695,7 +691,7 @@ void XboxQol::refresh_overlay_locked(uint64_t now)
 
 void XboxQol::observe(Cpu& c, uint32_t custom_brand_slot, uint32_t opel_showroom, uint32_t unused_showroom, std::ostream& log)
 {
-    const uint64_t now = SDL_GetTicks();
+    const uint64_t now = renderer ? SDL_GetTicks() : 0;
 
     if (c.eip == 0x71b40) // Main menu accepts input only in phase 5.
     {
