@@ -1354,6 +1354,10 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     }
     constants.stream.enabled[2] = packed_color ? 1u : 0u;
     const bool direct_table = texture_table && !check_geometry && !mirror_active && !preview && !projected_texture;
+    // Linear W-buffer bias reads eye-space Z even for unlit, fog-free draws such as the sky.
+    // A reused draw-table slot can hold a completely unrelated transform.
+    const bool needs_model_view = (fixed && lighting) || radial_fog || linear_w_course_bias;
+    if (needs_model_view && !direct_table) constants.model = model_view[0];
     if (transform_uv && !direct_table) constants.texmat[0] = unit.matrix;
     constants.uv_transform = {float(transform_uv), pitched ? 1.f / unit.width : 1.f,
                               pitched ? 1.f / unit.height : 1.f, 0};
@@ -1369,7 +1373,6 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
     {
         if (!direct_table)
         {
-            constants.model = model_view[0];
             constants.inverse = inverse_model_view[0];
             constants.material = material_emission_alpha;
             constants.eye = eye_position;
@@ -1815,10 +1818,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         }
     }
     if (radial_fog)
-    {
-        if (!direct_table) constants.model = model_view[0];
         constants.fog = {1, fog_parameters[0], fog_parameters[1], 0};
-    }
     if (material.four_tap) constants.reflect_options[0] = 3;
     const bool linear = ((unit.filter >> 16) & 1) == 0;
     // Only perspective draws require anisotropic sampling along a receding surface.
@@ -3097,7 +3097,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             entry.viewport_offset = direct_table ? viewport_offset : constants.offset;
         }
         entry.fixed_transform = constants.fixed_transform;
-        if ((fixed && lighting) || radial_fog || refl_table || projected_texture)
+        if (needs_model_view || refl_table || projected_texture)
             entry.model = direct_table ? model_view[0] : constants.model;
         else if (unlit_pbr && table)
             entry.model = model_view[0];
@@ -3869,7 +3869,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
         op.proj_m11 = interp_rev_z_m11;
         op.proj_m14 = interp_rev_z_m14;
         op.proj_w_scale = interp_rev_z_w_scale;
-        op.has_mv_lighting = (fixed && lighting) || radial_fog || rec_refl_table || (unlit_pbr && rec_table);
+        op.has_mv_lighting = needs_model_view || rec_refl_table || (unlit_pbr && rec_table);
         op.has_unlit_pbr = unlit_pbr && rec_table && !(fixed && lighting);
         op.want_velocity = capture_velocity;
         op.motion_layer = constants.motion_jitter[3];
@@ -4458,7 +4458,7 @@ void XboxGraphics::draw_textured_vertices(Cpu& cpu, std::ostream& log, const Pac
             saved.depth_write = draw_depth.enable_depth_write;
             saved.focus_candidate = indexed_mesh.owner == 0 && !indexed_mesh.rotating_wheel() && indexed_mesh.corner == UINT32_MAX &&
                 matrix_det3(model_view[0]) * current_camera.view_det > 0.f;
-            saved.uses_model = lighting || radial_fog || op.refl_table;
+            saved.uses_model = op.has_mv_lighting;
             saved.uses_inverse = lighting || op.refl_table;
             saved.guest_indices = guest_indices;
             saved.input_count = uint32_t(input_count);
