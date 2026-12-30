@@ -270,6 +270,11 @@ jobs:
           Copy-Item -LiteralPath .local\build-ci\Release\sega_gt_online.exe -Destination $asset -Force
           $check = Start-Process -FilePath $asset -ArgumentList '--verify-launcher' -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw 'Windows launcher verification failed' }
+          # Exercise first-run extraction and load the embedded SDL without a disc or GPU.
+          $env:SDL_VIDEO_DRIVER = 'dummy'
+          $env:SDL_AUDIO_DRIVER = 'dummy'
+          $check = Start-Process -FilePath $asset -ArgumentList '--verify-xbox-input' -WindowStyle Hidden -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw 'Windows runtime extraction or input verification failed' }
           $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
           Set-Content -Path dist/SHA256SUMS.windows.txt -Value "$sha  sega_gt_online_windows.exe" -Encoding ASCII
           Write-Output "Built $asset (SHA-256: $sha)"

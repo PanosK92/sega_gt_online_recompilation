@@ -1,6 +1,5 @@
 #include "app/package_paths.h"
 #include "app/runtime_bundle.h"
-#include <SDL3/SDL.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -15,6 +14,7 @@ extern "C" const unsigned char sgt_runtime_bundle_end[];
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -428,19 +428,16 @@ void ensure_runtime_bundle()
     const auto module = GetModuleHandleW(nullptr);
     const auto resource = FindResourceW(module, MAKEINTRESOURCEW(102), MAKEINTRESOURCEW(10));
     if (!resource)
-        throw std::runtime_error(
-            "Executable is missing its embedded support files; rebuild the game");
+        throw RuntimeBundleError("Missing embedded support files");
     const auto loaded = LoadResource(module, resource);
     const auto* bytes = static_cast<const unsigned char*>(LockResource(loaded));
     const auto size = SizeofResource(module, resource);
-    if (!bytes || size < 44 || std::memcmp(bytes, "SGTRUN02", 8))
-        throw std::runtime_error("Invalid embedded runtime bundle");
 #else
     const unsigned char* bytes = sgt_runtime_bundle_begin;
     const std::size_t size = static_cast<std::size_t>(sgt_runtime_bundle_end - sgt_runtime_bundle_begin);
-    if (!bytes || size < 44 || std::memcmp(bytes, "SGTRUN02", 8))
-        throw std::runtime_error("Invalid embedded runtime bundle");
 #endif
+    if (!bytes || size < 44 || std::memcmp(bytes, "SGTRUN02", 8))
+        throw RuntimeBundleError("Invalid embedded runtime bundle");
     std::string identity;
 
     for (unsigned i = 8; i < 40; ++i)
@@ -463,15 +460,15 @@ void ensure_runtime_bundle()
     auto word = [&]()
     {
         if (offset > size || size - offset < 4)
-            throw std::runtime_error("Truncated runtime bundle");
+            throw RuntimeBundleError("Truncated runtime bundle");
         unsigned n = 0;
         std::memcpy(&n, bytes + offset, 4);
         offset += 4;
         return n;
     };
     const unsigned count = word();
-    if (count > 10000)
-        throw std::runtime_error("Invalid runtime file count");
+    if (!count || count > 10000)
+        throw RuntimeBundleError("Invalid runtime file count");
 
     unsigned restored = 0;
     bool announced = false;
@@ -481,17 +478,17 @@ void ensure_runtime_bundle()
         const auto name_size = word(), raw_size = word(), compressed_size = word();
         if (!name_size || name_size > 1024 || raw_size > 512 * 1024 * 1024 || offset > size ||
             name_size > size - offset)
-            throw std::runtime_error("Invalid embedded runtime entry");
+            throw RuntimeBundleError("Invalid embedded runtime entry");
         const std::string name(reinterpret_cast<const char*>(bytes + offset), name_size);
         offset += name_size;
         const auto relative = std::filesystem::u8path(name);
         if (relative.is_absolute() || relative.has_root_name())
-            throw std::runtime_error("Invalid runtime path");
+            throw RuntimeBundleError("Invalid runtime path");
         for (const auto& part : relative)
             if (part == "..")
-                throw std::runtime_error("Invalid runtime path traversal");
-        if (compressed_size > size - offset)
-            throw std::runtime_error("Truncated runtime payload");
+                throw RuntimeBundleError("Invalid runtime path traversal");
+        if (compressed_size > size - offset || (raw_size == 0) != (compressed_size == 0))
+            throw RuntimeBundleError("Invalid embedded file size for " + name);
         const auto destination = root / relative;
         std::error_code error;
         const auto actual = std::filesystem::file_size(destination, error);
@@ -504,18 +501,28 @@ void ensure_runtime_bundle()
                 std::fflush(stdout);
             }
             std::vector<unsigned char> output(raw_size);
-#ifdef _WIN32
-            if (raw_size && !inflate_zlib(bytes + offset, compressed_size, output.data(), output.size()))
-                throw std::runtime_error("Cannot unpack embedded support file: " + name);
-#else
             if (raw_size)
             {
+#ifdef _WIN32
+                bool valid;
+                try
+                {
+                    valid = inflate_zlib(bytes + offset, compressed_size, output.data(), output.size());
+                }
+                catch (const std::runtime_error& error)
+                {
+                    throw RuntimeBundleError("Cannot unpack " + name + " (" + error.what() + ")");
+                }
+#else
                 uLongf dest_len = static_cast<uLongf>(raw_size);
-                if (uncompress(output.data(), &dest_len, bytes + offset, static_cast<uLong>(compressed_size)) != Z_OK ||
-                    dest_len != raw_size)
-                    throw std::runtime_error("Cannot unpack embedded support file: " + name);
-            }
+                const int result = uncompress(output.data(), &dest_len, bytes + offset, compressed_size);
+                if (result == Z_MEM_ERROR)
+                    throw std::bad_alloc();
+                const bool valid = result == Z_OK && dest_len == raw_size;
 #endif
+                if (!valid)
+                    throw RuntimeBundleError("Cannot unpack " + name + " (invalid data or checksum)");
+            }
             // A new bundle often changes only scripts or shaders. Preserve
             // identical DLLs rather than reopening potentially loaded files.
             if (!error && actual == raw_size)
@@ -530,6 +537,9 @@ void ensure_runtime_bundle()
                 }
             }
 
+            // If a later entry fails, the previous executable must not reuse a partially updated cache.
+            if (!restored && !installed.empty())
+                std::filesystem::remove(marker);
             std::filesystem::create_directories(destination.parent_path());
             std::ofstream file(destination, std::ios::binary | std::ios::trunc);
             if (!file.write(reinterpret_cast<const char*>(output.data()), output.size()))
@@ -543,7 +553,7 @@ void ensure_runtime_bundle()
         offset += compressed_size;
     }
     if (offset != size)
-        throw std::runtime_error("Trailing runtime bundle data");
+        throw RuntimeBundleError("Trailing runtime bundle data");
     if (restored || installed != identity)
     {
         std::filesystem::create_directories(marker.parent_path());

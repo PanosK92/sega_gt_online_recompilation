@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 #include "app/auto_updater.h"
+#include "app_version.h"
 #include "app/crash_report.h"
 #include "xbox/disc.h"
 #include "xbox/runtime.h"
@@ -23,7 +24,9 @@
 #include <future>
 #include <iostream>
 #include <mutex>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <shellapi.h>
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -472,6 +475,29 @@ int main(int argc, char** argv)
         }
         else run(settings, log, verify_materials, verify_input, calibrate, focus_control);
         return 0;
+    }
+    catch (const host::RuntimeBundleError& error)
+    {
+        constexpr auto download_url = "https://github.com/" SGT_GITHUB_REPO "/releases/latest";
+        const std::string message =
+            "The Sega GT Online executable is incomplete or damaged.\n\n"
+            "Close the launcher and replace only the executable. Keep the cache folder with your saves and settings.\n\n"
+            "Download a fresh copy from " + std::string(download_url);
+        std::cerr << error.what() << '\n' << message << '\n';
+        if (log) log << error.what() << '\n' << message << '\n' << std::flush;
+        if (host::is_crash_dialog_enabled())
+        {
+#ifdef _WIN32
+            const auto prompt = rl::wide(message) + L"\n\nOpen the download page now?";
+            if (MessageBoxW(nullptr, prompt.c_str(), L"Sega GT Online \u2014 Damaged Download",
+                            MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES)
+                ShellExecuteW(nullptr, L"open", rl::wide(download_url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sega GT Online - Damaged Download",
+                                     message.c_str(), nullptr);
+#endif
+        }
+        return 1;
     }
     catch (const XboxDiscError& error)
     {
