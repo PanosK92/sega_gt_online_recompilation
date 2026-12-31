@@ -26,6 +26,10 @@ validation are unchanged.
   (5) or Champion (6) license and enable the final Champion stage at map
   offset `0x55`. Returning to the garage restores the earned license from
   `0x4e4331`. Current uses the season of the earned license.
+- After a race, `0x69750` records the earned license in the replay and `0x69650`
+  loads it back as the active one. Prize money (`0x129bc0`) and season records
+  then used the earned license instead of the one raced. Keep the borrowed
+  license in the replay, and restore the earned one at `0x135dfa` after payout.
 - Only an improved First season finale win triggers promotion at `0x129112`.
   When the player borrows S before earning it, retain the old finale placing
   and clear the pending promotion on return from `0x128e40`. This lets them

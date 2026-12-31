@@ -143,6 +143,16 @@ void XboxQol::observe_career_cheats(Cpu& c)
         season_override = true;
         break;
     }
+    case 0x69650: // Replay loader, also run after every race before its payout.
+        // 0x69750 records the earned license, and loading it would drop the borrowed one.
+        // Keep the raced license so the prize and record match the event that was entered.
+        if (season_override)
+        {
+            const uint32_t replay = c.rd32(c.r[1] + 8);
+            if (c.rd8(replay + 0x35) == 0) // Career race.
+                c.wr8(replay + 0x3a, c.rd8(sgt::career_layout::license));
+        }
+        break;
     case 0x128e40: // Original Official result writer.
         previous_final_place = c.rd8(0x4e4345);
         break;
@@ -163,7 +173,8 @@ void XboxQol::observe_career_cheats(Cpu& c)
     case 0x136680: // Champion finale normally requires 18 first places.
         c.wr8(c.r[1] + 0x55, 1);
         break;
-    case 0xc40f0: // Restore on returning to the garage or leaving Career.
+    case 0x135dfa: // Restore once the prize is paid, before the garage picks its size by license.
+    case 0xc40f0:  // Also on returning to the garage or leaving Career.
     case 0x71b40:
         if (season_override)
         {

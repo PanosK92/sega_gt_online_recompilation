@@ -145,6 +145,51 @@ void verify_official_results(Cpu& image, const std::vector<PageFunction>& pages,
     season("current", 6, 6);
     season("first", 6, 5);
     season("champion", 2, 6);
+
+    // Record a finished race and load its replay with the translated code, then look up first prize.
+    auto call = [&](uint32_t pc, uint32_t event)
+    {
+        guest.r[4] = stack_top - 0x3000;
+        guest.r[1] = object;
+        guest.push32(0); // first place
+        guest.push32(event);
+        guest.push32(0xfffffff0);
+        visit(pc);
+        for (unsigned batch = 0; guest.eip != 0xfffffff0; ++batch)
+        {
+            if (batch == 10000) throw std::runtime_error("Race payout exceeded its dispatch limit");
+            guest.eip = run_page(pages, guest);
+        }
+        return guest.r[0];
+    };
+    auto payout = [&](bool unlock, const char* name, uint32_t menu, uint32_t event, uint32_t prize)
+    {
+        cheats.unlock_everything = unlock;
+        cheats.unlocked_season = name;
+        std::memset(guest.host(object), 0, 0x400);
+        guest.wr32(object + 8, object + 0x200);
+        guest.wr32(0x523258, 0); // Career race, recorded and loaded as the race type
+        guest.wr32(0x52325c, 0);
+        guest.wr32(0x523274, 1);
+        guest.wr32(0x5236e4, event);
+        guest.r[1] = object;
+        visit(menu);
+        const uint32_t shown = call(0x129bc0, event);
+        call(0x69750, event);
+        call(0x69650, event);
+        const uint32_t paid = call(0x129bc0, event);
+        visit(0x135dfa);
+        if (shown != prize || paid != prize)
+            throw std::runtime_error("Race paid " + std::to_string(paid) + " of " + std::to_string(shown) + " shown, expected " + std::to_string(prize));
+        if (guest.rd8(0x4e4332) != 2 || guest.rd8(0x4e4331) != 2)
+            throw std::runtime_error("Race payout did not restore the earned license");
+    };
+    payout(false, "current", 0x137960, 33, guest.rd32(0x43a368 + (5 * 7 + 2) * 4));
+    payout(true, "current", 0x137960, 33, guest.rd32(0x43a368 + (5 * 7 + 5) * 4));
+    payout(true, "champion", 0x138990, 3, guest.rd32(0x43a1e8 + 3 * 5 * 4));
+    log << "Unlock everything pays the prize shown for the borrowed license, then restores the earned one.\n";
+    guest.r[1] = object;
+
     guest.wr8(object + 0x55, 0);
     visit(0x136680);
     if (!guest.rd8(object + 0x55)) throw std::runtime_error("Champion finale remained locked");

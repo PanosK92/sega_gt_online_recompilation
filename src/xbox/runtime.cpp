@@ -3540,7 +3540,7 @@ void run_xbox(const std::filesystem::path& iso, std::ostream& log, const std::at
     for (uint32_t pc : {0x79ab0u, 0x7bed0u, 0x7d230u, 0x7d706u, 0x8713bu, 0x87170u, 0x8b840u, 0x8d280u})
         fast_dispatch.add_tag(pc, 1);
     if (unlock_everything)
-        for (uint32_t pc : {0x135d08u, 0x136680u, 0x13755eu, 0x137960u, 0x138990u}) fast_dispatch.add_tag(pc, 1);
+        for (uint32_t pc : {0x69650u, 0x135d08u, 0x135dfau, 0x136680u, 0x13755eu, 0x137960u, 0x138990u}) fast_dispatch.add_tag(pc, 1);
     if (unlimited_money)
         for (uint32_t pc : {0x118bb0u, 0x116680u}) fast_dispatch.add_tag(pc, 1);
     if (christmas_mode)
