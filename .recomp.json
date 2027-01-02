@@ -1,0 +1,12 @@
+{
+  "game": "Sega GT Online",
+  "wikidata": "Q140529680",
+  "system": "Xbox",
+  "type": "recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux"],
+  "approach": "Static recompilation of the original Xbox game to C++, with Direct3D 12 and Vulkan renderers",
+  "original": [{"region": "Europe"}, {"region": "US"}, {"region": "Japan"}],
+  "maintainers": [{"name": "Panos Karabelas", "link": "https://github.com/PanosK92"}],
+  "links": [{"label": "Project page", "url": "https://panoskarabelas.com/ports/sega-gt-online/"}]
+}
